@@ -30,11 +30,11 @@ sibling frontend guide at
   for the correct choice; these answers do not need another player's review.
   For open-ended questions, a correct country guess immediately shows the
   question to the active player and the answer to the next connected reviewer
-  in turn order. The active player answers aloud; the reviewer may approve or
-  reject it. Only that reviewer may grade, and award 1 point to the active
-  player only when approved. After grading, reveal the answer to all viewers,
-  including display spectators. If no other player is connected, the active
-  player reviews their own answer.
+  in turn order, selected from the lobby's live connections. The active player
+  answers aloud; the reviewer may approve or reject it. Only that reviewer may
+  grade, and award 1 point to the active player only when approved. After
+  grading, reveal the answer to all viewers, including display spectators. If
+  no other player is connected, the active player reviews their own answer.
   Do not allow grading before review or changing the result after grading.
 - After feedback, advance to the next participant/turn. After the final turn,
   finish the game. Highest score wins; all players tied for highest score are

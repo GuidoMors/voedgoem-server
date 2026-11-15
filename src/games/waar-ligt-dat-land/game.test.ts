@@ -198,6 +198,13 @@ test("the next connected player immediately sees and reviews an open answer", ()
     const state = waarLigtDatLand.create();
     waarLigtDatLand.handle(state, host, { type: "join" }, context);
     waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+    state.players.guest!.connected = false;
+    const connectedContext = {
+      connected: new Map([
+        [host.userId, host.username],
+        [guest.userId, guest.username]
+      ])
+    };
     waarLigtDatLand.handle(state, host, { type: "setOptions", roundsPerPlayer: 1 }, context);
     waarLigtDatLand.handle(state, host, { type: "start" }, context);
     state.deck = ["NLD"];
@@ -224,9 +231,9 @@ test("the next connected player immediately sees and reviews an open answer", ()
     }
     assert.equal(waarLigtDatLand.handle(state, host, { type: "revealAnswer" }, context), "ignore");
     assert.equal(state.step, "answer");
-    assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, context), "ignore");
+    assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, connectedContext), "ignore");
     assert.equal(state.players.host.score, 3);
-    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: true }, context), "save");
+    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: true }, connectedContext), "save");
     assert.equal(state.players.host.score, 4);
     for (const viewerId of [host.userId, guest.userId, "spectator", DISPLAY_VIEWER]) {
       const revealed = waarLigtDatLand.snapshot(state, viewerId, connected);
@@ -247,6 +254,12 @@ test("rejected open answers are also revealed to all viewers after grading", () 
     const state = waarLigtDatLand.create();
     waarLigtDatLand.handle(state, host, { type: "join" }, context);
     waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+    const connectedContext = {
+      connected: new Map([
+        [host.userId, host.username],
+        [guest.userId, guest.username]
+      ])
+    };
     waarLigtDatLand.handle(state, host, { type: "setOptions", roundsPerPlayer: 1 }, context);
     waarLigtDatLand.handle(state, host, { type: "start" }, context);
     state.deck = ["NLD"];
@@ -254,7 +267,7 @@ test("rejected open answers are also revealed to all viewers after grading", () 
     waarLigtDatLand.handle(state, host, { type: "guess", countryId: "NLD" }, context);
     const question = state.trivia!;
     assert.equal(state.step, "answer");
-    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, context), "save");
+    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, connectedContext), "save");
 
     for (const viewerId of [host.userId, guest.userId, "spectator", DISPLAY_VIEWER]) {
       const snapshot = waarLigtDatLand.snapshot(state, viewerId, new Set([host.userId, guest.userId]));
@@ -264,6 +277,29 @@ test("rejected open answers are also revealed to all viewers after grading", () 
     }
     assert.equal(waarLigtDatLand.handle(state, host, { type: "next" }, context), "save");
   });
+});
+
+test("legacy open-question reveal actions still route review to the next connected player", () => {
+  const state = waarLigtDatLand.create();
+  waarLigtDatLand.handle(state, host, { type: "join" }, context);
+  waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+  waarLigtDatLand.handle(state, host, { type: "start" }, context);
+  state.step = "trivia";
+  state.trivia = {
+    category: 0,
+    question: "Question?",
+    questionEn: null,
+    answer: "Answer",
+    answerEn: null,
+    explanation: "Explanation",
+    explanationEn: null,
+    trueFalse: false
+  };
+  assert.equal(waarLigtDatLand.handle(state, host, { type: "revealAnswer" }, context), "save");
+  assert.equal(state.step, "answer");
+  const reviewerSnapshot = waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId]));
+  assert.equal(reviewerSnapshot.reviewerId, guest.userId);
+  assert.equal(reviewerSnapshot.trivia?.answer, "Answer");
 });
 
 test("legacy open-question review steps migrate to immediate reviewer display", () => {

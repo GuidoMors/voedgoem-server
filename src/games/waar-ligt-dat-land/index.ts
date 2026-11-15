@@ -86,7 +86,7 @@ function activePlayer(state: WorldState): Player | undefined {
   return players.length ? players[state.turnIndex % players.length] : undefined;
 }
 
-function reviewerPlayer(state: WorldState): Player | undefined {
+function reviewerPlayer(state: WorldState, connected: Set<string>): Player | undefined {
   const players = orderedPlayers(state);
   if (!players.length) return undefined;
   const active = activePlayer(state);
@@ -94,7 +94,7 @@ function reviewerPlayer(state: WorldState): Player | undefined {
   const activeIndex = players.findIndex(player => player.id === active.id);
   for (let offset = 1; offset < players.length; offset++) {
     const player = players[(activeIndex + offset) % players.length];
-    if (player?.connected) return player;
+    if (player && connected.has(player.id)) return player;
   }
   return active;
 }
@@ -286,7 +286,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     recorded: false
   }),
 
-  handle(state, actor, message) {
+  handle(state, actor, message, context) {
     if (resolveLegacyTrueFalseAnswer(state)) return "save";
     const player = state.players[actor.userId];
     switch (message.type) {
@@ -394,7 +394,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         return "save";
       }
       case "grade": {
-        const reviewer = reviewerPlayer(state);
+        const reviewer = reviewerPlayer(state, new Set(context.connected.keys()));
         if (state.phase !== "playing" || state.step !== "answer" || reviewer?.id !== actor.userId || !state.trivia) return "ignore";
         if (typeof message.correct !== "boolean") return { error: "Choose whether your answer was correct." };
         if (message.correct) {
@@ -409,6 +409,10 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         state.turnMessage = message.correct ? "Approved! +1 point." : "The answer was not approved.";
         return "save";
       }
+      case "revealAnswer":
+        if (state.phase !== "playing" || state.step !== "trivia" || activePlayer(state)?.id !== actor.userId || !state.trivia || state.trivia.trueFalse) return "ignore";
+        state.step = "answer";
+        return "save";
       case "next": {
         if (state.phase !== "playing" || state.step !== "turnComplete" || activePlayer(state)?.id !== actor.userId) return "ignore";
         advanceTurn(state);
@@ -489,7 +493,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     const currentPlayer = players.length ? players[state.turnIndex % players.length] : null;
     const targetRevealed = state.step === "trivia" || state.step === "answer" || state.step === "turnComplete";
     const reviewerId = state.step === "answer" && state.trivia && !state.trivia.trueFalse
-      ? reviewerPlayer(state)?.id ?? null
+      ? reviewerPlayer(state, connected)?.id ?? null
       : null;
     const answerVisible = state.step === "turnComplete"
       ? state.triviaAnswerRevealed
