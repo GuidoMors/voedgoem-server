@@ -37,6 +37,8 @@ Game-specific bot modes are separate from the shared lifecycle; see the relevant
 
 ## Local development
 
+AI assistants should feel free to start local frontend and backend services for testing changes.
+
 ```powershell
 npm install
 npm run db:migrate:local
