@@ -128,8 +128,16 @@ function resetToLobby(state: CodenamesState) {
   state.board = [];
   state.clue = null;
   state.history = [];
+  state.tags = [];
+  state.hints = [];
+  state.hintsUsed = {};
   state.winner = null;
   state.endReason = null;
+  state.assassinBy = null;
+  state.recorded = false;
+  state.turnEndsAt = null;
+  state.timeBank = { red: 0, blue: 0 };
+  state.turnsStarted = { red: 0, blue: 0 };
 }
 
 function startGame(state: CodenamesState) {
@@ -147,6 +155,7 @@ function startGame(state: CodenamesState) {
   state.wordCount = wordCount;
   state.hints = [];
   state.hintsUsed = {};
+  state.tags = [];
   state.startTeam = startTeam;
   state.turn = startTeam;
   state.clue = null;
@@ -184,6 +193,8 @@ function finish(state: CodenamesState, winner: Team, reason: "agents" | "assassi
   state.winner = winner;
   state.endReason = reason;
   state.clue = null;
+  state.tags = [];
+  state.turnEndsAt = null;
 }
 
 function validateDraftStart(state: CodenamesState, wordCount: unknown): string | null {
@@ -206,7 +217,12 @@ function validateGameStart(state: CodenamesState): string | null {
 
 function clueConflicts(state: CodenamesState, clue: string) {
   const lower = clue.toLowerCase();
-  return state.board.some(card => !card.revealed && (card.word.toLowerCase() === lower || card.word.toLowerCase().split(" ").includes(lower)));
+  return state.board.some(card =>
+    !card.revealed && (
+      card.word.toLowerCase() === lower ||
+      card.word.toLowerCase().split(" ").includes(lower)
+    )
+  );
 }
 
 export const codenames: GameModule<CodenamesState> = {
@@ -242,6 +258,12 @@ export const codenames: GameModule<CodenamesState> = {
   },
 
   handle(state, actor, message, context) {
+    if (state.phase === "playing" && state.turnEndsAt !== null && Date.now() >= state.turnEndsAt) {
+      state.timeBank[state.turn] = 0;
+      endTurn(state, Date.now());
+      return "save";
+    }
+
     const seat = state.seats[actor.userId];
 
     switch (message.type) {
@@ -266,8 +288,21 @@ export const codenames: GameModule<CodenamesState> = {
         state.seats[userId] = { id: userId, username, team, role: "operative", order: state.nextOrder++ };
         return "save";
       }
-      case "unseat":
-        return "ignore";
+      case "leave":
+      case "unseat": {
+        if (state.phase !== "lobby" && state.phase !== "draft") return "ignore";
+        if (!seat) return "ignore";
+        delete state.seats[actor.userId];
+        if (state.phase === "draft" && seat.role === "spymaster") {
+          const remainingSpymaster = Object.values(state.seats).find(
+            item => item.team === seat.team && item.role === "spymaster"
+          );
+          if (!remainingSpymaster && state.draftTurn === seat.team) {
+            state.draftTurn = other(seat.team);
+          }
+        }
+        return "save";
+      }
       case "kick": {
         // The host can remove anyone from their position. During the draft the spymasters stay, since the draft depends on them.
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
@@ -367,7 +402,7 @@ export const codenames: GameModule<CodenamesState> = {
         const word = typeof message.word === "string" ? message.word.trim() : "";
         if (!CLUE_PATTERN.test(word)) return { error: "A clue must be a single word." };
         const { number } = message;
-        if (number !== null && !(typeof number === "number" && Number.isInteger(number) && number >= 0 && number <= 9)) return { error: "The number must be 0-9 or unlimited." };
+        if (number !== null && !(typeof number === "number" && Number.isInteger(number) && number >= 1 && number <= 9)) return { error: "The number must be 1-9 or unlimited." };
         if (clueConflicts(state, word)) return { error: "A clue cannot be a word that is on the board." };
         state.clue = { word, number, max: number !== null && number >= 1 ? number + 1 : null, guesses: 0 };
         state.history.push({ team: state.turn, clue: word, number, guesses: [] });
@@ -380,6 +415,7 @@ export const codenames: GameModule<CodenamesState> = {
         const card = state.board[index];
         if (card.revealed) return "ignore";
         card.revealed = true;
+        state.tags = (state.tags ?? []).filter(tag => tag.index !== index);
         state.history[state.history.length - 1].guesses.push({ word: card.word, color: card.color });
 
         if (card.color === "assassin") {
