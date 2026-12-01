@@ -85,15 +85,9 @@ export const kin: GameModule<KinState> = {
   },
 
   disconnect(state, userId) {
-    const player = state.players[userId];
-    if (!player) return false;
-    if (state.phase === "lobby") {
-      dispatch(state, { type: "leave", actor: { id: userId, username: player.username, isHost: false } });
-      return true;
-    }
-    if (!player.connected) return false;
-    player.connected = false;
-    return true;
+    void state;
+    void userId;
+    return false;
   },
 
   participants: state => new Set(Object.keys(state.players)),

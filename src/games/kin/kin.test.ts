@@ -31,12 +31,11 @@ test("up to 10 players can join, the 11th cannot", () => {
   assert.equal(kin.info.maxUsers, 20);
 });
 
-test("joining twice and leaving are validated", () => {
+test("joining twice and leave actions are validated", () => {
   const state = lobbyWith(2);
   assert.match(dispatch(state, act("join", "p2")) ?? "", /already/);
-  assert.equal(dispatch(state, act("leave", "p2")), null);
-  assert.match(dispatch(state, act("leave", "p2")) ?? "", /not playing/);
-  assert.deepEqual(state.seats, ["p1"]);
+  assert.match(dispatch(state, act("leave", "p2")) ?? "", /host/);
+  assert.deepEqual(state.seats, ["p1", "p2"]);
 });
 
 test("only the host can kick, set options and start", () => {
@@ -86,7 +85,7 @@ test("abort returns to the lobby and stays replayable", () => {
 test("event log replays to the same state and survives JSON save/load", () => {
   const state = lobbyWith(4);
   dispatch(state, act("setOptions", "p1", true, { mode: "campaign", testing: true }));
-  dispatch(state, act("leave", "p3"));
+  dispatch(state, act("kick", "p1", true, { userId: "p3" }));
   dispatch(state, act("start", "p1", true));
   dispatch(state, act("abort", "p1", true));
   assert.equal(state.log.length, 8);
@@ -105,20 +104,18 @@ test("rejected actions do not change state or the log", () => {
   assert.equal(serialize(state), before);
 });
 
-test("module: disconnecting leaves the lobby, but marks players offline once started", () => {
+test("module: disconnect never removes a joined player", () => {
   const state = kin.create();
   const host = { userId: "p1", username: "P1", isHost: true, isAdmin: false };
   const other = { userId: "p2", username: "P2", isHost: false, isAdmin: false };
   assert.equal(kin.handle(state, host, { type: "join" }, { connected: new Map() }), "save");
   assert.equal(kin.handle(state, other, { type: "join" }, { connected: new Map() }), "save");
   assert.deepEqual(kin.handle(state, other, { type: "start" }, { connected: new Map() }), { error: "Only the host can do that." });
-  assert.equal(kin.disconnect(state, "p2"), true);
-  assert.deepEqual([...kin.participants(state)], ["p1"]);
-  kin.handle(state, other, { type: "join" }, { connected: new Map() });
+  assert.equal(kin.disconnect(state, "p2"), false);
+  assert.deepEqual([...kin.participants(state)], ["p1", "p2"]);
   kin.handle(state, host, { type: "start" }, { connected: new Map() });
-  assert.equal(kin.disconnect(state, "p2"), true);
-  assert.equal(state.players.p2.connected, false);
-  assert.equal(kin.connect?.(state, "p2"), true);
+  assert.equal(kin.disconnect(state, "p2"), false);
+  assert.equal(state.players.p2.connected, true);
   const snapshot = kin.snapshot(state, "p1", new Set(["p1"]));
   assert.equal(snapshot.phase, "draft");
   assert.equal(snapshot.seed, null);

@@ -429,9 +429,7 @@ export const passTime: GameModule<PassTimeState> = {
         return "save";
       case "leave":
       case "unseat":
-        if (state.phase !== "lobby" || !seat) return "ignore";
-        delete state.seats[actor.userId];
-        return "save";
+        return "ignore";
       case "kick": {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if (!actor.isHost || state.phase !== "lobby" || !target) return "ignore";

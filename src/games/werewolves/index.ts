@@ -1518,9 +1518,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         return "save";
       }
       case "leave": {
-        if (state.phase !== "lobby" || !state.seats[actor.userId]) return "ignore";
-        delete state.seats[actor.userId];
-        return "save";
+        return "ignore";
       }
       case "configure": {
         if (!actor.isAdmin || state.phase !== "lobby") return "ignore";
@@ -1732,7 +1730,9 @@ export const werewolves: GameModule<WerewolvesState> = {
   },
 
   disconnect(state, userId) {
-    return state.phase === "lobby" && !!state.seats[userId] ? (delete state.seats[userId], true) : false;
+    void state;
+    void userId;
+    return false;
   },
 
   participants: state => new Set([...Object.keys(state.seats), ...(state.gmId ? [state.gmId] : [])]),

@@ -10,7 +10,7 @@ Cloudflare Worker + D1 + Durable Objects backend for Voedgoem.
 
 To add a game: create `src/games/<id>/index.ts` exporting exactly one const typed as `GameModule` (with `info`). The generated game registry is refreshed automatically by `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run deploy`; do not edit the generated file.
 
-Then complete the [frontend's cross-repository checklist](../voedgoem/README.md#adding-a-game), including game-scoped styling for the hub game bar, lobby and bot controls, and both statistics tabs and modal. Hub Join/Show and Close actions keep shared hub styling; keep shared cards and controls for other games unchanged. A generated registry entry alone is not a finished game integration.
+Then complete the [frontend's cross-repository checklist](../voedgoem/README.md#adding-a-game), including game-scoped styling for the hub game bar, lobby and bot controls, the top Chat tab and Chat modal, and both statistics tabs and modal. Statistics game selection must use the shared dropdown, not per-game buttons. Preserve the top-left `voedgoem` brand in `'Press Start 2P', 'Courier New', monospace`; games may change its color but not its font. Lobby player bars must use the shared `Person` component with `isYou` and `disconnected`, with no separate You/Connected/Offline/Waiting player pills. Hub Join/Show and Close actions keep shared hub styling; keep shared cards and controls for other games unchanged. A generated registry entry alone is not a finished game integration.
 
 ### Standard lobby lifecycle
 
@@ -19,6 +19,8 @@ Every new game starts in its pregame lobby with zero players assigned. Connected
 Starting a match is an explicit host action, not an automatic side effect of lobby creation or a player's join. Validate the game-specific readiness requirements on the server and expose the corresponding start option in snapshots. In the frontend, place Start game and other host actions in the bottom `HostControlsTab`, with disabled state and clear guidance when the game is not ready. Keep the admin test-bot panel in its shared bottom location; do not recreate or relocate generic bot management controls inside each game.
 
 ### Test-bot support for every game
+
+The frontend test-bot panel starts collapsed for every game and uses the shared lobby toggle. Game modules must not implement separate bot-panel visibility or expansion controls.
 
 The generic Lobby Durable Object owns the admin **Add bot**, **Remove**, **Bots join game**, **Control**, **Control bot whose turn it is**, and **Autopilot** controls. These are not game-specific UI features to omit when adding a game; implement the game-module hooks and frontend turn detection so the shared tools work with that game's rules:
 

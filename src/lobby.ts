@@ -593,19 +593,10 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private async handleDisconnect(closing: WebSocket) {
-    const state = this.state;
-    const who = closing.deserializeAttachment() as Attachment | null;
-    let committed = false;
-    if (state && who && who.connectionActivated && isAuthenticated(who) && !who.isDisplay &&
-        this.authenticatedSocketsForUser(who.userId, closing).length === 0) {
-      if (this.module().disconnect(state.data, who.userId)) {
-        this.lifecycleCounters.disconnects++;
-        logLobbyEvent(this.ctx.id.toString(), "connection_disconnected", { userId: who.userId });
-        await this.commit();
-        committed = true;
-      }
-    }
-    if (!committed) this.broadcast(closing);
+    // Navigating away, closing a tab, and losing network activity are "leave"
+    // views, not removal from the game. Only explicit host kick or player
+    // leave/unseat actions may change game membership.
+    this.broadcast(closing);
   }
 
   private authenticatedSocketsForUser(userId: string, exclude?: WebSocket) {

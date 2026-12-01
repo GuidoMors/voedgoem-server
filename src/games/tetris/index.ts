@@ -170,11 +170,7 @@ export const tetris: GameModule<TetrisState> = {
         break;
       }
       case "leave":
-        if (!me) return "ignore";
-        if (state.phase === "lobby") delete state.players[actor.userId];
-        else if (state.phase === "playing" && me.alive) dropPlayer(state, me);
-        else return "ignore";
-        break;
+        return "ignore";
       case "start":
         if (!actor.isHost || state.phase !== "lobby" || Object.keys(state.players).length === 0) return "ignore";
         state.phase = "playing";
@@ -243,16 +239,9 @@ export const tetris: GameModule<TetrisState> = {
   },
 
   disconnect(state, userId) {
-    const player = state.players[userId];
-    if (!player) return false;
-    if (state.phase === "lobby") delete state.players[userId];
-    else if (state.phase === "playing" && player.alive && state.teamCount > 0) {
-      (state.disconnects ??= {})[userId] = Date.now();
-    }
-    else if (state.phase === "playing" && player.alive) dropPlayer(state, player);
-    else return false;
-    finishIfOver(state);
-    return true;
+    void state;
+    void userId;
+    return false;
   },
 
   connect(state, userId) {

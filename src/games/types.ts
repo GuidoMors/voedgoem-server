@@ -36,7 +36,8 @@ export interface GameModule<S> {
   // Called when a user's authenticated connection is activated.
   connect?(state: S, userId: string): boolean;
   handle(state: S, actor: Actor, message: Record<string, unknown>, context: Context): Outcome;
-  // Called when a user's last socket closed. Returns true if the state changed.
+  // Legacy hook for game-local reconnect state. Socket closure must not remove
+  // a participant; only a host's kick action or an explicit leave/unseat action may do that.
   disconnect(state: S, userId: string): boolean;
   // Join messages (one per open spot) that would seat this user right now; empty when they can't join. Used by admin test bots.
   openSpots?(state: S, userId: string): Record<string, unknown>[];

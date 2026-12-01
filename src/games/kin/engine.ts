@@ -116,8 +116,8 @@ const HANDLERS: Record<string, ActionHandler> = {
     }
   },
   leave: {
-    validate: (state, action) => inLobby(state) ?? (state.players[action.actor.id] ? null : "You are not playing."),
-    apply: (state, action) => removePlayer(state, action.actor.id)
+    validate: () => "Only the host can remove a player.",
+    apply: () => undefined
   },
   kick: {
     validate(state, action) {

@@ -9,6 +9,11 @@
 - Read [PROJECT_CONTEXT.md](./PROJECT_CONTEXT.md) and the relevant [requirements](./REQUIREMENTS.md) before implementation.
 - Read the affected game's guide, if present, and keep game-specific technical documentation in its `src/games/<id>/` folder.
 - When adding a game, complete the cross-repository [new-game checklist](../voedgoem/README.md#adding-a-game): discover and apply its favicon, theme its hub bar and statistics tab/modal, register statistics, and verify its results path.
+- Theme the top Chat tab and Chat modal for every new game in the frontend game stylesheet and verify them in the browser.
+- Keep the top-left `voedgoem` brand in the shared `'Press Start 2P', 'Courier New', monospace` font; games may change only its color.
+- Lobby player bars must use the frontend's shared `Person` component with `isYou` and `disconnected`; no separate lobby You/Connected/Offline/Waiting player pills.
+- Statistics game selection must remain one shared dropdown, not per-game buttons.
+- The shared test-bot panel must start collapsed and remain controlled by the frontend lobby, not by each game module.
 - AI assistants should feel free to start local frontend and backend services for testing changes.
 - The game registry is generated. Follow [README.md](./README.md), not historical instructions to edit a shared registry manually.
 - Keep server validation, per-viewer hidden information, read-only display accounts, and exclusion of bot results intact.

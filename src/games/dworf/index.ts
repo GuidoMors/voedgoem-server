@@ -478,9 +478,7 @@ export const dworf: GameModule<DworfState> = {
         return "save";
       }
       case "unseat":
-        if (state.phase !== "lobby" || !seat) return "ignore";
-        delete state.seats[actor.userId];
-        return "save";
+        return "ignore";
       case "kick": {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if (!actor.isHost || state.phase !== "lobby" || !target) return "ignore";
@@ -683,10 +681,9 @@ export const dworf: GameModule<DworfState> = {
   },
 
   disconnect(state, userId) {
-    // Once the game is running every player keeps their seat so they can come back.
-    if (state.phase !== "lobby" || !state.seats[userId]) return false;
-    delete state.seats[userId];
-    return true;
+    void state;
+    void userId;
+    return false;
   },
 
   participants: state => new Set(state.phase === "lobby" ? Object.keys(state.seats) : state.players.map(player => player.id)),

@@ -222,9 +222,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         return "save";
       }
       case "unseat":
-        if (state.phase !== "lobby" || !seat) return "ignore";
-        delete state.seats[actor.userId];
-        return "save";
+        return "ignore";
       case "kick": {
         // The host can remove anyone from their position. During the draft the captains stay, since the draft depends on them.
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
@@ -369,13 +367,9 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   },
 
   disconnect(state, userId) {
-    const seat = state.seats[userId];
-    if (!seat) return false;
-    // During the draft a captain keeps their seat so the draft can continue after a reconnect.
-    const droppable = state.phase === "lobby" || (state.phase === "draft" && seat.role === "player");
-    if (!droppable) return false;
-    delete state.seats[userId];
-    return true;
+    void state;
+    void userId;
+    return false;
   },
 
   participants: state => new Set(Object.keys(state.seats)),

@@ -379,7 +379,7 @@ test("a saved true/false answer from the previous review flow is resolved once",
   });
 });
 
-test("only the active joined player can act and a match disconnect preserves the seat", () => {
+test("only the active joined player can act and socket disconnect never removes the seat", () => {
   const state = waarLigtDatLand.create();
   assert.equal(waarLigtDatLand.openSpots(state, "bot-1").length, 1);
   assert.equal(waarLigtDatLand.handle(state, host, { type: "join" }, context), "save");
@@ -389,10 +389,10 @@ test("only the active joined player can act and a match disconnect preserves the
 
   const target = state.targetId!;
   assert.equal(waarLigtDatLand.handle(state, guest, { type: "guess", countryId: target }, context), "ignore");
-  assert.equal(waarLigtDatLand.disconnect(state, host.userId), true);
+  assert.equal(waarLigtDatLand.disconnect(state, host.userId), false);
   assert.deepEqual([...waarLigtDatLand.participants(state)], ["host", "guest"]);
-  assert.equal(state.turnIndex, 1);
-  assert.equal(waarLigtDatLand.connect(state, host.userId), true);
+  assert.equal(state.turnIndex, 0);
+  assert.equal(waarLigtDatLand.connect(state, host.userId), false);
   assert.equal(state.players.host.connected, true);
   assert.equal(waarLigtDatLand.openSpots(state, "bot-1").length, 0);
 });

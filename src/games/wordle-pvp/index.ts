@@ -337,9 +337,7 @@ export const wordlePvp: GameModule<WordleState> = {
         return "save";
       }
       case "leave": {
-        if (state.phase !== "lobby" || !seat) return "ignore";
-        delete state.seats[actor.userId];
-        return "save";
+        return "ignore";
       }
       case "update_settings": {
         if (!actor.isHost || state.phase !== "lobby") return "ignore";
@@ -450,9 +448,9 @@ export const wordlePvp: GameModule<WordleState> = {
   },
 
   disconnect(state, userId) {
-    return state.phase === "lobby" && !!state.seats[userId]
-      ? (delete state.seats[userId], true)
-      : false;
+    void state;
+    void userId;
+    return false;
   },
 
   openSpots(state, userId) {

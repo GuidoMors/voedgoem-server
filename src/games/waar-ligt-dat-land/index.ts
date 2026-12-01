@@ -307,9 +307,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         return "save";
       }
       case "leave":
-        if (state.phase !== "lobby" || !player) return "ignore";
-        delete state.players[actor.userId];
-        return "save";
+        return "ignore";
       case "kick":
         if (!actor.isHost || state.phase !== "lobby" || typeof message.userId !== "string" || !state.players[message.userId]) return "ignore";
         delete state.players[message.userId];
@@ -455,16 +453,9 @@ export const waarLigtDatLand: GameModule<WorldState> = {
   },
 
   disconnect(state, userId) {
-    const player = state.players[userId];
-    if (!player) return false;
-    if (state.phase === "lobby") {
-      delete state.players[userId];
-      return true;
-    }
-    if (state.phase !== "playing" || !player.connected) return false;
-    player.connected = false;
-    if (activePlayer(state)?.id === userId) advanceTurn(state);
-    return true;
+    void state;
+    void userId;
+    return false;
   },
 
   participants: state => new Set(Object.keys(state.players)),
