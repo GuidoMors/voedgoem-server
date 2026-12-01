@@ -3,6 +3,7 @@ import type { Avatar } from "./avatar";
 export interface Env {
   DB: D1Database;
   LOBBY: DurableObjectNamespace;
+  RATE_LIMITER: DurableObjectNamespace;
   CORS_ORIGINS: string;
 }
 

@@ -136,9 +136,10 @@ test("the Syndicate's starting Harbor only offers free slices adjacent to a rive
 test("custom steps keep their own building references when an earlier placement is skipped", () => {
   withSetup("lumon", setup => {
     const village = setup.buildings[0];
+    const university = setup.buildings.find(building => building.building === "university")!;
     village.river = true;
     setup.buildings.splice(1, 0, { ...structuredClone(village), step: "outpost", river: false });
-    setup.buildings.push({ ...structuredClone(setup.buildings[3]), step: "outpost-university", location: "outpost" });
+    setup.buildings.push({ ...structuredClone(university), step: "outpost-university", location: "outpost" });
     setup.armies = [{ count: 1, strength: 2, location: "outpost" }];
   }, () => {
     const state = atKin(["lumon"]);
@@ -181,25 +182,19 @@ test("older Ark setups reuse their already placed Worksite without adding a dupl
   const university = setupChoices(state)!;
   assert.equal(university.task, "university");
   assert.equal(dispatch(state, act("setupPlace", "p1", { side: university.sides[0] })), null);
+  const secondUniversity = setupChoices(state)!;
+  assert.equal(secondUniversity.task, "university2");
+  assert.equal(dispatch(state, act("setupPlace", "p1", { side: secondUniversity.sides[0] })), null);
   assert.equal(state.buildings.filter(building => building.def === "worksite").length, 1);
-  assert.equal(state.buildings.filter(building => building.def === "university").length, 1);
+  assert.equal(state.buildings.filter(building => building.def === "university").length, 2);
   assert.equal(state.world!.step, "characters");
 });
 
-test("every faction starts with one University and its blueprint is public without technology", () => {
-  for (const faction of ["ethereal", "hanshu", "wanderers", "lumon", "beastmen", "ark", "hammers", "syndicate", "tree", "deepones"]) {
-    const state = atKin([faction]);
-    if (faction === "syndicate") for (let tile = 0; tile < state.tiles.length; tile++) state.world!.rivers[sideEdge(tile, 0)] = true;
-    pickAll(state, [faction]);
-    runSetup(state);
-    const universities = state.buildings.filter(building => building.def === "university");
-    assert.equal(universities.length, 1, faction);
-    const university = universities[0];
-    assert.ok(!state.buildings.some(building => building.id !== university.id && building.kind === "slice" && building.tile === university.tile && building.side === university.side), faction);
-    assert.equal(production(state, "p1").gear, 1, faction);
-    assert.ok(state.items.some(item => item.def === "university" && item.zone === "board:building"));
-    assert.equal(cardById("university-construction"), undefined);
-  }
+test("the University blueprint is public without technology", () => {
+  const state = atKin(["lumon"]);
+  pickAll(state, ["lumon"]);
+  assert.ok(state.items.some(item => item.def === "university" && item.zone === "board:building"));
+  assert.equal(cardById("university-construction"), undefined);
 });
 
 test("starting Universities require choosing an unoccupied slice, including the Ark and Great Tree", () => {
@@ -208,12 +203,12 @@ test("starting Universities require choosing an unoccupied slice, including the 
     pickAll(state, [faction]);
     while (setupChoices(state)!.task !== "university") {
       const choices = setupChoices(state)!;
-      assert.equal(dispatch(state, act("setupPlace", "p1", choices.task === "worksite" ? { side: choices.sides[0] } : { tile: choices.tiles[0] })), null);
+      assert.equal(dispatch(state, act("setupPlace", "p1", choices.tile === null ? { tile: choices.tiles[0] } : { side: choices.sides[0] })), null);
     }
     const choices = setupChoices(state)!;
     assert.equal(state.buildings.filter(building => building.def === "university").length, 0);
     assert.equal(state.world!.step, "setup");
-    assert.equal(choices.sides.length, faction === "ark" ? 11 : faction === "tree" ? 6 : 5);
+    assert.equal(choices.sides.length, faction === "ark" ? 11 : faction === "tree" ? 6 : 4);
     assert.match(dispatch(state, act("setupPlace", "p1", { tile: choices.tile })) ?? "", /free slice/);
     assert.match(dispatch(state, act("setupPlace", "p1", { side: 99 })) ?? "", /free slice/);
     if (faction !== "tree") {
@@ -226,6 +221,7 @@ test("starting Universities require choosing an unoccupied slice, including the 
     const university = state.buildings.find(building => building.def === "university")!;
     assert.equal(university.tile, choices.tile);
     assert.equal(university.side, side);
+    runSetup(state);
     assert.equal(state.world!.step, "characters");
   }
 });

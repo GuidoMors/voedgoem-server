@@ -4,6 +4,23 @@ import { verifyPassword } from "./auth";
 import type { Env } from "./env";
 import { DISPLAY_VIEWER } from "./viewer";
 import { MODULES } from "./games/registry";
+import { flushPendingGameResults, type PendingGameResult } from "./game-results";
+import {
+  acceptLobbyPassword,
+  botSnapshotsForAdmin,
+  canManageBots,
+  humanResultPlayers,
+  isDisplaySocket,
+  isLobbyAuthenticated,
+  isParticipatingSocket,
+  passwordFailure,
+  shouldHandleLobbyPassword
+} from "./lobby-helpers";
+import {
+  createLobbyLifecycleCounters,
+  logLobbyEvent,
+  type LobbyLifecycleCounters
+} from "./lobby-observability";
 
 interface Bot {
   id: string;
@@ -23,6 +40,8 @@ interface State {
   autoBots?: boolean;
   // Avatars of people who connected, so players keep theirs while temporarily offline.
   avatars?: Record<string, Avatar>;
+  pendingGameResults?: PendingGameResult[];
+  matchSequence?: number;
 }
 
 interface ChatMessage {
@@ -38,12 +57,13 @@ interface Attachment {
   isAdmin?: boolean;
   isDisplay?: boolean;
   isAuthenticated?: boolean;
+  connectionActivated?: boolean;
   passwordHash?: string;
   passwordAttempts?: number;
   avatar?: Avatar;
 }
 
-const isAuthenticated = (who: Attachment) => who.isAuthenticated ?? !who.passwordHash;
+const isAuthenticated = (who: Attachment) => isLobbyAuthenticated(who);
 
 const MAX_BOTS = 20;
 
@@ -56,6 +76,7 @@ const VOLATILE_BROADCAST_MS = 100;
 export class Lobby extends DurableObject<Env> {
   private readonly runtimeEnv: Env;
   private state: State | null = null;
+  private lifecycleCounters: LobbyLifecycleCounters = createLobbyLifecycleCounters();
   private chatMessages: ChatMessage[] = [];
   private lastChatByUser = new Map<string, number>();
   private lastVolatileBroadcast = 0;
@@ -113,6 +134,8 @@ export class Lobby extends DurableObject<Env> {
     }
     await this.loadChat();
     this.scheduleTick();
+    await this.flushResultOutbox();
+    await this.scheduleResultRetry();
   }
 
   private async loadChat() {
@@ -132,9 +155,46 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private async scheduleChatExpiry() {
-    const expiresAt = this.chatMessages[0]?.createdAt + CHAT_RETENTION_MS;
-    if (expiresAt) await this.ctx.storage.setAlarm(expiresAt);
-    else await this.ctx.storage.deleteAlarm();
+    await this.scheduleNextAlarm();
+  }
+
+  private async scheduleNextAlarm() {
+    const chatExpiry = this.chatMessages[0]?.createdAt + CHAT_RETENTION_MS;
+    const nextResultAttempt = this.state?.pendingGameResults
+      ?.reduce((earliest, result) => Math.min(earliest, result.nextAttemptAt), Number.POSITIVE_INFINITY);
+    const deadlines = [chatExpiry, nextResultAttempt].filter((deadline): deadline is number => Number.isFinite(deadline));
+    if (!deadlines.length) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    try {
+      await this.ctx.storage.setAlarm(Math.min(...deadlines));
+    } catch (error) {
+      this.lifecycleCounters.alarmFailures++;
+      logLobbyEvent(this.ctx.id.toString(), "alarm_scheduling_failed", {
+        error: error instanceof Error ? error.message : "unknown"
+      });
+    }
+  }
+
+  private async flushResultOutbox() {
+    const state = this.state;
+    if (!state?.pendingGameResults?.length) return;
+    const previous = JSON.stringify(state.pendingGameResults);
+    const flushed = await flushPendingGameResults(this.runtimeEnv.DB, state.pendingGameResults);
+    this.lifecycleCounters.resultFlushes++;
+    if (flushed.pending.length > 0) {
+      this.lifecycleCounters.resultFlushFailures++;
+      logLobbyEvent(this.ctx.id.toString(), "pending_results_remaining", {
+        pendingCount: flushed.pending.length
+      });
+    }
+    state.pendingGameResults = flushed.pending;
+    if (JSON.stringify(state.pendingGameResults) !== previous) await this.save();
+  }
+
+  private async scheduleResultRetry() {
+    await this.scheduleNextAlarm();
   }
 
   async alarm() {
@@ -143,9 +203,9 @@ export class Lobby extends DurableObject<Env> {
     if (this.chatMessages.length !== previousLength) {
       await this.persistChat();
       this.broadcastChatHistory();
-    } else {
-      await this.scheduleChatExpiry();
     }
+    await this.flushResultOutbox();
+    await this.scheduleNextAlarm();
   }
 
   private broadcastChatHistory(target?: WebSocket) {
@@ -215,7 +275,11 @@ export class Lobby extends DurableObject<Env> {
     }
 
     if (url.pathname === "/summary" && request.method === "GET") {
-      return new Response(JSON.stringify({ playerCount: this.state ? this.module().participants(this.state.data).size : 0 }), {
+      return new Response(JSON.stringify({
+        playerCount: this.state ? this.module().participants(this.state.data).size : 0,
+        pendingResultCount: this.state?.pendingGameResults?.length ?? 0,
+        lifecycle: this.lifecycleCounters
+      }), {
         headers: { "Content-Type": "application/json" }
       });
     }
@@ -227,6 +291,7 @@ export class Lobby extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
       this.state = null;
       this.chatMessages = [];
+      this.lifecycleCounters = createLobbyLifecycleCounters();
       return new Response(null, { status: 204 });
     }
 
@@ -267,6 +332,7 @@ export class Lobby extends DurableObject<Env> {
       isAdmin: request.headers.get("x-is-admin") === "1",
       isDisplay,
       isAuthenticated: !passwordHash || request.headers.get("x-is-lobby-host") === "1",
+      connectionActivated: false,
       passwordHash: request.headers.get("x-is-lobby-host") === "1" ? undefined : passwordHash,
       avatar: avatar ?? undefined,
       passwordAttempts: 0
@@ -282,9 +348,34 @@ export class Lobby extends DurableObject<Env> {
   private async activateConnection(ws: WebSocket) {
     const who = ws.deserializeAttachment() as Attachment | null;
     if (!who) return;
-    const connectionChanged = isAuthenticated(who) && !who.isDisplay
-      ? this.module().connect?.(this.state!.data, who.userId) ?? false
-      : false;
+    if (!isParticipatingSocket(isAuthenticated(who), isDisplaySocket(who)) || who.connectionActivated) {
+      if (isAuthenticated(who) && isDisplaySocket(who)) {
+        this.lifecycleCounters.displaysOpened++;
+        logLobbyEvent(this.ctx.id.toString(), "display_connection_opened");
+        this.broadcast();
+        this.broadcastChatHistory(ws);
+      }
+      return;
+    }
+
+    const alreadyActivated = this.authenticatedSocketsForUser(who.userId).length > 0;
+    if (alreadyActivated) {
+      this.lifecycleCounters.duplicateConnectionsIgnored++;
+      logLobbyEvent(this.ctx.id.toString(), "duplicate_connection_ignored", { userId: who.userId });
+      who.connectionActivated = true;
+      ws.serializeAttachment(who);
+      await this.save();
+      this.broadcast();
+      this.broadcastAvatars();
+      this.broadcastChatHistory(ws);
+      return;
+    }
+
+    const connectionChanged = this.module().connect?.(this.state!.data, who.userId) ?? false;
+    who.connectionActivated = true;
+    this.lifecycleCounters.connectionsActivated++;
+    logLobbyEvent(this.ctx.id.toString(), "connection_activated", { userId: who.userId });
+    ws.serializeAttachment(who);
     const avatars = (this.state!.avatars ??= {});
     if (who.isDisplay || !who.avatar) delete avatars[who.userId];
     else avatars[who.userId] = who.avatar;
@@ -313,10 +404,21 @@ export class Lobby extends DurableObject<Env> {
     }
 
     if (!isAuthenticated(who)) {
-      if (message.type !== "lobby:password" || typeof message.password !== "string" || !who.passwordHash) return;
-      if (!(await verifyPassword(message.password, who.passwordHash))) {
-        who.passwordAttempts = (who.passwordAttempts ?? 0) + 1;
-        if (who.passwordAttempts >= 5) {
+      if (!shouldHandleLobbyPassword(false, message.type, message.password, !!who.passwordHash)) return;
+      const password = message.password;
+      if (typeof password !== "string" || !who.passwordHash) return;
+      if (!(await verifyPassword(password, who.passwordHash))) {
+        const failure = passwordFailure(who.passwordAttempts ?? 0);
+        who.passwordAttempts = failure.attempts;
+        this.lifecycleCounters.passwordFailures++;
+        logLobbyEvent(this.ctx.id.toString(), "lobby_password_failed", {
+          attempts: failure.attempts
+        });
+        if (failure.close) {
+          this.lifecycleCounters.passwordSocketsClosed++;
+          logLobbyEvent(this.ctx.id.toString(), "lobby_password_socket_closed", {
+            attempts: failure.attempts
+          });
           try { ws.close(1008, "Too many incorrect password attempts"); } catch { /* socket is going away */ }
           return;
         }
@@ -324,14 +426,14 @@ export class Lobby extends DurableObject<Env> {
         try { ws.send(JSON.stringify({ type: "password_required", message: "Incorrect password. Try again." })); } catch { /* socket is going away */ }
         return;
       }
-      who.isAuthenticated = true;
-      delete who.passwordHash;
-      delete who.passwordAttempts;
+      Object.assign(who, acceptLobbyPassword(who));
       ws.serializeAttachment(who);
+      this.lifecycleCounters.passwordSuccesses++;
+      logLobbyEvent(this.ctx.id.toString(), "lobby_password_succeeded");
       await this.activateConnection(ws);
       return;
     }
-    if (who.isDisplay) return;
+    if (isDisplaySocket(who)) return;
     if (message.type === "chat:send") {
       await this.handleChatMessage(ws, who, message.text);
       return;
@@ -344,7 +446,7 @@ export class Lobby extends DurableObject<Env> {
 
     // Admin-only testing tools: manage bots and act on their behalf.
     if (message.type === "bot:add" || message.type === "bot:remove" || message.type === "bot:act" || message.type === "bot:join" || message.type === "bot:auto" || message.type === "bot:forcePass") {
-      if (!who.isAdmin) return;
+      if (!canManageBots(!!who.isAdmin)) return;
       const bots = (state.bots ??= []);
       if (message.type === "bot:add") {
         if (bots.length >= MAX_BOTS) {
@@ -456,19 +558,28 @@ export class Lobby extends DurableObject<Env> {
     const state = this.state;
     if (state) this.runAutoBots(state);
     const result = state ? this.module().takeResult?.(state.data) : null;
-    await this.save();
     if (state && result) {
-      const humans = result.players.filter(player => !player.userId.startsWith("bot-"));
-      try {
-        if (humans.length) {
-          await this.env.DB.batch(humans.map(player =>
-            this.env.DB.prepare(`INSERT INTO "gameResults" ("game", "userId", "role", "won", "flag", "score", "extra", "playerGuesses", "yellowDiscoveries", "greenDiscoveries") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`)
-              .bind(state.game, player.userId, player.role, player.won ? 1 : 0, player.flag ? 1 : 0, player.score ?? 0, player.extra ?? 0, player.guesses ?? 0, player.yellow ?? 0, player.green ?? 0)));
+      const humans = humanResultPlayers(result.players);
+      if (humans.length) {
+        const matchSequence = (state.matchSequence ?? 0) + 1;
+        state.matchSequence = matchSequence;
+        const resultId = `${state.game}:${this.ctx.id.toString()}:${matchSequence}`;
+        const pending = state.pendingGameResults ??= [];
+        if (!pending.some(entry => entry.resultId === resultId)) {
+          const now = Date.now();
+          pending.push({
+            resultId,
+            game: state.game,
+            players: humans,
+            attempts: 0,
+            nextAttemptAt: now
+          });
         }
-      } catch (error) {
-        console.error("Could not store game results", error);
       }
     }
+    await this.save();
+    await this.flushResultOutbox();
+    await this.scheduleResultRetry();
     this.broadcast();
   }
 
@@ -485,13 +596,28 @@ export class Lobby extends DurableObject<Env> {
     const state = this.state;
     const who = closing.deserializeAttachment() as Attachment | null;
     let committed = false;
-    if (state && who && isAuthenticated(who) && !this.connectedUserIds(closing).has(who.userId)) {
+    if (state && who && who.connectionActivated && isAuthenticated(who) && !who.isDisplay &&
+        this.authenticatedSocketsForUser(who.userId, closing).length === 0) {
       if (this.module().disconnect(state.data, who.userId)) {
+        this.lifecycleCounters.disconnects++;
+        logLobbyEvent(this.ctx.id.toString(), "connection_disconnected", { userId: who.userId });
         await this.commit();
         committed = true;
       }
     }
     if (!committed) this.broadcast(closing);
+  }
+
+  private authenticatedSocketsForUser(userId: string, exclude?: WebSocket) {
+    return this.ctx.getWebSockets().filter(ws => {
+      if (ws === exclude || ws.readyState !== WebSocket.READY_STATE_OPEN) return false;
+      const who = ws.deserializeAttachment() as Attachment | null;
+      return !!who &&
+        who.userId === userId &&
+        isAuthenticated(who) &&
+        !who.isDisplay &&
+        who.connectionActivated === true;
+    });
   }
 
   private connectedUserIds(exclude?: WebSocket) {
@@ -545,12 +671,16 @@ export class Lobby extends DurableObject<Env> {
       const who = ws.deserializeAttachment() as Attachment | null;
       if (!who || !isAuthenticated(who)) continue;
       let data: string | null = null;
-      if (who?.isDisplay) {
+      if (isDisplaySocket(who)) {
         // Displays get the spectator view and never count as connected players.
         data = JSON.stringify({ ...shared, ...game.snapshot(state.data, DISPLAY_VIEWER, connectedIds) });
       } else if (who?.isAdmin && state.bots?.length) {
         // Admins also receive each bot's own view so they can play as them.
-        const botViews = Object.fromEntries(state.bots.map(bot => [bot.id, game.snapshot(state.data, bot.id, connectedIds)]));
+        const botViews = botSnapshotsForAdmin(
+          !!who.isAdmin,
+          state.bots,
+          botId => game.snapshot(state.data, botId, connectedIds)
+        );
         data = JSON.stringify({ ...shared, ...game.snapshot(state.data, who.userId, connectedIds), botViews });
       } else {
         data = cached;

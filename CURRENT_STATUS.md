@@ -1,7 +1,41 @@
 # Current Status
 
-Last documentation review: 2026-11-08. This is a dated local-source review,
-not a guarantee about the current production deployment or database.
+Last documentation review: 2026-12-01. This includes the latest local and
+remote verification performed for the current codebase.
+
+## Verified deployment
+
+- Remote D1 migrations `0012_plenet_question_edits.sql` and
+  `0013_game_result_id.sql` are applied.
+- Worker `voedgoem-api` deployment version
+  `bc06f03c-38f8-467a-a574-ee7ff2cdea2c` is deployed.
+- `/api/health` returns `{"ok":true}`.
+- Login and registration were tested through the deployed frontend and the
+  login rate limiter returned `429` with `Retry-After: 900` when exceeded.
+- A temporary remote test account created during verification was removed.
+
+## Local implementation
+
+- Ten game modules are in the generated registry: Blokus, Codenames, Dworf,
+  Kin, Pass Time, Tetris, 31 Seconds, Werewolves, Wordle PvP and Waar ligt dat
+  land.
+- The shared server provides accounts, hoster and display roles, protected
+  lobbies, chat, bot controls, viewer-specific snapshots and statistics.
+- Authentication login and registration use the SQLite-backed `RateLimiter`
+  Durable Object. Login failures are limited by IP, username and IP+username;
+  registration attempts are limited by IP.
+- Completed-game results use a Durable Object outbox and an idempotent
+  `resultId` plus `(resultId, userId)` database unique index.
+- Migrations `0001` through `0013` are present locally and the remote database
+  reports no migrations left to apply.
+- Server validation passed: 468 tests, TypeScript typecheck and Wrangler
+  dry-run build.
+
+## Historical verification
+
+- Earlier deployment and browser checks are historical and are superseded by
+  the 2026-12-01 production verification above.
+*** End Patch
 
 ## Local implementation
 

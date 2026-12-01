@@ -75,8 +75,15 @@ Migration history:
 9. `0009_word_feedback.sql`: player reports and recommendations.
 10. `0010_pass_time_clocks.sql`: starter/custom clock catalog.
 11. `0011_wordle_player_stats.sql`: additional per-player guess and discovery result fields.
+12. `0012_plenet_question_edits.sql`: persisted question and explanation edits for Where Is That Country.
+13. `0013_game_result_id.sql`: stable, idempotent result identity for Durable Object result delivery.
 
 Read migrations before changing schema. Do not edit already-applied migrations; add a new one.
+
+The `RateLimiter` Durable Object owns a separate SQLite table for short-lived
+login and registration counters. It is not implemented in D1. Login limits are
+applied by IP, normalized username, and IP+username. Registration limits are
+applied by IP. Successful login clears username and IP+username counters.
 
 `users` includes ID, case-insensitive unique username, password hash, admin/hoster/display flags, recovery-key hash, creation date, avatar. `sessions` stores token hashes and expiry. `lobbies` stores ID/game/name/host/time. `gameResults` stores game/user/role/win/flag/score/extra/time.
 

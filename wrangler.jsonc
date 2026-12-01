@@ -13,9 +13,15 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
+    "bindings": [
+      { "name": "LOBBY", "class_name": "Lobby" },
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Lobby"] },
+    { "tag": "v2", "new_sqlite_classes": ["RateLimiter"] }
+  ],
   "vars": {
     "CORS_ORIGINS": "https://voedgoem.guidomors.workers.dev,https://voedgoem.app"
   },

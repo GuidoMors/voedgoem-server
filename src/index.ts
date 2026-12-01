@@ -10,11 +10,20 @@ import { GAME_STATS } from "./stats";
 import {
   authenticate, createSession, generateRecoveryKey, hashPassword, hashRecoveryKey, randomId, sha256Hex, verifyPassword
 } from "./auth";
+import { normalizeRateLimitIp, normalizeRateLimitUsername } from "./rate-limiter-policy";
+
+interface RateLimiterStub {
+  evaluate(
+    checks: Array<{ policy: string; key: string }>,
+    action: "check" | "failure" | "success"
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
+}
 
 export { Lobby } from "./lobby";
+export { RateLimiter } from "./rate-limiter";
 
 class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public headers?: Record<string, string>) {
     super(message);
   }
 }
@@ -50,26 +59,101 @@ function validateCredentials(username: string, password: string) {
   if (password.length < 3 || password.length > 128) throw new HttpError(400, "Password must be 3-128 characters.");
 }
 
+const rateLimiterStub = (env: Env) =>
+  env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("auth")) as unknown as RateLimiterStub;
+
+async function checkLoginLimit(request: Request, env: Env, username: string) {
+  const ip = normalizeRateLimitIp(request);
+  const normalizedUsername = normalizeRateLimitUsername(username);
+  return rateLimiterStub(env).evaluate([
+    { policy: "login:ip", key: ip },
+    { policy: "login:user", key: normalizedUsername },
+    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
+  ], "check");
+}
+
+async function recordLoginFailure(request: Request, env: Env, username: string) {
+  const ip = normalizeRateLimitIp(request);
+  const normalizedUsername = normalizeRateLimitUsername(username);
+  return rateLimiterStub(env).evaluate([
+    { policy: "login:ip", key: ip },
+    { policy: "login:user", key: normalizedUsername },
+    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
+  ], "failure");
+}
+
+async function recordLoginSuccess(request: Request, env: Env, username: string) {
+  const ip = normalizeRateLimitIp(request);
+  const normalizedUsername = normalizeRateLimitUsername(username);
+  await rateLimiterStub(env).evaluate([
+    { policy: "login:user", key: normalizedUsername },
+    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
+  ], "success");
+}
+
+async function checkRegistrationLimit(request: Request, env: Env) {
+  const ip = normalizeRateLimitIp(request);
+  return rateLimiterStub(env).evaluate([
+    { policy: "register:ip:hour", key: ip },
+    { policy: "register:ip:day", key: ip }
+  ], "check");
+}
+
+async function recordRegistrationFailure(request: Request, env: Env) {
+  const ip = normalizeRateLimitIp(request);
+  return rateLimiterStub(env).evaluate([
+    { policy: "register:ip:hour", key: ip },
+    { policy: "register:ip:day", key: ip }
+  ], "failure");
+}
+
+async function recordRegistrationSuccess(request: Request, env: Env) {
+  const ip = normalizeRateLimitIp(request);
+  await rateLimiterStub(env).evaluate([
+    { policy: "register:ip:hour", key: ip },
+    { policy: "register:ip:day", key: ip }
+  ], "success");
+}
+
 async function register(request: Request, env: Env) {
   const body = await readBody(request);
   const username = text(body.username).trim();
   const password = text(body.password);
   validateCredentials(username, password);
+  const registrationLimit = await checkRegistrationLimit(request, env);
+  if (!registrationLimit.allowed) {
+    throw new HttpError(429, "Too many attempts. Try again later.", {
+      "Retry-After": String(registrationLimit.retryAfterSeconds)
+    });
+  }
   const id = crypto.randomUUID();
   try {
     await env.DB.prepare(`INSERT INTO "users" ("id", "username", "passwordHash") VALUES (?1, ?2, ?3)`)
       .bind(id, username, await hashPassword(password)).run();
   } catch {
+    await recordRegistrationFailure(request, env);
     throw new HttpError(409, "That username is already taken.");
   }
+  await recordRegistrationSuccess(request, env);
   return json({ token: await createSession(env, id), user: { id, username, isAdmin: false, isHoster: false, isDisplay: false, avatar: null } }, 201);
 }
 
 async function login(request: Request, env: Env) {
   const body = await readBody(request);
+  const username = text(body.username).trim();
+  const loginLimit = await checkLoginLimit(request, env, username);
+  if (!loginLimit.allowed) {
+    throw new HttpError(429, "Too many attempts. Try again later.", {
+      "Retry-After": String(loginLimit.retryAfterSeconds)
+    });
+  }
   const row = await env.DB.prepare(`SELECT "id", "username", "passwordHash", "isAdmin", "isHoster", "isDisplay", "avatar" FROM "users" WHERE "username" = ?1`)
-    .bind(text(body.username).trim()).first<{ id: string; username: string; passwordHash: string; isAdmin: number; isHoster: number; isDisplay: number; avatar: string | null }>();
-  if (!row || !(await verifyPassword(text(body.password), row.passwordHash))) throw new HttpError(401, "Username or password is incorrect.");
+    .bind(username).first<{ id: string; username: string; passwordHash: string; isAdmin: number; isHoster: number; isDisplay: number; avatar: string | null }>();
+  if (!row || !(await verifyPassword(text(body.password), row.passwordHash))) {
+    await recordLoginFailure(request, env, username);
+    throw new HttpError(401, "Username or password is incorrect.");
+  }
+  await recordLoginSuccess(request, env, username);
   return json({ token: await createSession(env, row.id), user: { id: row.id, username: row.username, isAdmin: row.isAdmin === 1, isHoster: row.isHoster === 1, isDisplay: row.isDisplay === 1, avatar: parseStoredAvatar(row.avatar) } });
 }
 
@@ -474,7 +558,10 @@ export default {
       for (const [key, value] of Object.entries(cors)) out.headers.set(key, value);
       return out;
     } catch (error) {
-      if (error instanceof HttpError) return new Response(JSON.stringify({ error: error.message }), { status: error.status, headers: { "Content-Type": "application/json", ...cors } });
+      if (error instanceof HttpError) return new Response(JSON.stringify({ error: error.message }), {
+        status: error.status,
+        headers: { "Content-Type": "application/json", ...error.headers, ...cors }
+      });
       console.error(error);
       return new Response(JSON.stringify({ error: "Internal server error." }), { status: 500, headers: { "Content-Type": "application/json", ...cors } });
     }

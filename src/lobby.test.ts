@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  isLobbyAuthenticated,
+  passwordFailure,
+  shouldCommitDisconnect,
+  shouldActivateSocket,
+  shouldDisconnectSocket,
+  shouldHandleLobbyPassword,
+  acceptLobbyPassword,
+  isDisplaySocket,
+  isParticipatingSocket,
+  canManageBots,
+  botSnapshotsForAdmin,
+  lobbySummaryFields,
+  humanResultPlayers
+} from "./lobby-helpers";
+
+test("password protection remains unauthenticated until password succeeds", () => {
+  assert.equal(isLobbyAuthenticated({ passwordHash: "stored", passwordAttempts: 0 }), false);
+  assert.equal(isLobbyAuthenticated({ isAuthenticated: true, passwordHash: "stored" }), true);
+  assert.equal(isLobbyAuthenticated({}), true);
+});
+
+test("five incorrect lobby passwords close the socket", () => {
+  assert.deepEqual(passwordFailure(0), { close: false, attempts: 1 });
+  assert.deepEqual(passwordFailure(3), { close: false, attempts: 4 });
+  assert.deepEqual(passwordFailure(4), { close: true, attempts: 5 });
+});
+
+test("disconnect is committed only for the last authenticated socket", () => {
+  assert.equal(shouldCommitDisconnect(true, true, true), true);
+  assert.equal(shouldCommitDisconnect(true, false, false), false);
+  assert.equal(shouldCommitDisconnect(true, true, false), false);
+  assert.equal(shouldCommitDisconnect(false, true, false), false);
+});
+
+test("human result filtering excludes every bot id", () => {
+  const players = [
+    { userId: "user-1", role: "player", won: true },
+    { userId: "bot-1", role: "player", won: false },
+    { userId: "bot-20", role: "player", won: false }
+  ];
+  assert.deepEqual(humanResultPlayers(players), [players[0]]);
+});
+
+test("first socket activates while duplicate and display sockets do not", () => {
+  assert.equal(shouldActivateSocket(true, false, false), true);
+  assert.equal(shouldActivateSocket(true, false, true), false);
+  assert.equal(shouldActivateSocket(true, true, false), false);
+  assert.equal(shouldActivateSocket(false, false, false), false);
+});
+
+test("disconnect occurs only after the final activated socket closes", () => {
+  assert.equal(shouldDisconnectSocket(true, true, false, 0), true);
+  assert.equal(shouldDisconnectSocket(true, true, false, 1), false);
+  assert.equal(shouldDisconnectSocket(true, true, true, 0), false);
+  assert.equal(shouldDisconnectSocket(false, true, false, 0), false);
+  assert.equal(shouldDisconnectSocket(true, false, false, 0), false);
+});
+
+test("password messages are handled only before authentication", () => {
+  assert.equal(shouldHandleLobbyPassword(false, "lobby:password", "secret", true), true);
+  assert.equal(shouldHandleLobbyPassword(true, "lobby:password", "secret", true), false);
+  assert.equal(shouldHandleLobbyPassword(false, "chat:send", "secret", true), false);
+  assert.equal(shouldHandleLobbyPassword(false, "lobby:password", 123, true), false);
+  assert.equal(shouldHandleLobbyPassword(false, "lobby:password", "secret", false), false);
+});
+
+test("successful password authentication clears password state", () => {
+  assert.deepEqual(acceptLobbyPassword({
+    passwordHash: "stored",
+    passwordAttempts: 4
+  }), {
+    isAuthenticated: true,
+    passwordHash: undefined,
+    passwordAttempts: undefined
+  });
+});
+
+test("display sockets never participate or activate", () => {
+  assert.equal(isDisplaySocket({ isDisplay: true }), true);
+  assert.equal(isDisplaySocket({ isDisplay: false }), false);
+  assert.equal(isParticipatingSocket(true, true), false);
+  assert.equal(isParticipatingSocket(true, false), true);
+  assert.equal(isParticipatingSocket(false, false), false);
+});
+
+test("only admins can manage bots and receive bot snapshots", () => {
+  assert.equal(canManageBots(true), true);
+  assert.equal(canManageBots(false), false);
+  assert.equal(botSnapshotsForAdmin(false, [{ id: "bot-1" }], id => ({ id })), null);
+  assert.deepEqual(
+    botSnapshotsForAdmin(true, [{ id: "bot-1" }, { id: "bot-2" }], id => ({ id })),
+    { "bot-1": { id: "bot-1" }, "bot-2": { id: "bot-2" } }
+  );
+});
+
+test("lobby summary exposes aggregate counts without player details", () => {
+  const lifecycle = {
+    connectionsActivated: 2,
+    disconnects: 1
+  };
+  assert.deepEqual(lobbySummaryFields(4, 3, lifecycle), {
+    playerCount: 4,
+    pendingResultCount: 3,
+    lifecycle
+  });
+});

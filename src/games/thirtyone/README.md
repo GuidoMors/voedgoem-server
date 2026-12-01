@@ -2,7 +2,7 @@
 
 Server game rules, state and validation notes. Consult the implementation and tests for current behavior; coordinate UI changes with the sibling frontend.
 
-The easy and hard word pools are in `content/31seconds/`. `npm run words`
+The easy and hard word pools are in `prompts/31seconds/`. `npm run words`
 runs `scripts/build-words.mjs` to produce `words.generated.ts` here; edit
 the source lists rather than the generated file.
 
