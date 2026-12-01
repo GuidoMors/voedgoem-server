@@ -26,6 +26,7 @@ for (const [type, base] of Object.entries(BASE_SHAPES)) {
 const LINE_SCORES = [0, 100, 300, 500, 800];
 const KICKS: [number, number][] = [[0, 0], [-1, 0], [1, 0], [0, -1], [-2, 0], [2, 0]];
 const START_DELAY_MS = 1500;
+export const GARBAGE = 8;
 
 export type Action = "left" | "right" | "down" | "rotate" | "rotateBack" | "hard";
 export const ACTIONS: Action[] = ["left", "right", "down", "rotate", "rotateBack", "hard"];
@@ -133,7 +134,55 @@ export function createTeam(index: number, memberIds: string[], now: number): Tea
   return team;
 }
 
-function clearLines(team: Team) {
+export const garbageForClearedLines = (cleared: number) => {
+  if (cleared === 2) return 1;
+  if (cleared === 3) return 2;
+  if (cleared === 4) return 4;
+  return 0;
+};
+
+export function nextBattleTarget(source: Team, teams: readonly Team[]): Team | null {
+  const alive = teams
+    .filter(team => team.alive)
+    .sort((a, b) => a.index - b.index);
+  if (alive.length < 2) return null;
+  const ordered = [...alive].sort((a, b) => a.index - b.index);
+  const sourcePosition = ordered.findIndex(team => team.index === source.index);
+  if (sourcePosition < 0) return null;
+  for (let offset = 1; offset <= ordered.length; offset++) {
+    const candidate = ordered[(sourcePosition + offset) % ordered.length];
+    if (candidate !== source && candidate.alive) return candidate;
+  }
+  return null;
+}
+
+export function addGarbage(team: Team, count: number) {
+  if (!team.alive || count <= 0) return;
+  if (count >= ROWS) {
+    team.board = Array<number>(ROWS * team.width).fill(GARBAGE);
+    team.alive = false;
+    return;
+  }
+  const keepRows = ROWS - count;
+  const preserved = team.board.slice(0, keepRows * team.width);
+  const garbage: number[] = [];
+  for (let row = 0; row < count; row++) {
+    const hole = Math.floor(Math.random() * team.width);
+    for (let x = 0; x < team.width; x++) garbage.push(x === hole ? 0 : GARBAGE);
+  }
+  team.board = [...preserved, ...garbage];
+
+  for (const piece of Object.values(team.pieces)) {
+    if (!piece) continue;
+    piece.y -= count;
+  }
+  for (const piece of Object.values(team.pieces)) {
+    if (!piece) continue;
+    if (pieceCells(piece).some(([, y]) => y < 0) || blockedByBoard(team, piece)) team.alive = false;
+  }
+}
+
+function clearLines(team: Team, teams: readonly Team[] = [], battleEnabled = false) {
   const width = team.width;
   const rows: number[][] = [];
   const full: number[] = [];
@@ -154,9 +203,13 @@ function clearLines(team: Team) {
     const lowest = Math.max(...pieceCells(piece).map(([, y]) => y));
     piece.y += full.filter(row => row > lowest).length;
   }
+  if (battleEnabled) {
+    const target = nextBattleTarget(team, teams);
+    if (target) addGarbage(target, garbageForClearedLines(full.length));
+  }
 }
 
-function lock(team: Team, id: string) {
+function lock(team: Team, id: string, teams: readonly Team[] = [], battleEnabled = false) {
   const piece = team.pieces[id];
   if (!piece) return;
   team.pieces[id] = null;
@@ -167,11 +220,11 @@ function lock(team: Team, id: string) {
     }
     team.board[y * team.width + x] = piece.type;
   }
-  clearLines(team);
+  clearLines(team, teams, battleEnabled);
   if (team.alive && !team.out.includes(id)) spawn(team, id);
 }
 
-export function act(team: Team, id: string, action: Action): Change {
+export function act(team: Team, id: string, action: Action, teams: readonly Team[] = [], battleEnabled = false): Change {
   const piece = team.pieces[id];
   if (!piece || !team.alive) return "none";
   const place = (candidate: Piece) => {
@@ -203,7 +256,7 @@ export function act(team: Team, id: string, action: Action): Change {
       team.score += distance * 2;
       // Resting on another falling piece isn't a landing; it only locks on the stack or floor.
       if (blockedByBoard(team, { ...current, y: current.y + 1 })) {
-        lock(team, id);
+        lock(team, id, teams, battleEnabled);
         return "locked";
       }
       return distance > 0 ? "moved" : "none";
@@ -211,7 +264,7 @@ export function act(team: Team, id: string, action: Action): Change {
   }
 }
 
-export function tickTeam(team: Team, now: number, pausedMembers: ReadonlySet<string> = new Set()): Change {
+export function tickTeam(team: Team, now: number, pausedMembers: ReadonlySet<string> = new Set(), teams: readonly Team[] = [], battleEnabled = false): Change {
   if (!team.alive) return "none";
   let change: Change = "none";
   if (now >= team.nextDropAt) {
@@ -225,7 +278,7 @@ export function tickTeam(team: Team, now: number, pausedMembers: ReadonlySet<str
         team.pieces[id] = down;
         if (change === "none") change = "moved";
       } else if (blockedByBoard(team, down)) {
-        lock(team, id);
+        lock(team, id, teams, battleEnabled);
         change = "locked";
         if (!team.alive) return change;
       }

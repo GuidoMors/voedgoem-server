@@ -14,21 +14,24 @@
 ## Teams and objective
 
 - The game has two teams: red and blue.
+- The lobby host can enable one-team (singleplayer) mode and choose Red or Blue. Only the selected team may join or start the game.
 - Each team must have at least one player before the game can start, and may have at most 10 players.
-- In the lobby, the host can configure the total team timer (1–60 minutes) and the time deducted from the opposing team for each solved Wordle (0–900 seconds). Defaults are 15 minutes total and a 60-second penalty.
+- There is no overall match countdown or penalty for individual solved Wordles.
 - Both teams receive the same 10 secret words, selected from `src/games/wordle-pvp/words.txt`. Each team has its own independent copy of each puzzle. A team scores one point for each puzzle it solves.
-- The editable word list contains one lowercase five-letter word per line. Add new words on their own lines; blank lines and lines beginning with `#` are ignored. Every listed word is valid both as a possible answer and as an accepted guess.
+- When the match starts, each puzzle begins with one random valid Wordle guess prefilled in both teams' copies. The same starting guess is used for that puzzle number on Red and Blue. A starting guess is selected only if it has no green (correct letter and position) result for that puzzle.
+- `words.txt` is the editable answer pool: one lowercase five-letter word per line. `guesses.txt` expands the accepted guess pool with additional inflections and valid words. Blank lines and comments are ignored in both lists.
 - The team that solves the most puzzles wins.
 
 ## Wordle rules
 
 - Each puzzle uses standard English five-letter Wordle rules and has no guess limit.
-- A guess is accepted only if it appears in `src/games/wordle-pvp/words.txt`.
+- A guess is accepted only if it appears in `src/games/wordle-pvp/guesses.txt` or `src/games/wordle-pvp/words.txt`.
 - Reject guesses that are not in the list. The player stays on the same spot until submitting an accepted guess.
 - After a guess, the player sees its result for 1.5 seconds.
 - Each team has the same ten numbered Wordles with independent guesses and solved states.
 - After an accepted guess and its 1.5-second feedback, the player moves to the next numbered unsolved spot, wrapping from Wordle 10 to Wordle 1. Solved spots are skipped.
-- A player waits if their next unsolved spot is occupied by a teammate. When it becomes free, they take that spot; they do not skip an occupied unsolved spot.
+- A player waits if their next unsolved spot is occupied by a teammate. They wait a maximum of 10 seconds; if the spot does not become free, they move on to the next unsolved spot. When an occupied spot becomes free earlier, they take it immediately.
+- While waiting, the player still sees the occupied Wordle spot’s puzzle board and guess history. Guess controls stay disabled until the player takes the spot.
 - During play, show all ten Wordles for each team in number order, including each letter's latest guess feedback and the avatar/name of the player currently on that spot. Also show players waiting for an occupied spot.
 - If a player has no available spot because all Wordles are solved, show a waiting message with an animated three-dot indicator.
 
@@ -41,22 +44,21 @@
 
 ## Timers and match end
 
-- A new lobby starts in pregame. Players may join either team, but no puzzles are dealt and neither timer runs before the host starts the game.
-- When the host starts the game, deal the puzzles and start each team's timer at the configured total time.
-- A team's remaining time stays at its configured total throughout pregame.
-- When a team solves a puzzle, subtract the configured penalty in seconds from the opposing team's remaining time. A timer cannot go below zero.
-- When a team's timer reaches zero, that team can no longer guess and its score is locked. The other team may continue playing.
-- When a team solves all 10 puzzles, it can no longer guess, its score is locked, and its remaining time is frozen for the tiebreaker. The other team may continue playing.
-- The match ends when all 20 puzzles are solved or when both teams' timers have reached zero.
+- A new lobby starts in pregame. Players may join either team, but no puzzles are dealt and no countdown runs before the host starts the game.
+- When the host starts the game, deal the puzzles.
+- When a team solves all 10 puzzles, it is locked immediately and the opposing team receives exactly 60 seconds to finish as many puzzles as possible.
+- The other team can continue guessing during that 60-second grace period. When it expires, that team is locked.
+- The match also ends if the other team solves all 10 puzzles during the grace period.
+- Individual solved Wordles do not create or reduce a timer.
 - When the match ends, show “Wordling is over” immediately. Reveal the score and winner after five seconds.
 - On the results screen, show each player's guesses and their first-time yellow-letter and green-position discoveries next to their avatar. Count each yellow letter once per puzzle, and each correctly identified green position once per puzzle; attribute a discovery to the player whose guess first reveals it.
+- On the results screen, reveal all ten Wordle answers and show each team’s solved or unsolved state for every puzzle. For solved puzzles, show the avatar/name of the player who submitted the final solving guess.
 
 ## Winner and tiebreakers
 
 1. The team that solved the most puzzles wins.
 2. If tied, the team that used the fewest guesses wins.
-3. If still tied, the team with the most time remaining when it can no longer guess wins. Freeze the time when a team finishes all 10 puzzles; a team that times out has zero time remaining.
-4. If still tied, the match is a draw.
+3. If still tied, the match is a draw.
 
 ## Player statistics
 

@@ -1,5 +1,5 @@
 import type { GameModule } from "../types";
-import { WORDLE_WORDS } from "./words.generated";
+import { WORDLE_GUESSES, WORDLE_WORDS } from "./words.generated";
 
 type TeamId = "red" | "blue";
 type Phase = "lobby" | "playing" | "ending" | "results";
@@ -14,6 +14,9 @@ interface Seat {
 interface GuessRecord {
   guess: string;
   result: ("correct" | "present" | "absent")[];
+  playerId?: string;
+  username?: string;
+  connected?: boolean;
 }
 
 interface Feedback {
@@ -25,17 +28,17 @@ interface Feedback {
 }
 
 interface TeamState {
-  remainingMs: number;
-  lastTickAt: number;
   locked: boolean;
-  timeAtStopMs: number | null;
+  graceDeadlineMs: number | null;
   solved: number[];
   guesses: number;
   positions: Record<string, number>;
   waiting: Record<string, number>;
+  waitingSince: Record<string, number>;
   history: Record<string, GuessRecord[]>;
+  solvedBy: Record<string, string>;
   feedback: Record<string, Feedback | null>;
-  playerStats: Record<string, { guesses: number; yellow: number; green: number }>;
+  playerStats: Record<string, { guesses: number; yellow: number; green: number; solved: number }>;
   yellowLetters: Record<string, string[]>;
   greenPositions: Record<string, number[]>;
   queues?: Record<string, number[]>;
@@ -45,11 +48,11 @@ interface TeamState {
 interface WordleState {
   phase: Phase;
   nextOrder: number;
-  roundMinutes: number;
-  penaltySeconds: number;
-  penaltyMinutes?: number;
+  singleTeam: boolean;
+  singleTeamId: TeamId | null;
   seats: Record<string, Seat>;
   words: string[];
+  startingGuesses: Record<string, string>;
   teams: Record<TeamId, TeamState>;
   resultAt: number | null;
   winner: TeamId | "draw" | null;
@@ -57,25 +60,23 @@ interface WordleState {
 }
 
 const TEAM_IDS: TeamId[] = ["red", "blue"];
-const ROUND_MS = 15 * 60_000;
-const MAX_ROUND_MINUTES = 60;
-const MAX_PENALTY_SECONDS = 15 * 60;
+const GRACE_MS = 60_000;
 const FEEDBACK_MS = 1_500;
 const END_REVEAL_MS = 5_000;
-const TICK_MS = 250;
+const WAIT_MS = 10_000;
 const PUZZLE_COUNT = 10;
 
-function emptyTeam(now: number, roundMs = ROUND_MS): TeamState {
+function emptyTeam(now: number): TeamState {
   return {
-    remainingMs: roundMs,
-    lastTickAt: now,
     locked: false,
-    timeAtStopMs: null,
+    graceDeadlineMs: null,
     solved: [],
     guesses: 0,
     positions: {},
     waiting: {},
+    waitingSince: {},
     history: {},
+    solvedBy: {},
     feedback: {},
     playerStats: {},
     yellowLetters: {},
@@ -92,20 +93,26 @@ function shuffled<T>(items: readonly T[]): T[] {
   return result;
 }
 
+function startingGuess(answer: string): string {
+  const candidates = WORDLE_GUESSES.filter(word =>
+    word !== answer && evaluateGuess(answer, word).every(feedback => feedback !== "correct")
+  );
+  if (candidates.length === 0) return shuffled(WORDLE_GUESSES).find(word => word !== answer)!;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
 function teamMembers(state: WordleState, team: TeamId): Seat[] {
   return Object.values(state.seats).filter(seat => seat.team === team).sort((a, b) => a.order - b.order);
 }
 
-function lockTeam(team: TeamState, remainingMs: number) {
-  team.remainingMs = Math.max(0, remainingMs);
+function lockTeam(team: TeamState) {
   team.locked = true;
-  team.timeAtStopMs = team.remainingMs;
+  team.graceDeadlineMs = null;
 }
 
-function remainingAt(team: TeamState, now: number, running = true): number {
-  if (team.locked) return team.remainingMs;
-  if (!running) return team.remainingMs;
-  return Math.max(0, team.remainingMs - Math.max(0, now - team.lastTickAt));
+function graceRemaining(team: TeamState, now: number): number {
+  if (team.graceDeadlineMs === null) return 0;
+  return Math.max(0, team.graceDeadlineMs - now);
 }
 
 function evaluateGuess(answer: string, guess: string): GuessRecord["result"] {
@@ -140,24 +147,47 @@ function assignTeam(state: WordleState, teamId: TeamId) {
   const members = teamMembers(state, teamId);
   team.positions = {};
   team.waiting = {};
+  team.waitingSince = {};
   members.forEach((member, index) => {
     team.positions[member.id] = Math.floor(index * state.words.length / members.length);
     team.feedback[member.id] = null;
   });
 }
 
-function activateWaiting(state: WordleState, teamId: TeamId) {
+function activateWaiting(state: WordleState, teamId: TeamId, now: number) {
   const team = state.teams[teamId];
   const members = teamMembers(state, teamId);
   let activated: boolean;
   do {
     activated = false;
-    for (const member of members) {
+    const waiters = members
+      .filter(member => team.waiting[member.id] !== undefined)
+      .sort((a, b) =>
+        (team.waitingSince[a.id] ?? Number.MAX_SAFE_INTEGER)
+        - (team.waitingSince[b.id] ?? Number.MAX_SAFE_INTEGER)
+        || a.order - b.order
+      );
+    for (const member of waiters) {
       const target = team.waiting[member.id];
       if (target === undefined) continue;
+      const waitedSince = team.waitingSince[member.id] ?? now;
+      if (team.waitingSince[member.id] === undefined) team.waitingSince[member.id] = waitedSince;
+      if (now - waitedSince >= WAIT_MS) {
+        const next = nextUnsolved(team, target + 1, state.words.length);
+        if (next === null) {
+          delete team.waiting[member.id];
+          delete team.waitingSince[member.id];
+        } else {
+          team.waiting[member.id] = next;
+          team.waitingSince[member.id] = now;
+        }
+        activated = true;
+        continue;
+      }
       const next = nextUnsolved(team, target, state.words.length);
       if (next === null) {
         delete team.waiting[member.id];
+        delete team.waitingSince[member.id];
         activated = true;
         continue;
       }
@@ -166,30 +196,37 @@ function activateWaiting(state: WordleState, teamId: TeamId) {
       if (occupied) continue;
       team.positions[member.id] = next;
       delete team.waiting[member.id];
+      delete team.waitingSince[member.id];
       activated = true;
     }
   } while (activated && members.some(member => team.waiting[member.id] !== undefined));
 }
 
-function advancePlayer(state: WordleState, teamId: TeamId, userId: string, puzzleId: number) {
+function advancePlayer(state: WordleState, teamId: TeamId, userId: string, puzzleId: number, now: number) {
   const team = state.teams[teamId];
   delete team.positions[userId];
   team.feedback[userId] = null;
   const next = nextUnsolved(team, puzzleId + 1, state.words.length);
-  if (next !== null) team.waiting[userId] = next;
-  activateWaiting(state, teamId);
+  if (next !== null) {
+    team.waiting[userId] = next;
+    team.waitingSince[userId] = team.waitingSince[userId] ?? now;
+  }
+  activateWaiting(state, teamId, now);
 }
 
 function finishMatch(state: WordleState, now: number) {
-  if (state.phase !== "playing" || TEAM_IDS.some(id => !state.teams[id].locked)) return;
+  if (state.singleTeam && state.singleTeamId) {
+    if (!state.teams[state.singleTeamId].locked) return;
+  } else {
+    if (TEAM_IDS.some(id => !state.teams[id].locked)) return;
+  }
+  if (state.phase !== "playing") return;
   const [red, blue] = TEAM_IDS.map(id => state.teams[id]);
   state.winner = red.solved.length !== blue.solved.length
     ? red.solved.length > blue.solved.length ? "red" : "blue"
     : red.guesses !== blue.guesses
       ? red.guesses < blue.guesses ? "red" : "blue"
-      : (red.timeAtStopMs ?? 0) !== (blue.timeAtStopMs ?? 0)
-        ? (red.timeAtStopMs ?? 0) > (blue.timeAtStopMs ?? 0) ? "red" : "blue"
-        : "draw";
+      : "draw";
   state.phase = "ending";
   state.resultAt = now + END_REVEAL_MS;
 }
@@ -200,20 +237,17 @@ function advance(state: WordleState, now: number): boolean {
     for (const id of TEAM_IDS) {
       const team = state.teams[id];
       if (team.locked) continue;
-      const remaining = remainingAt(team, now);
-      team.lastTickAt = now;
-      if (remaining === 0) {
-        lockTeam(team, 0);
+      if (team.graceDeadlineMs !== null && team.graceDeadlineMs <= now) {
+        lockTeam(team);
         changed = true;
-      } else {
-        team.remainingMs = remaining;
       }
     }
     for (const id of TEAM_IDS) {
       const team = state.teams[id];
+      activateWaiting(state, id, now);
       for (const [userId, feedback] of Object.entries(team.feedback)) {
         if (feedback && feedback.resolveAt <= now) {
-          advancePlayer(state, id, userId, feedback.puzzleId);
+          advancePlayer(state, id, userId, feedback.puzzleId, now);
           changed = true;
         }
       }
@@ -227,7 +261,8 @@ function advance(state: WordleState, now: number): boolean {
 }
 
 function startError(state: WordleState): string | null {
-  for (const team of TEAM_IDS) {
+  const teams = state.singleTeam && state.singleTeamId ? [state.singleTeamId] : TEAM_IDS;
+  for (const team of teams) {
     const size = teamMembers(state, team).length;
     if (size === 0) return `The ${team} team needs at least one player.`;
     if (size > 10) return `The ${team} team may have at most 10 players.`;
@@ -243,7 +278,7 @@ export const wordlePvp: GameModule<WordleState> = {
   info: {
     id: "wordle-pvp",
     name: "Wordle PvP",
-    description: "Race as a team to solve the same ten Wordle puzzles before your timer runs out.",
+    description: "Race as a team to solve the same ten Wordle puzzles. The first team to finish gives the other team 60 seconds to catch up.",
     maxPlayers: 20,
     maxUsers: 20
   },
@@ -252,10 +287,11 @@ export const wordlePvp: GameModule<WordleState> = {
   create: () => ({
     phase: "lobby",
     nextOrder: 0,
-    roundMinutes: 15,
-    penaltySeconds: 60,
+    singleTeam: false,
+    singleTeamId: null,
     seats: {},
     words: [],
+    startingGuesses: {},
     teams: { red: emptyTeam(Date.now()), blue: emptyTeam(Date.now()) },
     resultAt: null,
     winner: null,
@@ -263,24 +299,26 @@ export const wordlePvp: GameModule<WordleState> = {
   }),
 
   migrate(state) {
-    state.roundMinutes ??= 15;
-    state.penaltySeconds ??= (state.penaltyMinutes ?? 1) * 60;
-    delete state.penaltyMinutes;
+    state.singleTeam ??= false;
+    state.singleTeamId ??= null;
     state.seats ??= {};
     state.words ??= [];
+    state.startingGuesses ??= {};
     state.teams ??= { red: emptyTeam(Date.now()), blue: emptyTeam(Date.now()) };
     for (const id of TEAM_IDS) {
       state.teams[id] ??= emptyTeam(Date.now());
       const team = state.teams[id];
+      team.graceDeadlineMs ??= null;
+      team.guesses ??= 0;
       team.solved ??= [];
       team.history ??= {};
+      team.solvedBy ??= {};
       team.feedback ??= {};
       team.playerStats ??= {};
+      for (const stats of Object.values(team.playerStats)) stats.solved ??= 0;
       team.yellowLetters ??= {};
       team.greenPositions ??= {};
-      team.lastTickAt ??= Date.now();
       team.locked ??= false;
-      team.timeAtStopMs ??= team.locked ? team.remainingMs : null;
       const oldCurrent = team.current ?? {};
       if (!team.positions) {
         team.positions = {};
@@ -303,6 +341,10 @@ export const wordlePvp: GameModule<WordleState> = {
         }
       }
       team.waiting ??= {};
+      team.waitingSince ??= {};
+      for (const userId of Object.keys(team.waiting)) {
+        team.waitingSince[userId] ??= Date.now();
+      }
       delete team.queues;
       delete team.current;
     }
@@ -311,7 +353,29 @@ export const wordlePvp: GameModule<WordleState> = {
   },
 
   tickMs(state) {
-    if (state.phase === "playing") return TICK_MS;
+    if (state.phase === "playing") {
+      const deadlines: number[] = [];
+      const graceTeams = TEAM_IDS
+        .map(id => state.teams[id])
+        .filter(team => team.graceDeadlineMs !== null && !team.locked);
+      if (graceTeams.length > 0) {
+        deadlines.push(...graceTeams.map(team => team.graceDeadlineMs!));
+      }
+      for (const id of TEAM_IDS) {
+        const team = state.teams[id];
+        deadlines.push(...Object.entries(team.waitingSince).map(([userId, since]) =>
+          team.waiting[userId] !== undefined ? since + WAIT_MS : 0
+        ).filter(deadline => deadline > 0));
+        deadlines.push(...Object.values(team.feedback)
+          .filter((feedback): feedback is Feedback => feedback !== null)
+          .map(feedback => feedback.resolveAt));
+      }
+      if (deadlines.length > 0) {
+        const earliest = Math.min(...deadlines);
+        return Math.max(1, earliest - Date.now());
+      }
+      return null;
+    }
     if (state.phase === "ending" && state.resultAt !== null) return Math.max(1, state.resultAt - Date.now());
     return null;
   },
@@ -330,6 +394,9 @@ export const wordlePvp: GameModule<WordleState> = {
         if (state.phase !== "lobby" || !context.connected.has(actor.userId)) return "ignore";
         const team = message.team;
         if (team !== "red" && team !== "blue") return { error: "Choose the red or blue team." };
+        if (state.singleTeam && state.singleTeamId !== team) {
+          return { error: `This lobby is set to the ${state.singleTeamId} team only.` };
+        }
         const teamSize = teamMembers(state, team).filter(member => member.id !== actor.userId).length;
         if (teamSize >= 10) return { error: `The ${team} team is full.` };
         const order = seat?.order ?? state.nextOrder++;
@@ -339,22 +406,20 @@ export const wordlePvp: GameModule<WordleState> = {
       case "leave": {
         return "ignore";
       }
-      case "update_settings": {
+      case "set_single_team": {
         if (!actor.isHost || state.phase !== "lobby") return "ignore";
-        const roundMinutes = message.roundMinutes;
-        const penaltySeconds = message.penaltySeconds;
-        if (typeof roundMinutes !== "number" || !Number.isInteger(roundMinutes) || roundMinutes < 1 || roundMinutes > MAX_ROUND_MINUTES) {
-          return { error: `Total time must be between 1 and ${MAX_ROUND_MINUTES} minutes.` };
+        if (typeof message.enabled !== "boolean") return { error: "Choose a valid team mode." };
+        if (message.enabled) {
+          if (message.team !== "red" && message.team !== "blue") return { error: "Choose red or blue." };
+          for (const [userId, seat] of Object.entries(state.seats)) {
+            if (seat.team !== message.team) delete state.seats[userId];
+          }
+          state.singleTeam = true;
+          state.singleTeamId = message.team;
+        } else {
+          state.singleTeam = false;
+          state.singleTeamId = null;
         }
-        if (typeof penaltySeconds !== "number" || !Number.isInteger(penaltySeconds) || penaltySeconds < 0 || penaltySeconds > MAX_PENALTY_SECONDS) {
-          return { error: `Time lost per solved Wordle must be between 0 and ${MAX_PENALTY_SECONDS} seconds.` };
-        }
-        state.roundMinutes = roundMinutes;
-        state.penaltySeconds = penaltySeconds;
-        state.teams = {
-          red: emptyTeam(now, roundMinutes * 60_000),
-          blue: emptyTeam(now, roundMinutes * 60_000)
-        };
         return "save";
       }
       case "start": {
@@ -364,8 +429,22 @@ export const wordlePvp: GameModule<WordleState> = {
         const words = shuffled(WORDLE_WORDS).slice(0, PUZZLE_COUNT);
         if (words.length !== PUZZLE_COUNT) return { error: `The Wordle word list needs at least ${PUZZLE_COUNT} valid words.` };
         state.words = words;
+        state.startingGuesses = Object.fromEntries(words.map((answer, puzzleId) => {
+          const guess = startingGuess(answer);
+          return [puzzleId, guess];
+        }));
         for (const id of TEAM_IDS) {
-          state.teams[id] = emptyTeam(now, state.roundMinutes * 60_000);
+          state.teams[id] = emptyTeam(now);
+          for (let puzzleId = 0; puzzleId < words.length; puzzleId++) {
+            const guess = state.startingGuesses[puzzleId];
+            const result = evaluateGuess(words[puzzleId], guess);
+            state.teams[id].history[puzzleId] = [{
+              guess,
+              result
+            }];
+          }
+          state.teams[id].yellowLetters = {};
+          state.teams[id].greenPositions = {};
           assignTeam(state, id);
         }
         state.resultAt = null;
@@ -379,16 +458,23 @@ export const wordlePvp: GameModule<WordleState> = {
         const team = state.teams[seat.team];
         const puzzleId = team.positions[actor.userId];
         const guess = typeof message.word === "string" ? message.word.trim().toLowerCase() : "";
-        if (team.locked || remainingAt(team, now) <= 0 || team.feedback[actor.userId] || puzzleId === undefined) return "ignore";
-        if (!/^[a-z]{5}$/.test(guess) || !WORDLE_WORDS.includes(guess)) return { error: "That guess is not in the Wordle word list." };
+        if (team.locked || team.feedback[actor.userId] || puzzleId === undefined) return "ignore";
+        if (!/^[a-z]{5}$/.test(guess) || !WORDLE_GUESSES.includes(guess)) return { error: "That guess is not in the Wordle word list." };
         const answer = state.words[puzzleId];
         const result = evaluateGuess(answer, guess);
         const solved = guess === answer;
         team.guesses++;
         team.history[puzzleId] ??= [];
-        team.history[puzzleId].push({ guess, result });
-        const stats = team.playerStats[actor.userId] ??= { guesses: 0, yellow: 0, green: 0 };
+        team.history[puzzleId].push({
+          guess,
+          result,
+          playerId: actor.userId,
+          username: actor.username
+        });
+        const stats = team.playerStats[actor.userId] ??= { guesses: 0, yellow: 0, green: 0, solved: 0 };
+        stats.solved ??= 0;
         stats.guesses++;
+        if (solved) stats.solved++;
         const yellowLetters = new Set(team.yellowLetters[puzzleId] ?? []);
         const greenPositions = new Set(team.greenPositions[puzzleId] ?? []);
         for (let index = 0; index < result.length; index++) {
@@ -405,14 +491,14 @@ export const wordlePvp: GameModule<WordleState> = {
         team.feedback[actor.userId] = { puzzleId, guess, result, solved, resolveAt: now + FEEDBACK_MS };
         if (solved) {
           team.solved.push(puzzleId);
-          activateWaiting(state, seat.team);
-          if (team.solved.length === PUZZLE_COUNT) lockTeam(team, remainingAt(team, now));
-          const opponent = state.teams[seat.team === "red" ? "blue" : "red"];
-          if (!opponent.locked) {
-            const remaining = remainingAt(opponent, now) - state.penaltySeconds * 1_000;
-            opponent.lastTickAt = now;
-            if (remaining <= 0) lockTeam(opponent, 0);
-            else opponent.remainingMs = remaining;
+          team.solvedBy[puzzleId] = actor.userId;
+          activateWaiting(state, seat.team, now);
+          if (team.solved.length === PUZZLE_COUNT) {
+            lockTeam(team);
+            if (!state.singleTeam) {
+              const opponent = state.teams[seat.team === "red" ? "blue" : "red"];
+              if (!opponent.locked) opponent.graceDeadlineMs = now + GRACE_MS;
+            }
           }
           finishMatch(state, now);
         }
@@ -422,7 +508,7 @@ export const wordlePvp: GameModule<WordleState> = {
         if (!actor.isHost || state.phase !== "playing") return "ignore";
         for (const id of TEAM_IDS) {
           const team = state.teams[id];
-          lockTeam(team, remainingAt(team, now));
+          lockTeam(team);
         }
         finishMatch(state, now);
         return "save";
@@ -433,8 +519,8 @@ export const wordlePvp: GameModule<WordleState> = {
         state.seats = {};
         state.words = [];
         state.teams = {
-          red: emptyTeam(now, state.roundMinutes * 60_000),
-          blue: emptyTeam(now, state.roundMinutes * 60_000)
+          red: emptyTeam(now),
+          blue: emptyTeam(now)
         };
         state.resultAt = null;
         state.winner = null;
@@ -455,9 +541,23 @@ export const wordlePvp: GameModule<WordleState> = {
 
   openSpots(state, userId) {
     if (state.phase !== "lobby" || state.seats[userId]) return [];
+    if (state.singleTeam) {
+      if (!state.singleTeamId || teamMembers(state, state.singleTeamId).length >= 10) return [];
+      return [{ type: "join", team: state.singleTeamId }];
+    }
     return TEAM_IDS
       .filter(team => teamMembers(state, team).length < 10)
       .map(team => ({ type: "join", team }));
+  },
+
+  botMove(state, botId) {
+    if (state.phase !== "playing" || !state.seats[botId]) return null;
+    const seat = state.seats[botId];
+    const team = state.teams[seat.team];
+    if (team.locked || team.feedback[botId]) return null;
+    const puzzleId = team.positions[botId];
+    if (puzzleId === undefined) return null;
+    return { type: "guess", word: state.words[puzzleId] };
   },
 
   participants: state => new Set(Object.keys(state.seats)),
@@ -488,14 +588,26 @@ export const wordlePvp: GameModule<WordleState> = {
         solved: team.solved.length,
         total: PUZZLE_COUNT,
         guesses: team.guesses,
-        remainingMs: remainingAt(team, now, state.phase === "playing"),
+        remainingMs: team.graceDeadlineMs !== null && !team.locked ? graceRemaining(team, now) : 0,
+        graceActive: team.graceDeadlineMs !== null && !team.locked,
         locked: team.locked,
         puzzles: state.words.map((_, puzzleId) => {
           const owner = teamMembers(state, id).find(player => team.positions[player.id] === puzzleId);
+          const solverId = team.solvedBy[puzzleId];
+          const solver = solverId ? teamMembers(state, id).find(player => player.id === solverId) : undefined;
           return {
             id: puzzleId,
             solved: team.solved.includes(puzzleId),
-            history: team.history[puzzleId] ?? [],
+            history: (team.history[puzzleId] ?? []).map(item => ({
+              ...item,
+              connected: item.playerId ? connected.has(item.playerId) : true
+            })),
+            answer: state.phase === "results" || (viewer?.team === id && team.solved.includes(puzzleId))
+              ? state.words[puzzleId]
+              : null,
+            solver: state.phase === "results" && team.solved.includes(puzzleId) && solver
+              ? { id: solver.id, username: solver.username, connected: connected.has(solver.id) }
+              : null,
             player: owner ? {
               id: owner.id,
               username: owner.username,
@@ -506,31 +618,38 @@ export const wordlePvp: GameModule<WordleState> = {
               .map(player => ({ id: player.id, username: player.username, connected: connected.has(player.id) }))
           };
         }),
-        players: teamMembers(state, id).map(player => ({
-          id: player.id,
-          username: player.username,
-          connected: connected.has(player.id),
-          position: team.positions[player.id] ?? null,
-          waitingFor: team.waiting[player.id] ?? null,
-          stats: team.playerStats[player.id] ?? { guesses: 0, yellow: 0, green: 0 },
-          isYou: player.id === viewerId
-        }))
+        players: teamMembers(state, id).map(player => {
+          const stats = team.playerStats[player.id] ??= { guesses: 0, yellow: 0, green: 0, solved: 0 };
+          stats.solved ??= 0;
+          return {
+            id: player.id,
+            username: player.username,
+            connected: connected.has(player.id),
+            position: team.positions[player.id] ?? null,
+            waitingFor: team.waiting[player.id] ?? null,
+            stats,
+            isYou: player.id === viewerId
+          };
+        })
       }];
-    })) as Record<TeamId, {
-      solved: number; total: number; guesses: number; remainingMs: number; locked: boolean;
+    })) as unknown as Record<TeamId, {
+      solved: number; total: number; guesses: number; remainingMs: number; graceActive: boolean; locked: boolean;
       puzzles: {
         id: number;
         solved: boolean;
         history: GuessRecord[];
+        answer: string | null;
+        solver: { id: string; username: string; connected: boolean } | null;
         player: { id: string; username: string; connected: boolean } | null;
         waitingPlayers: { id: string; username: string; connected: boolean }[];
       }[];
-      players: { id: string; username: string; connected: boolean; position: number | null; waitingFor: number | null; stats: { guesses: number; yellow: number; green: number }; isYou: boolean }[];
+      players: { id: string; username: string; connected: boolean; position: number | null; waitingFor: number | null; stats: { guesses: number; yellow: number; green: number; solved: number }; isYou: boolean }[];
     }>;
     const team = viewer ? state.teams[viewer.team] : null;
     const puzzleId = viewer ? team?.positions[viewerId] ?? null : null;
+    const waitingPuzzleId = viewer && team ? team.waiting[viewerId] ?? null : null;
     const feedback = viewer && team ? team.feedback[viewerId] : null;
-    const activePuzzleId = feedback?.puzzleId ?? puzzleId;
+    const activePuzzleId = waitingPuzzleId ?? feedback?.puzzleId ?? puzzleId;
     return {
       phase: state.phase === "ending" ? "playing" : state.phase,
       matchOver: state.phase === "ending",
@@ -544,6 +663,7 @@ export const wordlePvp: GameModule<WordleState> = {
         ? {
             puzzleId: activePuzzleId,
             history: team.history[activePuzzleId] ?? [],
+            waiting: waitingPuzzleId !== null,
             feedback: feedback ? {
               guess: feedback.guess,
               result: feedback.result,
@@ -553,14 +673,23 @@ export const wordlePvp: GameModule<WordleState> = {
           }
         : null,
       now,
-      settings: { roundMinutes: state.roundMinutes, penaltySeconds: state.penaltySeconds },
+      singleTeam: state.singleTeam,
+      singleTeamId: state.singleTeamId,
       winner: state.phase === "results" ? state.winner : null,
       resultsAt: state.phase === "ending" ? state.resultAt : null,
       options: {
-        join: state.phase === "lobby" && TEAM_IDS.some(id => id !== viewer?.team && teamMembers(state, id).length < 10),
+        join: state.phase === "lobby" && (
+          state.singleTeam
+            ? state.singleTeamId !== null && state.singleTeamId !== viewer?.team && teamMembers(state, state.singleTeamId).length < 10
+            : TEAM_IDS.some(id => id !== viewer?.team && teamMembers(state, id).length < 10)
+        ),
         leave: state.phase === "lobby" && !!viewer,
-        start: state.phase === "lobby" && TEAM_IDS.every(id => teamMembers(state, id).length > 0),
-        guess: state.phase === "playing" && !!viewer && !!team && !team.locked && !feedback && puzzleId !== null && puzzleId !== undefined && remainingAt(team, now) > 0,
+        start: state.phase === "lobby" && (
+          state.singleTeam
+            ? state.singleTeamId !== null && teamMembers(state, state.singleTeamId).length > 0
+            : TEAM_IDS.every(id => teamMembers(state, id).length > 0)
+        ),
+        guess: state.phase === "playing" && !!viewer && !!team && !team.locked && !feedback && waitingPuzzleId === null && puzzleId !== null && puzzleId !== undefined,
         endGame: state.phase === "playing",
         closeResults: state.phase === "results"
       }

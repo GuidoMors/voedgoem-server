@@ -25,6 +25,7 @@ export interface TetrisState {
   results: Player[];
   // 0 = everyone plays their own board; otherwise the number of teams sharing a board each.
   teamCount: number;
+  battleEnabled: boolean;
   teams: Team[];
   teamResults: { index: number; score: number; lines: number; level: number; members: { id: string; username: string }[] }[];
   disconnects?: Record<string, number>;
@@ -103,10 +104,11 @@ export const tetris: GameModule<TetrisState> = {
   perViewer: false,
   volatileMs: 40,
 
-  create: () => ({ phase: "lobby", seed: 0, round: 0, nextOrder: 0, players: {}, results: [], teamCount: 0, teams: [], teamResults: [], disconnects: {} }),
+  create: () => ({ phase: "lobby", seed: 0, round: 0, nextOrder: 0, players: {}, results: [], teamCount: 0, battleEnabled: false, teams: [], teamResults: [], disconnects: {} }),
 
   migrate(state) {
     state.teamCount ??= 0;
+    state.battleEnabled ??= false;
     state.teams ??= [];
     state.teamResults ??= [];
     state.disconnects ??= {};
@@ -119,7 +121,7 @@ export const tetris: GameModule<TetrisState> = {
     let change = expireDisconnectedPlayers(state, now) ? "locked" : "none";
     const pausedMembers = new Set(Object.keys(state.disconnects ?? {}));
     for (const team of state.teams) {
-      const result = tickTeam(team, now, pausedMembers);
+      const result = tickTeam(team, now, pausedMembers, state.teams, state.battleEnabled);
       if (result === "locked" || (result === "moved" && change === "none")) change = result;
     }
     const before = state.phase;
@@ -137,6 +139,7 @@ export const tetris: GameModule<TetrisState> = {
         const { teams } = message;
         if (typeof teams !== "number" || !Number.isInteger(teams) || teams < 0 || teams > MAX_TEAMS) return { error: `Teams must be between 0 and ${MAX_TEAMS}.` };
         state.teamCount = teams;
+        if (typeof message.battle === "boolean") state.battleEnabled = state.teamCount > 0 && message.battle;
         for (const player of Object.values(state.players).sort((a, b) => a.order - b.order)) {
           player.team = null;
           if (teams > 0) player.team = smallestTeam(state);
@@ -195,7 +198,7 @@ export const tetris: GameModule<TetrisState> = {
         if (typeof action !== "string" || !ACTIONS.includes(action as Action)) return "ignore";
         const team = state.teams.find(item => item.memberIds.includes(me.id));
         if (!team) return "ignore";
-        const change = act(team, me.id, action as Action);
+        const change = act(team, me.id, action as Action, state.teams, state.battleEnabled);
         if (change === "none") return "ignore";
         finishIfOver(state);
         return change === "locked" || state.phase !== "playing" ? "save" : "volatile";
@@ -279,6 +282,7 @@ export const tetris: GameModule<TetrisState> = {
       seed: state.seed,
       round: state.round,
       teamCount: state.teamCount,
+      battleEnabled: state.battleEnabled,
       players: Object.values(state.players).sort((a, b) => a.order - b.order).map(({ id, username, alive, score, lines, level, board, team }) => {
         const playing = teamMode && teamOf(id);
         return {

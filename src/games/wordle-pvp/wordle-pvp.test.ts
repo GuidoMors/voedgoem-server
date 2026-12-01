@@ -1,7 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { wordlePvp, wordleResult } from "./index";
-import { WORDLE_WORDS } from "./words.generated";
+import { WORDLE_GUESSES, WORDLE_WORDS } from "./words.generated";
+
+test("accepted guesses include player attribution while starting guesses do not", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+  const context = { connected };
+  const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+  const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+  wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, red, { type: "start" }, context);
+
+  const puzzleId = state.teams.red.positions.red1;
+  assert.equal(state.teams.red.history[puzzleId][0].playerId, undefined);
+  const wrongGuess = WORDLE_GUESSES.find(word => word !== state.words[puzzleId])!;
+  wordlePvp.handle(state, red, { type: "guess", word: wrongGuess }, context);
+
+  const snapshot = wordlePvp.snapshot(state, "red1", connected);
+  const accepted = snapshot.teams.red.puzzles[puzzleId].history[1];
+  assert.equal(accepted.playerId, "red1");
+  assert.equal(accepted.username, "Red One");
+  assert.equal(accepted.connected, true);
+});
+
+test("accepted guesses include words outside the answer pool", () => {
+  assert.ok(WORDLE_WORDS.length >= 10);
+  assert.ok(WORDLE_GUESSES.length > WORDLE_WORDS.length);
+  for (const answer of WORDLE_WORDS) assert.ok(WORDLE_GUESSES.includes(answer));
+  assert.ok(WORDLE_GUESSES.includes("trees"));
+});
 
 test("Wordle feedback handles repeated letters without over-counting", () => {
   assert.deepEqual(wordleResult("apple", "allee"), ["correct", "present", "absent", "absent", "correct"]);
@@ -25,6 +54,57 @@ test("teams accept at most ten players without rejecting an existing member", ()
   assert.equal(wordlePvp.handle(state, {
     userId: "red0", username: "Red 0", isHost: true, isAdmin: false
   }, { type: "join", team: "red" }, context), "save");
+});
+
+test("host can configure one-team mode and restrict joining to that team", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["host", "Host"], ["player", "Player"]]);
+  const context = { connected };
+  const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+  const player = { userId: "player", username: "Player", isHost: false, isAdmin: false };
+
+  wordlePvp.handle(state, host, { type: "join", team: "red" }, context);
+  assert.equal(wordlePvp.handle(state, host, {
+    type: "set_single_team",
+    enabled: true,
+    team: "blue"
+  }, context), "save");
+  assert.equal(state.singleTeam, true);
+  assert.equal(state.singleTeamId, "blue");
+  assert.equal(state.seats.host, undefined);
+
+  assert.deepEqual(wordlePvp.handle(state, player, { type: "join", team: "red" }, context), {
+    error: "This lobby is set to the blue team only."
+  });
+  assert.equal(wordlePvp.handle(state, player, { type: "join", team: "blue" }, context), "save");
+
+  const snapshot = wordlePvp.snapshot(state, "host", connected);
+  assert.equal(snapshot.singleTeam, true);
+  assert.equal(snapshot.singleTeamId, "blue");
+  assert.equal(snapshot.options.start, true);
+});
+
+test("solo mode starts with one team and locks immediately after solving all puzzles", () => {
+  let now = 5_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["host", "Host"]]);
+    const context = { connected };
+    const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+    wordlePvp.handle(state, host, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, host, { type: "set_single_team", enabled: true, team: "red" }, context);
+    assert.equal(wordlePvp.handle(state, host, { type: "start" }, context), "save");
+
+    state.teams.red.solved = Array.from({ length: 10 }, (_, puzzleId) => puzzleId);
+    state.teams.red.locked = true;
+    wordlePvp.tick(state);
+    assert.equal(state.phase, "ending");
+    assert.equal(state.teams.blue.graceDeadlineMs, null);
+  } finally {
+    Date.now = originalNow;
+  }
 });
 
 test("a lobby player can switch directly to the other team", () => {
@@ -63,7 +143,7 @@ test("test bots can join available teams and cannot exceed team capacity", () =>
   assert.deepEqual(wordlePvp.openSpots?.(state, "bot-2"), [{ type: "join", team: "blue" }]);
 });
 
-test("a new lobby stays in pregame with full, stopped timers until the host starts", () => {
+test("a new lobby stays in pregame with no countdown until the host starts", () => {
   let now = 1_000;
   const originalNow = Date.now;
   Date.now = () => now;
@@ -79,64 +159,60 @@ test("a new lobby stays in pregame with full, stopped timers until the host star
     now += 20 * 60_000;
     assert.equal(wordlePvp.tick(state), "volatile");
     assert.equal(wordlePvp.snapshot(state, "red1", connected).phase, "lobby");
-    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.remainingMs, 15 * 60_000);
+    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.remainingMs, 0);
+    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.graceActive, false);
     assert.equal(state.words.length, 0);
 
     wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
     wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
     assert.equal(wordlePvp.handle(state, red, { type: "start" }, context), "save");
     assert.equal(state.phase, "playing");
-    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.remainingMs, 15 * 60_000);
+    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.remainingMs, 0);
+    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.graceActive, false);
   } finally {
     Date.now = originalNow;
   }
 });
 
-test("the host can configure total time and solve penalty before the match", () => {
-  let now = 1_500;
-  const originalNow = Date.now;
-  Date.now = () => now;
-  try {
-    const state = wordlePvp.create();
-    const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
-    const context = { connected };
-    const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
-    const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
-    wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
-    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
-
-    assert.deepEqual(wordlePvp.handle(state, blue, {
-      type: "update_settings", roundMinutes: 10, penaltySeconds: 120
-    }, context), "ignore");
-    assert.deepEqual(wordlePvp.handle(state, red, {
-      type: "update_settings", roundMinutes: 0, penaltySeconds: 120
-    }, context), { error: "Total time must be between 1 and 60 minutes." });
-    assert.equal(wordlePvp.handle(state, red, {
-      type: "update_settings", roundMinutes: 10, penaltySeconds: 120
-    }, context), "save");
-
-    now += 10 * 60_000;
-    wordlePvp.tick(state);
-    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.remainingMs, 10 * 60_000);
-    wordlePvp.handle(state, red, { type: "start" }, context);
-    assert.equal(wordlePvp.snapshot(state, "red1", connected).settings.roundMinutes, 10);
-    assert.equal(state.teams.red.remainingMs, 10 * 60_000);
-
-    const puzzleId = state.teams.red.positions.red1;
-    wordlePvp.handle(state, red, { type: "guess", word: state.words[puzzleId] }, context);
-    assert.equal(state.teams.blue.remainingMs, 8 * 60_000);
-  } finally {
-    Date.now = originalNow;
-  }
-});
-
-test("legacy minute-based penalty settings migrate to seconds", () => {
+test("solo solved Wordles never create or reduce a countdown", () => {
   const state = wordlePvp.create();
-  delete state.penaltySeconds;
-  state.penaltyMinutes = 1;
-  wordlePvp.migrate?.(state);
-  assert.equal(state.penaltySeconds, 60);
-  assert.equal(state.penaltyMinutes, undefined);
+  const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+  const context = { connected };
+  const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+  const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+  wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, red, { type: "start" }, context);
+
+  const puzzleId = state.teams.red.positions.red1;
+  wordlePvp.handle(state, red, { type: "guess", word: state.words[puzzleId] }, context);
+  assert.equal(state.teams.red.solved.length, 1);
+  assert.equal(state.teams.red.graceDeadlineMs, null);
+  assert.equal(state.teams.blue.graceDeadlineMs, null);
+});
+
+test("all puzzles start with the same random valid guess and no green letter", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+  const context = { connected };
+  const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+  const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+  wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, red, { type: "start" }, context);
+
+  const redView = wordlePvp.snapshot(state, "red1", connected);
+  const blueView = wordlePvp.snapshot(state, "blue1", connected);
+  for (let puzzleId = 0; puzzleId < 10; puzzleId++) {
+    const redHistory = redView.teams.red.puzzles[puzzleId].history;
+    const blueHistory = blueView.teams.blue.puzzles[puzzleId].history;
+    assert.equal(redHistory.length, 1);
+    assert.equal(blueHistory.length, 1);
+    assert.equal(redHistory[0].guess, blueHistory[0].guess);
+    assert.ok(WORDLE_GUESSES.includes(redHistory[0].guess));
+    assert.equal(redHistory[0].guess, state.startingGuesses[puzzleId]);
+    assert.ok(redHistory[0].result.every(feedback => feedback !== "correct"));
+  }
 });
 
 test("teams use the same numbered words while keeping their puzzle progress independent", () => {
@@ -162,8 +238,8 @@ test("teams use the same numbered words while keeping their puzzle progress inde
     wordlePvp.handle(state, red, { type: "guess", word: guess }, context);
     const updatedRed = wordlePvp.snapshot(state, "red1", connected);
     const unchangedBlue = wordlePvp.snapshot(state, "blue1", connected);
-    assert.equal(updatedRed.teams.red.puzzles[0].history.length, 1);
-    assert.equal(unchangedBlue.teams.blue.puzzles[0].history.length, 0);
+    assert.equal(updatedRed.teams.red.puzzles[0].history.length, 2);
+    assert.equal(unchangedBlue.teams.blue.puzzles[0].history.length, 1);
     assert.equal(JSON.stringify(redView.teams).includes(state.words[0]), false);
   } finally {
     Date.now = originalNow;
@@ -192,7 +268,7 @@ test("each puzzle snapshot exposes its guess state and current player without th
     const puzzles = redView.teams.red.puzzles;
     assert.equal(puzzles.length, 10);
     assert.equal(puzzles[solvedPuzzle].solved, true);
-    assert.equal(puzzles[solvedPuzzle].history.length, 1);
+    assert.equal(puzzles[solvedPuzzle].history.length, 2);
     assert.equal(puzzles[solvedPuzzle].player?.id, "red1");
     assert.equal(puzzles[0].player?.id, "red1");
     assert.equal(redView.teams.blue.puzzles[solvedPuzzle].solved, false);
@@ -288,7 +364,159 @@ test("a player waits on an occupied next spot until its teammate moves", () => {
   }
 });
 
-test("solving a puzzle scores a point and subtracts one minute from the opposing timer", () => {
+test("a waiter moves to the next spot after ten seconds", () => {
+  let now = 10_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["red1", "Red One"], ["red2", "Red Two"], ["blue1", "Blue"]]);
+    const context = { connected };
+    const actors = [
+      { userId: "red1", username: "Red One", isHost: true, isAdmin: false },
+      { userId: "red2", username: "Red Two", isHost: false, isAdmin: false },
+      { userId: "blue1", username: "Blue", isHost: false, isAdmin: false }
+    ];
+    actors.forEach((actor, index) => wordlePvp.handle(state, actor, { type: "join", team: index === 2 ? "blue" : "red" }, context));
+    wordlePvp.handle(state, actors[0], { type: "start" }, context);
+
+    state.teams.red.positions = { red1: 0 };
+    state.teams.red.waiting = { red2: 1 };
+    state.teams.red.waitingSince = { red2: now };
+
+    now += 10_000;
+    wordlePvp.tick(state);
+    assert.equal(state.teams.red.waiting.red2, undefined);
+    assert.equal(state.teams.red.positions.red2, 2);
+
+    state.teams.red.positions.red2 = 1;
+    delete state.teams.red.positions.red1;
+    state.teams.red.waiting.red2 = 1;
+    state.teams.red.waitingSince.red2 = now;
+
+    now += 9_999;
+    wordlePvp.tick(state);
+    assert.equal(state.teams.red.waiting.red2, 1);
+
+    now += 1;
+    wordlePvp.tick(state);
+    assert.equal(state.teams.red.waiting.red2, undefined);
+    assert.equal(state.teams.red.positions.red2, 2);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("waiting player snapshot shows the occupied target puzzle", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["red1", "Red One"], ["red2", "Red Two"], ["blue1", "Blue"]]);
+  const context = { connected };
+  const red1 = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+  const red2 = { userId: "red2", username: "Red Two", isHost: false, isAdmin: false };
+  const blue = { userId: "blue1", username: "Blue", isHost: false, isAdmin: false };
+  wordlePvp.handle(state, red1, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, red2, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, red1, { type: "start" }, context);
+
+  state.teams.red.positions = { red1: 0, red2: 1 };
+  state.teams.red.waiting = { red2: 2 };
+  state.teams.red.waitingSince = { red2: Date.now() };
+  state.teams.red.history[2] = [{
+    guess: "apple",
+    result: ["correct", "absent", "absent", "absent", "absent"]
+  }];
+
+  const snapshot = wordlePvp.snapshot(state, "red2", connected);
+  assert.equal(snapshot.current?.puzzleId, 2);
+  assert.equal(snapshot.current?.waiting, true);
+  assert.deepEqual(snapshot.current?.history, state.teams.red.history[2]);
+  assert.equal(snapshot.options.guess, false);
+});
+
+test("oldest waiter is assigned before a newer waiter when a spot opens", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["old", "Old"], ["new", "New"], ["occupant", "Occupant"], ["blue1", "Blue"]]);
+  const context = { connected };
+  const actors = [
+    { userId: "old", username: "Old", isHost: true, isAdmin: false },
+    { userId: "new", username: "New", isHost: false, isAdmin: false },
+    { userId: "occupant", username: "Occupant", isHost: false, isAdmin: false },
+    { userId: "blue1", username: "Blue", isHost: false, isAdmin: false }
+  ];
+  actors.forEach((actor, index) => wordlePvp.handle(state, actor, { type: "join", team: index === 3 ? "blue" : "red" }, context));
+  wordlePvp.handle(state, actors[0], { type: "start" }, context);
+
+  state.teams.red.positions = { old: 0, new: 1, occupant: 2 };
+  state.teams.red.waiting = { old: 2, new: 2 };
+  const openingNow = Date.now();
+  state.teams.red.waitingSince = { old: openingNow, new: openingNow };
+  delete state.teams.red.positions.occupant;
+  delete state.teams.red.positions.new;
+  state.teams.red.feedback = {};
+  wordlePvp.tick(state);
+
+  assert.equal(state.teams.red.positions.old, 2);
+  assert.equal(state.teams.red.waiting.old, undefined);
+  assert.equal(state.teams.red.positions.new, undefined);
+  assert.equal(state.teams.red.waiting.new, 2);
+});
+
+test("only the solving team sees a solved puzzle answer during active play", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"], ["spectator", "Spectator"]]);
+  const context = { connected };
+  const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+  const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+  wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, red, { type: "start" }, context);
+
+  const puzzleId = state.teams.red.positions.red1;
+  wordlePvp.handle(state, red, { type: "guess", word: state.words[puzzleId] }, context);
+
+  const redView = wordlePvp.snapshot(state, "red1", connected);
+  const blueView = wordlePvp.snapshot(state, "blue1", connected);
+  const spectatorView = wordlePvp.snapshot(state, "spectator", connected);
+  assert.equal(redView.teams.red.puzzles[puzzleId].answer, state.words[puzzleId]);
+  assert.equal(blueView.teams.red.puzzles[puzzleId].answer, null);
+  assert.equal(spectatorView.teams.red.puzzles[puzzleId].answer, null);
+});
+
+test("game-over snapshots reveal answers and solved-by player while active play hides answers", () => {
+  let now = 3_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+    const context = { connected };
+    const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+    const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+    wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+    wordlePvp.handle(state, red, { type: "start" }, context);
+
+    const puzzleId = state.teams.red.positions.red1;
+    const active = wordlePvp.snapshot(state, "red1", connected);
+    assert.equal(active.teams.red.puzzles[puzzleId].answer, null);
+
+    wordlePvp.handle(state, red, { type: "guess", word: state.words[puzzleId] }, context);
+    assert.equal(state.teams.red.solvedBy[puzzleId], "red1");
+    wordlePvp.handle(state, red, { type: "end_game" }, context);
+    now += 5_001;
+    wordlePvp.tick(state);
+
+    const results = wordlePvp.snapshot(state, "red1", connected);
+    assert.equal(results.teams.red.puzzles[puzzleId].answer, state.words[puzzleId]);
+    assert.equal(results.teams.red.puzzles[puzzleId].solver?.id, "red1");
+    assert.equal(results.teams.red.puzzles[puzzleId].solver?.username, "Red One");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("solving a puzzle scores a point without starting a timer", () => {
   let now = 3_000;
   const originalNow = Date.now;
   Date.now = () => now;
@@ -308,14 +536,17 @@ test("solving a puzzle scores a point and subtracts one minute from the opposing
 
     assert.equal(state.teams.red.solved.length, 1);
     assert.equal(state.teams.red.guesses, 1);
-    assert.equal(wordlePvp.snapshot(state, "blue1", connected).teams.blue.remainingMs, 14 * 60_000);
+    assert.equal(wordlePvp.snapshot(state, "blue1", connected).teams.blue.remainingMs, 0);
+    assert.equal(wordlePvp.snapshot(state, "blue1", connected).teams.blue.graceActive, false);
     assert.equal(state.teams.red.feedback.red1?.solved, true);
+    assert.equal(state.teams.red.playerStats.red1.solved, 1);
+    assert.equal(wordlePvp.snapshot(state, "red1", connected).teams.red.players[0].stats.solved, 1);
   } finally {
     Date.now = originalNow;
   }
 });
 
-test("both timed-out teams end the match and reveal results after five seconds", () => {
+test("host-ended match reveals results after five seconds", () => {
   let now = 4_000;
   const originalNow = Date.now;
   Date.now = () => now;
@@ -328,16 +559,11 @@ test("both timed-out teams end the match and reveal results after five seconds",
     wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
     wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
     wordlePvp.handle(state, red, { type: "start" }, context);
-
-    now += 15 * 60_000;
-    wordlePvp.tick(state);
+    wordlePvp.handle(state, red, { type: "end_game" }, context);
     assert.equal(state.phase, "ending");
-    assert.equal(state.winner, "draw");
-
     now += 5_000;
     wordlePvp.tick(state);
     assert.equal(state.phase, "results");
-    assert.equal(wordlePvp.snapshot(state, "red1", connected).winner, "draw");
   } finally {
     Date.now = originalNow;
   }
@@ -364,8 +590,6 @@ test("only the host can end a match and current scores determine the result", ()
     assert.equal(wordlePvp.handle(state, red, { type: "end_game" }, context), "save");
     assert.equal(state.phase, "ending");
     assert.equal(state.winner, "red");
-    assert.equal(state.teams.red.remainingMs, 14 * 60_000);
-    assert.equal(state.teams.blue.remainingMs, 14 * 60_000);
   } finally {
     Date.now = originalNow;
   }
@@ -402,6 +626,7 @@ test("per-player guesses and first yellow/green discoveries are counted once per
     assert.equal(stats.guesses, 2);
     assert.equal(stats.yellow, new Set(guess.split("").filter((_, index) => result[index] === "present")).size);
     assert.equal(stats.green, result.filter(feedback => feedback === "correct").length);
+    assert.equal(stats.solved, 0);
     assert.deepEqual(wordlePvp.snapshot(state, "red1", connected).teams.red.players[0].stats, stats);
 
     wordlePvp.handle(state, red, { type: "end_game" }, context);
@@ -411,8 +636,119 @@ test("per-player guesses and first yellow/green discoveries are counted once per
     assert.deepEqual(recorded?.players.find(player => player.userId === "red1") && {
       guesses: recorded.players.find(player => player.userId === "red1")?.guesses,
       yellow: recorded.players.find(player => player.userId === "red1")?.yellow,
-      green: recorded.players.find(player => player.userId === "red1")?.green
+      green: recorded.players.find(player => player.userId === "red1")?.green,
+      solved: stats.solved
     }, stats);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("a second guess is rejected while feedback is resolving", () => {
+  let now = 6_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+    const context = { connected };
+    const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+    const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+    wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+    wordlePvp.handle(state, red, { type: "start" }, context);
+
+    const puzzleId = state.teams.red.positions.red1;
+    const wrongGuess = WORDLE_WORDS.find(word => word !== state.words[puzzleId])!;
+    assert.equal(wordlePvp.handle(state, red, { type: "guess", word: wrongGuess }, context), "save");
+    assert.equal(wordlePvp.handle(state, red, { type: "guess", word: wrongGuess }, context), "ignore");
+    assert.equal(state.teams.red.guesses, 1);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("solving all puzzles starts exactly one minute of grace for the opponent", () => {
+  let now = 7_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+    const context = { connected };
+    const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+    const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+    wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+    wordlePvp.handle(state, red, { type: "start" }, context);
+
+    state.teams.red.solved = Array.from({ length: 10 }, (_, puzzleId) => puzzleId);
+    state.teams.red.locked = true;
+    state.teams.blue.graceDeadlineMs = now + 60_000;
+
+    assert.equal(state.teams.red.locked, true);
+    assert.equal(state.teams.blue.locked, false);
+    assert.equal(state.teams.blue.graceDeadlineMs, now + 60_000);
+    assert.equal(wordlePvp.snapshot(state, "blue1", connected).teams.blue.remainingMs, 60_000);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("solving all puzzles locks the team and starts the opponent grace", () => {
+  let now = 8_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const connected = new Map([["red1", "Red One"], ["blue1", "Blue One"]]);
+    const context = { connected };
+    const red = { userId: "red1", username: "Red One", isHost: true, isAdmin: false };
+    const blue = { userId: "blue1", username: "Blue One", isHost: false, isAdmin: false };
+    wordlePvp.handle(state, red, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+    wordlePvp.handle(state, red, { type: "start" }, context);
+
+    let tenthSolveAt = now;
+    for (let puzzleId = 0; puzzleId < 10; puzzleId++) {
+      state.teams.red.positions.red1 = puzzleId;
+      wordlePvp.handle(state, red, { type: "guess", word: state.words[puzzleId] }, context);
+      if (puzzleId === 9) {
+        tenthSolveAt = now;
+      }
+      now += 1_501;
+      wordlePvp.tick(state);
+    }
+
+    assert.equal(state.teams.red.locked, true);
+    assert.equal(state.teams.red.solved.length, 10);
+    assert.equal(state.teams.blue.graceDeadlineMs, tenthSolveAt + 60_000);
+    assert.equal(wordlePvp.handle(state, red, { type: "guess", word: state.words[0] }, context), "ignore");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("bot move targets the seated player's current puzzle and waits for feedback", () => {
+  let now = 9_000;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    const state = wordlePvp.create();
+    const context = { connected: new Map([["bot-1", "Bot 1"], ["blue1", "Blue One"]]) };
+    const bot = { userId: "bot-1", username: "Bot 1", isHost: false, isAdmin: false };
+    const blue = { userId: "blue1", username: "Blue One", isHost: true, isAdmin: false };
+    wordlePvp.handle(state, bot, { type: "join", team: "red" }, context);
+    wordlePvp.handle(state, blue, { type: "join", team: "blue" }, context);
+    wordlePvp.handle(state, blue, { type: "start" }, context);
+
+    const puzzleId = state.teams.red.positions["bot-1"];
+    assert.deepEqual(wordlePvp.botMove?.(state, "bot-1"), {
+      type: "guess",
+      word: state.words[puzzleId]
+    });
+    wordlePvp.handle(state, bot, wordlePvp.botMove!(state, "bot-1")!, context);
+    assert.equal(wordlePvp.botMove?.(state, "bot-1"), null);
   } finally {
     Date.now = originalNow;
   }
