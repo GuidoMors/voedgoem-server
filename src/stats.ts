@@ -37,7 +37,6 @@ export const GAME_STATS: Record<string, StatDef[]> = {
   blokus: [
     games,
     winRate,
-    { key: "bestResult", label: "Fewest unplaced squares", format: "number", sql: `MAX(-"score")` },
     { key: "piecesPlaced", label: "Pieces placed", format: "number", sql: `SUM("extra")` }
   ],
   thirtyone: [

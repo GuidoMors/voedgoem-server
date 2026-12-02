@@ -67,6 +67,17 @@ remote verification performed for the current codebase.
 - Historical production admin-account notes conflict. Verify account roles
   through authorized means before making changes.
 
+## 2026-12-02 lobby kick and Blokus statistics
+
+- Removed the “Fewest unplaced squares” Blokus statistic from the statistics
+  registry and added a focused regression test.
+- Updated lobby kick authorization so both lobby hosts and admins can remove
+  seated players across all registered games.
+- Added the matching frontend kick-control coverage and a Wordle PvP lobby
+  roster control.
+- Final validation: 47 focused server tests, 29 frontend tests, server
+  typecheck, and frontend TypeScript/Vite build passed.
+
 ## Before a release
 
 Inspect both worktrees and the relevant code, run targeted tests and builds,
