@@ -295,7 +295,7 @@ export const codenames: GameModule<CodenamesState> = {
       case "kick": {
         // The host can remove anyone from their position. During the draft the spymasters stay, since the draft depends on them.
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
-        if (!actor.isHost || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "operative"))) return "ignore";
+        if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "operative"))) return "ignore";
         delete state.seats[target.id];
         return "save";
       }

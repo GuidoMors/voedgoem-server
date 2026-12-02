@@ -226,7 +226,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       case "kick": {
         // The host can remove anyone from their position. During the draft the captains stay, since the draft depends on them.
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
-        if (!actor.isHost || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "player"))) return "ignore";
+        if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "player"))) return "ignore";
         delete state.seats[target.id];
         return "save";
       }

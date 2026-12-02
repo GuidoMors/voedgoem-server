@@ -11,6 +11,7 @@ import {
   isDisplaySocket,
   isParticipatingSocket,
   canManageBots,
+  canKickLobbyMember,
   botSnapshotsForAdmin,
   removeBotMembership,
   lobbySummaryFields,
@@ -85,6 +86,13 @@ test("display sockets never participate or activate", () => {
   assert.equal(isParticipatingSocket(true, true), false);
   assert.equal(isParticipatingSocket(true, false), true);
   assert.equal(isParticipatingSocket(false, false), false);
+});
+
+test("hosts and admins can kick lobby members", () => {
+  assert.equal(canKickLobbyMember(true, false), true);
+  assert.equal(canKickLobbyMember(false, true), true);
+  assert.equal(canKickLobbyMember(true, true), true);
+  assert.equal(canKickLobbyMember(false, false), false);
 });
 
 test("only admins can manage bots and receive bot snapshots", () => {

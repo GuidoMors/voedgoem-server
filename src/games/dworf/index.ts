@@ -481,7 +481,7 @@ export const dworf: GameModule<DworfState> = {
         return "ignore";
       case "kick": {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
-        if (!actor.isHost || state.phase !== "lobby" || !target) return "ignore";
+        if ((!actor.isHost && !actor.isAdmin) || state.phase !== "lobby" || !target) return "ignore";
         delete state.seats[target.id];
         return "save";
       }
