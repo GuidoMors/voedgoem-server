@@ -3,6 +3,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHARACTER_BEHAVIORS, RESOURCES, TARGET_TYPES, EFFECT_TYPES, validateParameters } from "./kin-rule-schema.mjs";
+import { slug as compilerSlug, plain as compilerPlain, parameters as compilerParameters } from "./kin-rule-compiler.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = join(here, "..", "..", "voedgoem", "src", "games", "kin", "rulebook");
@@ -26,8 +28,12 @@ const FILES = {
   "12-10-kin-deep-ones.md": "deepones"
 };
 
-const slug = name => name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const plain = text => text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => label ?? target).replace(/\*\*/g, "").trim();
+const slug = compilerSlug;
+const plain = compilerPlain;
+
+function abilityParameters(text) {
+  return compilerParameters(text);
+}
 
 const characters = [];
 for (const [file, kin] of Object.entries(FILES)) {
@@ -50,13 +56,23 @@ for (const [file, kin] of Object.entries(FILES)) {
     const text = line.slice(1).trim();
     const abilityHead = /^([^\x00-\x7f])\s+(.+)$/u.exec(text);
     if (abilityHead && !/^[\u201c\u201d]/.test(abilityHead[1])) {
-      ability = { kind: abilityHead[1] === "\u21b7" ? "tap" : "passive", icon: abilityHead[1], name: plain(abilityHead[2]), text: "" };
+      ability = { kind: abilityHead[1] === "\u21b7" ? "tap" : "passive", icon: abilityHead[1], name: plain(abilityHead[2]), text: "", behavior: slug(plain(abilityHead[2])) };
       current.abilities.push(ability);
     } else if (/^No ability|^Has no ability/i.test(text)) {
       ability = null;
     } else if (ability && /^Short description:/i.test(text)) {
       ability.text = text.replace(/^Short description:\s*/i, "").trim();
       inShort = true;
+    } else if (ability && /^Behavior:/i.test(text)) {
+      ability.behavior = slug(text.replace(/^Behavior:\s*/i, "").trim());
+      if (!CHARACTER_BEHAVIORS.has(ability.behavior)) throw new Error(`${current.name}: unknown Character Behavior "${ability.behavior}"`);
+      inShort = false;
+    } else if (ability && /^Parameters:/i.test(text)) {
+      ability.parameters = abilityParameters(text.replace(/^Parameters:\s*/i, "").trim());
+      validateParameters(ability.parameters, `${current.name} ${ability.name}`);
+      inShort = false;
+    } else if (ability && /^Phase:/i.test(text)) {
+      ability.phase = text.replace(/^Phase:\s*/i, "").trim().toLowerCase();
     } else if (ability && inShort && text.startsWith("- ")) {
       ability.text += `\n${text.replace(/,\s*$/, "")}`;
     } else if (ability) {
@@ -73,6 +89,9 @@ const body = `${header}export interface CharacterAbility {
   icon: string;
   name: string;
   text: string;
+  behavior?: string;
+  phase?: "discovery" | "expansion" | "control" | "any";
+  parameters?: Record<string, string | number>;
 }
 
 export type Archetype = "discovery" | "expansion" | "control" | "universal";

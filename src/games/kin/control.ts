@@ -1,4 +1,4 @@
-import { maxArmyStrength, hasCard } from "./cards";
+import { cardParameter, maxArmyStrength, hasCard } from "./cards";
 import { influence, spendInfluence } from "./hanshu";
 import { canBattle } from "./battle";
 import { exploreOptions } from "./archeology";
@@ -11,7 +11,7 @@ import { canRebel, ironGripOptions } from "./kingdom";
 
 // Control actions: Recruit, Reinforce, Harvest and Embark. Each taps one Control character or activation card.
 
-export const RECRUIT_FOOD = 2;
+export const RECRUIT_FOOD = cardParameter("recruit", "resource-cost", 2);
 // Honorless (Beastmen): recruiting costs 1 food instead of 2.
 export const recruitCost = (state: KinState, player: string) => hasCard(state, player, "honorless") ? 1 : RECRUIT_FOOD;
 const HARVEST: Record<string, string> = { farmland: "food", mountain: "stone", forest: "lumber" };
@@ -101,14 +101,15 @@ export function validateRecruit(state: KinState, player: string, action: Record<
 
 export function recruit(state: KinState, player: string, action: Record<string, unknown>) {
   const source = start(state, player, action, "recruit") as Source;
+  const strengthGain = cardParameter("recruit", "strength-gain", 1);
   if (action.yuguan === true) {
     spendInfluence(state, player, 1);
-    army(state, action.army)!.strength += 1;
+    army(state, action.army)!.strength += strengthGain;
     state.play!.passes = 0;
     return endTurn(state);
   }
   state.players[player].resources[recruitPayment(state, player, chosenPayment(action))!] -= recruitCost(state, player);
-  army(state, action.army)!.strength += 1;
+  army(state, action.army)!.strength += strengthGain;
   finish(state, source);
 }
 
@@ -154,8 +155,8 @@ export function harvest(state: KinState, player: string, action: Record<string, 
   const a = army(state, action.army)!;
   const terrain = state.tiles[a.tile].terrain;
   let resource = harvestResource(state, player, terrain)!;
-  let count = 1;
-  if (characterAbilitySource(state, player, source, "herne") && terrain === "forest" && (state.players[player].resources.relic ?? 0) >= 3) { resource = "food"; count = 2; }
+  let count = cardParameter("harvest", "resource-gain", 1);
+  if (characterAbilitySource(state, player, source, "herne") && terrain === "forest" && (state.players[player].resources.relic ?? 0) >= 3) { resource = "food"; count = count * 2; }
   const resources = state.players[player].resources;
   resources[resource] = (resources[resource] ?? 0) + count;
   a.status = "overexhausted";

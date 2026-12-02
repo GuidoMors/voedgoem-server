@@ -1,6 +1,11 @@
 import { CARDS, START_SETUPS, START_TECHS, cardById } from "./cards.data";
 import type { Item, KinState } from "./types";
 
+export function cardParameter(id: string, key: string, fallback: number): number {
+  const value = cardById(id)?.parameters?.[key];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
 export function addItem(state: KinState, def: string, zone: string, owner: string | null = null, giver?: string): Item {
   const next = Math.max(0, ...state.items.map(item => Number(item.id.slice(1)) || 0)) + 1;
   const item: Item = { id: `i${next}`, def, zone, owner, tapped: false, ...(giver ? { giver } : {}) };
@@ -24,8 +29,12 @@ function knownViaFactionTreaty(state: KinState, player: string, def: string): bo
   return state.items.some(item => item.def === "faction-treaty" && item.zone === `court:${player}` && !!item.giver && factionKinOf(state, item.giver) === card.kin);
 }
 
-// The maximum strength of an army is 3, or 8 with Greater Army Strength.
-export const maxArmyStrength = (state: KinState, player: string) => hasCard(state, player, "greater-army-strength") ? 8 : 3;
+// The maximum strength of an army is 3, or the technology's Markdown parameter with Greater Army Strength.
+export const maxArmyStrength = (state: KinState, player: string) => {
+  if (!hasCard(state, player, "greater-army-strength")) return 3;
+  const value = cardById("greater-army-strength")?.parameters?.["maximum-strength"];
+  return typeof value === "number" ? value : 8;
+};
 
 // The public cards at the start of the game: the building blueprints anyone can build, the action and event cards that need no
 // technology, and every technology on the research track.

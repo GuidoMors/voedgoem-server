@@ -6,18 +6,20 @@
 // (X, Y-2), (X+1, Y-1), (X+1, Y+1), (X, Y+2), (X-1, Y+1), (X-1, Y-1). The same coordinates are used by the client to draw the board.
 // Edges are identified by their two vertex ids joined with "|", the lexicographically smaller first.
 
-export const ROWS = 14;
-export const COLS = 20;
+import { KIN_RULES } from "./cards.data";
+
+export const ROWS = KIN_RULES.setup.rows;
+export const COLS = KIN_RULES.setup.columns;
 export const TILE_COUNT = ROWS * COLS;
-export const RIVER_COUNT = 6;
+export const RIVER_COUNT = KIN_RULES.setup.rivers;
 
 export type Terrain = "ocean" | "mountain" | "forest" | "farmland" | "snow" | "desert" | "plains";
 export type LandTerrain = "mountain" | "forest" | "farmland";
 export const LAND: readonly LandTerrain[] = ["mountain", "forest", "farmland"];
-export const PILE_SIZE = 12;
+export const PILE_SIZE = KIN_RULES.setup["land-per-terrain"];
 export type ClimateTerrain = "plains" | "snow" | "desert";
 export const CLIMATES: readonly ClimateTerrain[] = ["plains", "snow", "desert"];
-export const LAST_PILE_SIZE = 4;
+export const LAST_PILE_SIZE = KIN_RULES.setup["last-terrain-per-type"];
 
 export type WorldStep = "tiles" | "lastTiles" | "rivers" | "kin" | "setup" | "characters" | "done";
 

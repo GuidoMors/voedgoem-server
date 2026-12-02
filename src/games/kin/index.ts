@@ -99,6 +99,26 @@ export const kin: GameModule<KinState> = {
 
   participants: state => new Set(Object.keys(state.players)),
 
+  takeResult(state) {
+    if (state.phase !== "results" || state.recorded || !state.result) return null;
+    state.recorded = true;
+    const winner = state.result.winner;
+    return {
+      players: state.order
+        .filter(userId => !userId.startsWith("bot-") && !!state.players[userId])
+        .map(userId => {
+          const kinId = state.world?.kinPicks[userId] ?? "unknown";
+          return {
+            userId,
+            role: kinId,
+            won: userId === winner,
+            score: state.result!.points[userId] ?? 0,
+            extra: state.round
+          };
+        })
+    };
+  },
+
   snapshot(state, viewerId, connected) {
     const viewer = state.players[viewerId];
     const chapterDecision = !!(state.chapter?.pending || state.exploration?.placing || state.play?.schemer || state.play?.donation || state.play?.oppose);

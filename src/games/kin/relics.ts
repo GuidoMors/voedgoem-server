@@ -1,7 +1,9 @@
 import type { KinPlayer, KinState } from "./types";
 
-export const tappedRelics = (player: KinPlayer) => Math.min(player.relicsTapped ?? 0, player.resources.relic ?? 0);
-export const untappedRelics = (player: KinPlayer) => (player.resources.relic ?? 0) - tappedRelics(player);
+export const tappedRelics = (player: KinPlayer) =>
+  Math.max(0, Math.min(player.relicsTapped ?? 0, player.resources.relic ?? 0));
+export const untappedRelics = (player: KinPlayer) =>
+  Math.max(0, (player.resources.relic ?? 0) - tappedRelics(player));
 
 export function relicTapError(state: KinState, player: string): string | null {
   const play = state.play;

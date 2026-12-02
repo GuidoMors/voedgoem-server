@@ -1,5 +1,5 @@
 import { population } from "./buildings";
-import { cardById } from "./cards.data";
+import { cardById, KIN_RULES } from "./cards.data";
 import { treatyDef, treatyType } from "./treaties";
 import { cleanupCommonwealth } from "./commonwealth";
 import { cleanupKingdom } from "./kingdom";
@@ -17,7 +17,7 @@ export type Standing = Record<Area, number>;
 
 // The chapters that can be played so far. The other chapters come with their own milestones.
 export const AVAILABLE_CHAPTERS = ["new-dawn", "commonwealth", "kingdom", "exploration"] as const;
-export const AREAS_NEEDED = 4;
+export const AREAS_NEEDED = KIN_RULES.newDawn["areas-needed"];
 
 // A vassal gave out their Vassal Treaty: everything they have counts for the player who holds it, and they cannot win.
 export function lordOf(state: KinState, player: string): string | null {

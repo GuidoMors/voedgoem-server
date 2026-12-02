@@ -1,6 +1,6 @@
 import { ruinsSpots } from "./archeology";
 import { addItem } from "./cards";
-import { cardById } from "./cards.data";
+import { cardById, KIN_RULES } from "./cards.data";
 import { naturalOrder } from "./draft";
 import { beginChapterPlay } from "./play";
 import { makePublic } from "./tech";
@@ -12,7 +12,7 @@ export function startExploration(state: KinState) {
   for (const grant of cardById(science.def)!.grants ?? []) {
     if (!state.items.some(item => item.def === grant && item.zone === "board:phase")) addItem(state, grant, "board:phase");
   }
-  const target = Math.min(9, ruinsSpots(state).length);
+  const target = Math.min(KIN_RULES.exploration["additional-ruins"], ruinsSpots(state).length);
   state.exploration = { placed: 0, target, placing: target > 0 };
 }
 

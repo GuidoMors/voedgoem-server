@@ -1,6 +1,6 @@
 import { BASIC_RESOURCES } from "./buildings";
 import { oxyliumReady, oxyliumTiles } from "./ark";
-import { hasCard } from "./cards";
+import { cardParameter, hasCard } from "./cards";
 import { activationError, endTurn, hasActionCard, setTapped, type Source } from "./play";
 import { characterAbilitySource, hasChar } from "./neutrals";
 import { nextInt } from "./rng";
@@ -11,7 +11,7 @@ import { TILE_COUNT } from "./world";
 // Archeology: the event that places ruins, Explore (Control) that turns ruins into a warp, treasure or relic block, and Reclaim
 // (Expansion) that collects treasure and relic blocks from a tile building.
 
-export const TREASURE_RESOURCES = 3;
+export const TREASURE_RESOURCES = cardParameter("reclaim", "treasure-basic-resources", 3);
 
 export const blocksAt = (state: KinState, tile: number, kind?: BlockKind): Block[] =>
   (state.blocks ?? []).filter(block => block.tile === tile && (kind === undefined || block.kind === kind));
@@ -59,15 +59,20 @@ export function validateExplore(state: KinState, player: string, action: Record<
 
 export function explore(state: KinState, player: string, action: Record<string, unknown>) {
   const source = activationError(state, player, action, "explore", "control") as Source;
+  const diceFaces = cardParameter("explore", "dice-faces", 6);
+  const warpMax = cardParameter("explore", "warp-max", 2);
+  const treasureMax = cardParameter("explore", "treasure-max", 4);
+  const warpMana = cardParameter("explore", "warp-mana", 2);
+  const relicGain = cardParameter("explore", "relic-gain", 1);
   // Oxylium: the Ark explores a ruins on an adjacent tile.
   const tile = action.army === "ark" ? Number(action.tile ?? oxyliumTiles(state, player)[0]) : state.armies.find(candidate => candidate.id === action.army)!.tile;
   // With the Great Archeologist played this round, or Quantum Collapse, you choose the outcome instead of rolling; the roll is then 0.
   const chosen = choosesRuins(state, player) ? action.choice as "warp" | "treasure" | "relic" : null;
-  const roll = chosen ? 0 : nextInt(state.rng, 6) + 1;
-  const result = chosen ?? (hasCard(state, player, "relic-seekers") ? "relic" : roll <= 2 ? "warp" : roll <= 4 ? "treasure" : "relic");
+  const roll = chosen ? 0 : nextInt(state.rng, diceFaces) + 1;
+  const result = chosen ?? (hasCard(state, player, "relic-seekers") ? "relic" : roll <= warpMax ? "warp" : roll <= treasureMax ? "treasure" : "relic");
   removeBlocks(state, tile, "ruins");
   if (result === "warp") {
-    state.players[player].resources.mana = (state.players[player].resources.mana ?? 0) + 2;
+    state.players[player].resources.mana = (state.players[player].resources.mana ?? 0) + warpMana;
     // Mana Affluent (Children of the Great Tree): whenever someone explores a warp, its holders gain 1 mana.
     for (const holder of state.order) if (hasCard(state, holder, "mana-affluent")) state.players[holder].resources.mana = (state.players[holder].resources.mana ?? 0) + 1;
   }
@@ -85,7 +90,7 @@ export function explore(state: KinState, player: string, action: Record<string, 
 // ones in `basic` when that is a valid choice of 3, otherwise gold.
 function reclaimAtOnce(state: KinState, player: string, result: "treasure" | "relic", basic: unknown) {
   const resources = state.players[player].resources;
-  if (result === "relic") return void (resources.relic = (resources.relic ?? 0) + 1);
+  if (result === "relic") return void (resources.relic = (resources.relic ?? 0) + cardParameter("explore", "relic-gain", 1));
   const chosen = Object.entries((basic ?? {}) as Record<string, number>);
   const valid = chosen.every(([resource, amount]) => BASIC_RESOURCES.includes(resource) && Number.isInteger(amount) && amount >= 0) && chosen.reduce((sum, [, amount]) => sum + amount, 0) === TREASURE_RESOURCES;
   for (const [resource, amount] of valid ? chosen : [["gold", TREASURE_RESOURCES] as [string, number]]) resources[resource] = (resources[resource] ?? 0) + amount;
@@ -134,7 +139,7 @@ export function reclaim(state: KinState, player: string, action: Record<string, 
   const option = reclaimOptions(state, player).find(candidate => candidate.building === action.building)!;
   const resources = state.players[player].resources;
   for (const [resource, amount] of Object.entries((action.basic ?? {}) as Record<string, number>)) resources[resource] = (resources[resource] ?? 0) + amount;
-  resources.relic = (resources.relic ?? 0) + option.relic;
+  resources.relic = (resources.relic ?? 0) + option.relic * cardParameter("reclaim", "relic-gain", 1);
   if (option.treasure > 0) removeBlocks(state, option.tile, "treasure");
   removeBlocks(state, option.tile, "relic");
   // Njarny, Winterhoard: gain 1 mana when you Reclaim with him.

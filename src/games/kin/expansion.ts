@@ -1,5 +1,5 @@
 import { addArmy } from "./setup";
-import { addItem, factionKinOf, hasCard } from "./cards";
+import { addItem, cardParameter, factionKinOf, hasCard } from "./cards";
 import { gainInfluence, influence, spendInfluence } from "./hanshu";
 import { KINS } from "./kins";
 import { canReclaim } from "./archeology";
@@ -17,8 +17,8 @@ import type { Building, KinState, PlayPhase, SourceKind } from "./types";
 // Expansion actions: Build, Deploy and Demolish. Each taps an Expansion character or activation card; Build and Demolish
 // may need more of them to reach the build power.
 
-export const DEMOLISH_POWER = 3;
-export const WALL_DEMOLISH_POWER = 4;
+export const DEMOLISH_POWER = cardParameter("demolish", "building-power", 3);
+export const WALL_DEMOLISH_POWER = cardParameter("demolish", "wall-power", 4);
 
 // Buildings an army can be deployed on. Faction buildings that work like a Barracks join this with their Kin.
 export const DEPLOY_ON = ["barracks", "daimyo-castle", "vault", "the-ark", "warband-camp"];
@@ -95,7 +95,7 @@ export function canExpand(state: KinState, player: string): boolean {
 
 // --- Revoke ---
 
-export const REVOKE_POWER = 5;
+export const REVOKE_POWER = cardParameter("revoke", "power", 5);
 
 export const canRevoke = (state: KinState, player: string, total: number) =>
   activeLaws(state).length > 0 && (total >= REVOKE_POWER || (hasCard(state, player, "influential") && influence(state, player) >= 1)) && hasActionCard(state, player, "revoke");
@@ -239,7 +239,7 @@ export function validateDeploy(state: KinState, player: string, action: Record<s
 export function deploy(state: KinState, player: string, action: Record<string, unknown>) {
   const source = activationError(state, player, action, "deploy", "expansion") as Source;
   const building = state.buildings.find(candidate => candidate.id === action.building)!;
-  addArmy(state, player, building.tile);
+  addArmy(state, player, building.tile, cardParameter("deploy", "strength", 1));
   tap(state, [source]);
 }
 

@@ -1,4 +1,5 @@
 import { hasCard, maxArmyStrength } from "./cards";
+import { KIN_RULES } from "./cards.data";
 import { arkBoardOf, garrison, wallBlocks } from "./buildings";
 import { characterById } from "./draft";
 import { adjacent, activationError, armiesOf, endTurn, resumeMove, setTapped, sourcesFor, type Source } from "./play";
@@ -16,16 +17,27 @@ import type { Army, BattleReport, BattleSide, BattleState, Building, DiceChoice,
 
 interface Face { hits?: number; blocks?: number; self?: number; ambush?: number }
 
+function faceFromRule(rule: string): Face {
+  const face: Face = {};
+  if (rule.includes("ambush")) face.ambush = 1;
+  for (const match of rule.matchAll(/(\d+)-(hit|block|self)/g)) {
+    const amount = Number(match[1]);
+    if (match[2] === "hit") face.hits = (face.hits ?? 0) + amount;
+    if (match[2] === "block") face.blocks = (face.blocks ?? 0) + amount;
+    if (match[2] === "self") face.self = (face.self ?? 0) + amount;
+  }
+  return face;
+}
+
 // Faces 1 to 6 of each kind of combat die.
-export const DICE: Record<DiceKind, Face[]> = {
-  strategic: [{}, { hits: 1 }, { blocks: 1 }, { blocks: 1, hits: 1 }, { blocks: 2 }, { hits: 2 }],
-  aggressive: [{ self: 2 }, { self: 2, hits: 1 }, { self: 1, hits: 2 }, { self: 1, hits: 2 }, { hits: 2 }, { hits: 3 }],
-  ambush: [{ self: 2, hits: 1 }, { self: 1, hits: 1 }, { blocks: 1, hits: 1 }, { hits: 2 }, { self: 1 }, { ambush: 1 }],
-  defensive: [{ hits: 1 }, { blocks: 1 }, { blocks: 1 }, { blocks: 1, hits: 1 }, { blocks: 2 }, { blocks: 3 }]
-};
+export const DICE: Record<DiceKind, Face[]> = Object.fromEntries(
+  (["strategic", "aggressive", "ambush", "defensive"] as DiceKind[]).map(kind =>
+    [kind, KIN_RULES.combat.faces[kind].map((rule: string) => rule === "none" ? {} : faceFromRule(rule))]
+  )
+) as Record<DiceKind, Face[]>;
 
 export const DICE_KINDS = Object.keys(DICE) as DiceKind[];
-const UNLOCK: Partial<Record<DiceKind, string>> = { aggressive: "aggresive-combat", defensive: "defensive-combat", ambush: "ambush-combat" };
+const UNLOCK: Partial<Record<DiceKind, string>> = KIN_RULES.combat.unlock;
 
 // Only the strategic dice are known at the start; the others come with a technology.
 export const unlockedDice = (state: KinState, player: string): DiceKind[] =>

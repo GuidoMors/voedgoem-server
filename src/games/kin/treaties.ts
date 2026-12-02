@@ -1,6 +1,6 @@
 import { addItem, hasCard } from "./cards";
-import { untappedRelics } from "./relics";
 import { cardById } from "./cards.data";
+import { untappedRelics } from "./relics";
 import { activationError, endTurn, setTapped } from "./play";
 import { onBarter } from "./tactics";
 import { hasChar, onTradeGiven } from "./neutrals";
@@ -235,7 +235,9 @@ export function readOffer(state: KinState, player: string, action: Record<string
     pending.push({ type, giver, receiver });
     const error = treatyAllowed(state, type, giver, receiver, pending);
     if (error) return error;
-    if (type === "peace" && !(Number.isInteger(entry.duration) && entry.duration! >= 1 && entry.duration! <= 10)) return "A Peace Treaty lasts 1 to 10 rounds.";
+    const parameter = cardById("peace-treaty")?.parameters?.["max-duration"];
+    const maxPeaceDuration = typeof parameter === "number" ? parameter : 10;
+    if (type === "peace" && !(Number.isInteger(entry.duration) && entry.duration! >= 1 && entry.duration! <= maxPeaceDuration)) return `A Peace Treaty lasts 1 to ${maxPeaceDuration} rounds.`;
     if (type === "promise") {
       if (!entry.promise || entry.promise.length > 200) return "Write the promise in up to 200 characters.";
       if (!entry.arbiter || !state.order.includes(entry.arbiter) || entry.arbiter === giver) return "Choose another player as the arbiter.";

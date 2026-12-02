@@ -1,4 +1,4 @@
-import { hasCard } from "./cards";
+import { cardParameter, hasCard } from "./cards";
 import { produce, roadBetween, sideBetween, wallBlocks } from "./buildings";
 import { canExpand } from "./expansion";
 import { forbiddenBy } from "./laws";
@@ -104,8 +104,12 @@ export function stepCost(state: KinState, player: string, from: number, to: numb
     if (!embarked && !hasCard(state, player, "benthic-walkers")) return null;
     // Fjarjarl's Seafarer: an embarked army pays ⅓ per ocean tile instead of ½ (costs are counted in halves).
     cost = embarked && seafarer ? SEAFARER_COST : 1;
-  } else if (terrain === "desert") cost = hasCard(state, player, "desert-movement") ? 2 : 4;
-  else if (terrain === "mountain") cost = hasCard(state, player, "mountain-movement") ? 2 : 6;
+  }   else if (terrain === "desert") cost = hasCard(state, player, "desert-movement")
+    ? cardParameter("desert-movement", "terrain-cost", 2)
+    : cardParameter("desert-movement", "normal-cost", 4);
+  else if (terrain === "mountain") cost = hasCard(state, player, "mountain-movement")
+    ? cardParameter("mountain-movement", "terrain-cost", 2)
+    : cardParameter("mountain-movement", "normal-cost", 6);
   else cost = 2;
   if (state.buildings.some(building => building.tile === to && building.kind === "tile" && building.owner === player)) cost = 2;
   if (origin === "plains" && terrain === "plains" && hasCard(state, player, "plaintsriders")) cost = Math.min(cost, 1);
