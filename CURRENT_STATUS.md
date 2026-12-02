@@ -77,6 +77,8 @@ remote verification performed for the current codebase.
   roster control.
 - Final validation: 47 focused server tests, 29 frontend tests, server
   typecheck, and frontend TypeScript/Vite build passed.
+- Merged and pushed the feature branches and `main`; no remote migration or
+  deployment was performed.
 
 ## Before a release
 
