@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseStartingSetup } from "./kin-setup.mjs";
+import { CARD_BEHAVIORS, EFFECT_TYPES, PHASES, RESOURCES, TARGET_TYPES, TECHNOLOGY_CATEGORIES, kebabId, validateParameters } from "./kin-rule-schema.mjs";
+import { fields as compilerFields, parameters as compilerParameters, plain as compilerPlain, slug as compilerSlug } from "./kin-rule-compiler.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = join(here, "..", "..", "voedgoem", "src", "games", "kin", "rulebook");
@@ -28,9 +30,9 @@ const KIN_FILES = {
 // Names used in a starting setup that are not a technology of 08-technologies.md.
 const TECH_ALIASES = { "election-research": "council-science" };
 
-const slug = name => name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slug = compilerSlug;
 const read = file => readFileSync(join(source, file), "utf8").replace(/\r/g, "").split("\n");
-const plain = text => text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b ?? a).replace(/\*\*/g, "");
+const plain = compilerPlain;
 
 // Splits a file into sections: a heading (level 1 or 2) and the lines under it.
 function sections(file) {
@@ -60,26 +62,7 @@ function sections(file) {
 
 // "> Label: text" lines and "// Label: text" comments. A line without a label continues the previous field; unlabelled ">" lines
 // are the short description, and ">>" lines are side notes that are not part of the rules.
-function fields(body) {
-  const found = {};
-  const plainLines = [];
-  let last = null;
-  for (const raw of body) {
-    if (raw.startsWith(">>")) { last = null; continue; }
-    const isNote = raw.startsWith("//");
-    const line = raw.replace(/^(>|\/\/)\s?/, "").trim();
-    if (!line) { last = null; continue; }
-    const match = /^([A-Za-z][A-Za-z']*(?: [A-Za-z']+){0,3}):\s*(.*)$/.exec(line);
-    if (match) {
-      last = match[1].toLowerCase();
-      found[last] = found[last] ? `${found[last]} ${match[2]}` : match[2];
-    } else if (isNote) last = null; // an unlabelled comment is only a note, never part of the previous field
-    else if (last) found[last] += `${line.startsWith("- ") ? "\n" : " "}${line}`;
-    else if (!isNote && raw.startsWith(">")) plainLines.push(line);
-  }
-  if (plainLines.length > 0 && !found["short description"]) found["short description"] = plainLines.join("\n");
-  return found;
-}
+const fields = compilerFields;
 
 const tags = head => head.split("|").map(s => s.trim());
 const cards = [];
@@ -88,6 +71,8 @@ const add = card => {
   if (cards.some(other => other.id === card.id)) throw new Error(`Duplicate card id ${card.id}`);
   cards.push(card);
 };
+
+const parameters = compilerParameters;
 
 // Tables with a "Technology required" column tell which cards are public at the start of the game.
 function startTable(file, nameColumn, techColumn) {
@@ -111,7 +96,13 @@ for (const { level, head, body, notes } of sections("03-1-events.md")) {
   const [name, tag] = tags(head);
   if (level !== 2 || tag !== "event card") continue;
   const f = fields(body);
-  add(withNotes({ id: slug(name), kind: "event", name, text: f["short description"] ?? "", kin: null, start: startOf(eventStart, name) }, notes));
+  if (f.id) kebabId(f.id, name);
+  const id = f.id ? slug(f.id) : slug(name);
+  const behavior = f.behavior ? slug(f.behavior) : undefined;
+  if (behavior && !CARD_BEHAVIORS.has(behavior)) throw new Error(`${name}: unknown Behavior "${behavior}"`);
+  const parsedParameters = parameters(f.parameter ?? f.parameters);
+  validateParameters(parsedParameters, name);
+  add(withNotes({ id, kind: "event", name, text: f["short description"] ?? "", kin: null, start: startOf(eventStart, name), ...(behavior ? { behavior } : {}), ...(parsedParameters ? { parameters: parsedParameters } : {}) }, notes));
 }
 
 const actionStart = startTable("03-2-actions.md", 1, 2);
@@ -119,13 +110,24 @@ for (const { level, head, body, notes } of sections("03-2-actions.md")) {
   const [name, tag] = tags(head);
   if (level !== 2 || tag !== "action card") continue;
   const f = fields(body);
-  add(withNotes({ id: slug(name), kind: "action", name, text: f["short description"] ?? "", kin: null, phase: f.phase.toLowerCase(), start: startOf(actionStart, name) }, notes));
+  if (!f.phase || !PHASES.has(f.phase)) throw new Error(`${name}: missing or invalid Phase`);
+  if (f.id) kebabId(f.id, name);
+  const id = f.id ? slug(f.id) : slug(name);
+  const behavior = f.behavior ? slug(f.behavior) : id;
+  if (!CARD_BEHAVIORS.has(behavior)) throw new Error(`${name}: unknown Behavior "${behavior}"`);
+  const parsedParameters = parameters(f.parameter ?? f.parameters);
+  validateParameters(parsedParameters, name);
+  add(withNotes({ id, kind: "action", name, text: f["short description"] ?? "", kin: null, phase: f.phase.toLowerCase(), start: startOf(actionStart, name), behavior, ...(parsedParameters ? { parameters: parsedParameters } : {}) }, notes));
 }
 
 function blueprint(name, tag, f, kin) {
   const shape = tag.split("|")[0];
+  const population = f.population === undefined ? null : Number(f.population);
+  const armyLimit = f["army limit"] === undefined ? null : Number(f["army limit"]);
+  if (population !== null && (!Number.isSafeInteger(population) || population < 0)) throw new Error(`${name}: Population must be a non-negative integer`);
+  if (armyLimit !== null && (!Number.isSafeInteger(armyLimit) || armyLimit < 0)) throw new Error(`${name}: Army limit must be a non-negative integer`);
   return {
-    id: slug(name), kind: "blueprint", name, text: "", kin,
+    id: f.id ? slug(f.id) : slug(name), kind: "blueprint", name, text: "", kin,
     stats: {
       shape: shape.trim(),
       icons: (tag.split("|")[1] ?? "").split(",").map(s => s.trim()).filter(Boolean),
@@ -133,7 +135,10 @@ function blueprint(name, tag, f, kin) {
       buildPower: Number.isNaN(Number(f["build power cost"] ?? 0)) ? null : Number(f["build power cost"] ?? 0),
       garrison: Number.isNaN(Number(f.garrison ?? 0)) ? null : Number(f.garrison ?? 0),
       conditions: f["build conditions"] ?? "",
-      effects: (f.effects ?? "").trim()
+      effects: (f.effects ?? "").trim(),
+      population,
+      armyLimit,
+      production: f.production && f.production !== "none" ? f.production : null
     }
   };
 }
@@ -166,7 +171,7 @@ for (const [file, kin] of Object.entries(KIN_FILES)) {
     const f = fields(body);
     const kind = type === "action card" || type === "event card" ? type.split(" ")[0] : "passive";
     add(withNotes({
-      id: slug(name), kind: "faction", name, text: f["short description"] ?? "", kin, form: kind,
+      id: f.id ? slug(f.id) : slug(name), kind: "faction", name, text: f["short description"] ?? "", kin, form: kind,
       core: tags(head).slice(1).some(t => /core/i.test(t)),
       ...(kind === "action" ? { phase: (f.phase ?? "").toLowerCase() } : {})
     }, notes));
@@ -176,6 +181,19 @@ for (const [file, kin] of Object.entries(KIN_FILES)) {
 // Technologies. Their "Cards:" line lists the cards that are claimed with them.
 const activationCards = new Map();
 function parseGrants(text) {
+  const direct = [];
+  for (const part of plain(text).split(",").map(value => value.trim()).filter(Boolean)) {
+    const activation = /^activation-(Discovery|Expansion|Control|Universal)(?::(\d+))?$/i.exec(part);
+    if (activation) {
+      const archetype = activation[1].toLowerCase();
+      const power = Number(activation[2] ?? (archetype === "universal" ? 3 : 1));
+      const id = `activation-${archetype}`;
+      activationCards.set(id, { archetype, power });
+      direct.push(id);
+      continue;
+    }
+  }
+  if (direct.length) return direct;
   if (/activation card/i.test(text)) {
     const archetype = /(Discovery|Expansion|Control|Universal)/i.exec(plain(text))[1].toLowerCase();
     const power = Number(/power\s*(\d+)/i.exec(plain(text))[1]);
@@ -196,7 +214,14 @@ for (const { level, head, body, notes } of sections("08-technologies.md")) {
   const f = fields(body);
   // The description line follows "Gear cost: N" without a label, so it is read as part of that field.
   const [, cost, rest] = /^(\d+)\s*(.*)$/.exec(f["gear cost"] ?? "") ?? [];
-  add(withNotes({ id: slug(name), kind: "technology", name, text: rest || f.effect || "", kin: null, gearCost: Number(cost), grants: f.cards ? parseGrants(f.cards) : /activation card/i.test(rest ?? "") ? parseGrants(rest) : [] }, notes));
+  const categoryValue = f.category?.trim() ?? "";
+  const category = [...TECHNOLOGY_CATEGORIES].find(value => categoryValue.split(/\s+/)[0] === value);
+  const id = f.id ? slug(f.id) : slug(name);
+  if (f.id && !/^[a-z][a-z0-9-]*$/.test(f.id)) throw new Error(`${name}: Id must be a kebab-case slug`);
+  if (!cost || !Number.isSafeInteger(Number(cost)) || Number(cost) < 0) throw new Error(`${id}: missing or invalid Gear cost`);
+  if (!category) throw new Error(`${id}: technology card is missing Category`);
+  if (!category || !TECHNOLOGY_CATEGORIES.has(category)) throw new Error(`${id}: unknown technology Category "${category}"`);
+  add(withNotes({ id, kind: "technology", name, text: rest || f.effect || "", kin: null, gearCost: Number(cost), category, ...(f.behavior ? { behavior: f.behavior } : {}), grants: f.grants ? parseGrants(f.grants) : f.cards ? parseGrants(f.cards) : /activation card/i.test(rest ?? "") ? parseGrants(rest) : [] }, notes));
 }
 
 for (const [id, { archetype, power }] of activationCards) {
@@ -216,12 +241,12 @@ for (const { level, head, body, notes } of sections("09-treaties.md")) {
   if (kind === "ban") {
     // A ban card only states its effect; any extra rules go behind the info icon.
     const extra = f["extra rules"] ? [`Extra rules: ${plain(f["extra rules"])}`] : [];
-    add(withNotes({ id: slug(head), kind, name: head, text: f.effect ?? f["short description"] ?? "", kin: null }, [...notes, ...extra]));
+    add(withNotes({ id: f.id ? slug(f.id) : slug(head), kind, name: head, text: f.effect ?? f["short description"] ?? "", kin: null }, [...notes, ...extra]));
     continue;
   }
   const lines = LABELS.filter(label => f[label]).map(label => [label[0].toUpperCase() + label.slice(1), plain(f[label])]);
   const text = lines.length === 0 ? f["short description"] ?? "" : "";
-  add(withNotes({ id: slug(head), kind, name: head, text, kin: null, ...(lines.length > 0 ? { lines } : {}) }, notes));
+  add(withNotes({ id: f.id ? slug(f.id) : slug(head), kind, name: head, text, kin: null, ...(parameters(f.parameter ?? f.parameters) ? { parameters: parameters(f.parameter ?? f.parameters) } : {}), ...(lines.length > 0 ? { lines } : {}) }, notes));
 }
 
 const ids = new Set(cards.map(c => c.id));
@@ -239,7 +264,7 @@ for (const [file, chapter] of [["11-2-0-commonwealth.md", "commonwealth"], ["11-
     if (level !== 2 || !["action card", "event card", "effect card"].includes(tag)) continue;
     const f = fields(body);
     add(withNotes({
-      id: slug(name), kind: tag === "effect card" ? "chapter" : tag.split(" ")[0],
+      id: f.id ? slug(f.id) : slug(name), kind: tag === "effect card" ? "chapter" : tag.split(" ")[0],
       name, text: f["short description"] ?? "", kin: null, chapter,
       ...(f.phase ? { phase: f.phase.toLowerCase() } : {}),
       ...(tag === "effect card" ? { form: "passive" } : {})
@@ -249,11 +274,68 @@ for (const [file, chapter] of [["11-2-0-commonwealth.md", "commonwealth"], ["11-
 
 const commonwealthLaws = sections("11-2-1-commonwealth-laws.md").filter(section => section.level === 2).map(({ head, body }) => {
   const name = tags(head)[0];
-  const text = body.filter(line => line.startsWith(">")).map(line => line.replace(/^>\s*/, "")).join(" ");
-  const action = /Gain 1 gold when you (\w+)\./i.exec(plain(text))?.[1].toLowerCase();
-  if (!action) throw new Error(`Unsupported Commonwealth law reward: ${name}`);
-  return { id: slug(name), name, text, forbids: [], rewards: [action] };
+  const f = fields(body);
+  const text = f["short description"] ?? body.filter(line => line.startsWith(">")).map(line => line.replace(/^>\s*/, "")).join(" ");
+  const action = f["reward action"] ? slug(f["reward action"]) : null;
+  const amount = f["reward amount"] ? Number(f["reward amount"]) : 1;
+  const resource = f["reward resource"] ? plain(f["reward resource"]).toLowerCase() : "gold";
+  if (!action) throw new Error(`${name}: Commonwealth law is missing Reward action`);
+  if (!Number.isSafeInteger(amount) || amount < 1) throw new Error(`${name}: Reward amount must be a positive integer`);
+  if (resource !== "gold") throw new Error(`${name}: unsupported Reward resource "${resource}"`);
+  return { id: f.id ? slug(f.id) : slug(name), name, text, forbids: [], rewards: [action], rewardAmount: amount, rewardResource: resource };
 });
+
+const baseLaws = sections("25-laws.md").filter(section => section.level === 2).map(({ head, body }) => {
+  const name = tags(head)[0];
+  const f = fields(body);
+  const forbidden = (f["forbidden actions"] ?? f["forbidden action"] ?? "").split(",").map(value => slug(value)).filter(Boolean);
+  if (forbidden.length === 0) throw new Error(`${name}: law card is missing Forbidden action(s)`);
+  const technology = f.technology && f.technology !== "none" ? slug(f.technology) : null;
+  return { id: f.id ? slug(f.id) : slug(name), name, text: f["short description"] ?? "", forbids: forbidden, technology };
+});
+
+const setupFields = fields(sections("02-setup.md").find(section => section.level === 1)?.body ?? []);
+const setupParameters = parameters([
+  ["rows", setupFields.rows],
+  ["columns", setupFields.columns],
+  ["rivers", setupFields.rivers],
+  ["land-per-terrain", setupFields["land per terrain"]],
+  ["last-terrain-per-type", setupFields["last terrain per type"]]
+].filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${value}`).join(","));
+const dawnFields = fields(sections("11-1-new-dawn.md").find(section => section.level === 1)?.body ?? []);
+const dawnParameters = parameters(Object.entries({
+  "areas-needed": dawnFields["areas needed"]
+}).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${value}`).join(","));
+const combatFields = fields(sections("07-combat.md").find(section => /^Dice$/i.test(section.head))?.body ?? []);
+const faceCatalog = {};
+for (const [name, value] of [
+  ["strategic", combatFields["strategic faces"]],
+  ["aggressive", combatFields["aggressive faces"]],
+  ["ambush", combatFields["ambush faces"]],
+  ["defensive", combatFields["defensive faces"]]
+]) {
+  if (!value) throw new Error(`07-combat.md: missing ${name[0].toUpperCase() + name.slice(1)} faces`);
+  faceCatalog[name] = value.split(",").map(face => face.trim());
+  if (faceCatalog[name].length !== 6) throw new Error(`07-combat.md: ${name} must define exactly six faces`);
+}
+const commonwealthFields = fields(sections("11-2-0-commonwealth.md").find(section => section.level === 1)?.body ?? []);
+const commonwealthParameters = parameters(commonwealthFields.parameters);
+const explorationFields = fields(sections("11-5-exploration.md").find(section => section.level === 1)?.body ?? []);
+const explorationParameters = parameters(explorationFields.parameters);
+const KIN_RULES = {
+  setup: setupParameters ?? { rows: 14, columns: 20, rivers: 6, "land-per-terrain": 12, "last-terrain-per-type": 4 },
+  newDawn: dawnParameters ?? { "areas-needed": 4 },
+  combat: {
+    faces: faceCatalog,
+    unlock: {
+      aggressive: combatFields["aggressive unlock"] ? slug(combatFields["aggressive unlock"]) : "aggresive-combat",
+      ambush: combatFields["ambush unlock"] ? slug(combatFields["ambush unlock"]) : "ambush-combat",
+      defensive: combatFields["defensive unlock"] ? slug(combatFields["defensive unlock"]) : "defensive-combat"
+    }
+  },
+  commonwealth: commonwealthParameters ?? { "start-step": 1, "start-value": 1, steps: 10, "maximum-value": 20 },
+  exploration: explorationParameters ?? { "additional-ruins": 9 }
+};
 
 const body = `// Generated by voedgoem-server/scripts/gen-cards.mjs from the rulebook. Do not edit by hand.
 export type CardKind = "action" | "event" | "technology" | "blueprint" | "faction" | "treaty" | "ban" | "activation" | "chapter";
@@ -264,6 +346,11 @@ export interface CardDef {
   id: string;
   kind: CardKind;
   name: string;
+  // Stable machine-readable behavior key or technology category.
+  category?: "Construction" | "Science" | "Combat" | "Active" | "Movement" | "Diplomacy" | "Steampower";
+  behavior?: string;
+  // Declarative numeric and enum parameters read from Markdown.
+  parameters?: Record<string, string | number | boolean>;
   // The short description or ruletext shown on the card.
   text: string;
   // Kin id for a faction effect or faction building, or null.
@@ -283,14 +370,18 @@ export interface CardDef {
   grants?: string[];
   archetype?: CardArchetype;
   power?: number;
-  stats?: { shape: string; icons: string[]; cost: string; buildPower: number | null; garrison: number | null; conditions: string; effects: string };
+  stats?: { shape: string; icons: string[]; cost: string; buildPower: number | null; garrison: number | null; conditions: string; effects: string; population: number | null; armyLimit: number | null; production: string | null };
   // Treaties and bans: the labelled rules.
   lines?: [string, string][];
 }
 
 export const CARDS: readonly CardDef[] = ${JSON.stringify(cards, null, 2)};
 
-export const COMMONWEALTH_LAWS: readonly { id: string; name: string; text: string; forbids: string[]; rewards: string[] }[] = ${JSON.stringify(commonwealthLaws, null, 2)};
+export const COMMONWEALTH_LAWS: readonly { id: string; name: string; text: string; forbids: string[]; rewards: string[]; rewardAmount: number; rewardResource: string }[] = ${JSON.stringify(commonwealthLaws, null, 2)};
+
+export const BASE_LAWS: readonly { id: string; name: string; text: string; forbids: string[]; technology: string | null }[] = ${JSON.stringify(baseLaws, null, 2)};
+
+export const KIN_RULES = ${JSON.stringify(KIN_RULES, null, 2)};
 
 // Kin id -> technologies claimed in the starting setup.
 export const START_TECHS: Record<string, string[]> = ${JSON.stringify(startTechs, null, 2)};

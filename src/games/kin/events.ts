@@ -1,4 +1,4 @@
-import { hasCard } from "./cards";
+import { cardParameter, hasCard } from "./cards";
 import { cardById } from "./cards.data";
 import { placeRuins, ruinsSpots, isUnbuiltTile } from "./archeology";
 import { endTurn } from "./play";
@@ -20,9 +20,11 @@ export const attritionTargets = (state: KinState): Army[] =>
 
 // Vault: armies of other players take 1 extra damage from Attrition.
 export function applyAttrition(state: KinState) {
+  const loss = cardParameter("attrition", "strength-loss", 1);
+  const vaultExtra = cardParameter("attrition", "vault-extra-loss", 1);
   for (const army of attritionTargets(state)) {
     const vaulted = state.buildings.some(building => building.def === "vault" && building.owner !== null && building.owner !== army.owner);
-    army.strength -= vaulted ? 2 : 1;
+    army.strength -= loss + (vaulted ? vaultExtra : 0);
   }
   state.armies = state.armies.filter(army => army.strength > 0);
 }

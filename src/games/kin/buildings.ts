@@ -365,15 +365,22 @@ export function placeBuilding(state: KinState, player: string, def: string, plac
   });
 }
 
-const POPULATION: Record<string, number> = { village: 1, city: 2, "daimyo-castle": 1, "sleeping-city": 4 };
-
 // Villages and cities add population, and so does a Daimyo Castle.
 export const population = (state: KinState, player: string) =>
-  state.buildings.filter(building => building.owner === player).reduce((sum, building) => sum + (POPULATION[building.def] ?? 0), 0);
+  state.buildings.filter(building => building.owner === player).reduce((sum, building) => {
+    const markdown = cardById(building.def)?.stats?.population;
+    const fallback = building.def === "daimyo-castle" ? 1 : building.def === "sleeping-city" ? 4 : 0;
+    return sum + (markdown ?? fallback);
+  }, 0);
 
 // The number of armies you may own: 1, and 1 more per Barracks or Daimyo Castle.
 export const armyLimit = (state: KinState, player: string) =>
-  1 + state.buildings.filter(building => building.owner === player && (building.def === "barracks" || building.def === "daimyo-castle" || building.def === "sleeping-city")).length
+  1 + state.buildings.filter(building => building.owner === player)
+    .reduce((sum, building) => {
+      const markdown = cardById(building.def)?.stats?.armyLimit;
+      const fallback = building.def === "sleeping-city" ? 1 : building.def === "daimyo-castle" ? 1 : building.def === "barracks" ? 1 : 0;
+      return sum + (markdown ?? fallback);
+    }, 0)
     - state.buildings.filter(building => building.owner === player && building.def === "vault").length;
 
 // Garrison of a building. A Barracks adds 2 garrison to its tile building.

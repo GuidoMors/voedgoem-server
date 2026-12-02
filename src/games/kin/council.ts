@@ -1,5 +1,5 @@
 import { naturalOrder } from "./draft";
-import { hasCard } from "./cards";
+import { cardParameter, hasCard } from "./cards";
 import { gainInfluence, influence, spendInfluence } from "./hanshu";
 import { hasChar } from "./neutrals";
 import { subterfugeBoard } from "./tactics";
@@ -12,8 +12,8 @@ import type { KinState } from "./types";
 // The Council event: the enacted law is discarded, three laws are drawn and the voters vote for one each, in natural order.
 // A law gets votes equal to the voter's population. The strict highest law is enacted; on a tie nothing is enacted.
 
-export const LAWS_DRAWN = 3;
-export const GRAND_WORKS = 3;
+export const LAWS_DRAWN = cardParameter("council", "laws-drawn", 3);
+export const GRAND_WORKS = cardParameter("council", "grand-works-votes", 3);
 
 // With Council Science in a player's court only they vote; when it is public everybody votes.
 export function councilVoters(state: KinState): string[] {

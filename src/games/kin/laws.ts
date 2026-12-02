@@ -1,6 +1,6 @@
 import { shuffle } from "./rng";
 import { hasCard } from "./cards";
-import { COMMONWEALTH_LAWS } from "./cards.data";
+import { BASE_LAWS, COMMONWEALTH_LAWS } from "./cards.data";
 import type { KinState } from "./types";
 
 // The law cards of 25-laws.md. A law is active from the Council event that enacts it until the next Council event or a Revoke,
@@ -10,32 +10,17 @@ export interface Law {
   name: string;
   forbids: string[];
   rewards?: string[];
+  rewardAmount?: number;
+  rewardResource?: string;
   text?: string;
 }
 
-export const LAWS: readonly Law[] = [
-  { id: "general-blockade", name: "General Blockade", forbids: ["move"] },
-  { id: "block-inquiry", name: "Block Inquiry", forbids: ["research"] },
-  { id: "enforce-copyright", name: "Enforce Copyright", forbids: ["publicize"] },
-  { id: "blockade-trade", name: "Blockade Trade", forbids: ["barter"] },
-  { id: "enforce-treaties", name: "Enforce Treaties", forbids: ["dissolve"] },
-  { id: "zone-districts", name: "Zone Districts", forbids: ["build"] },
-  { id: "disarmements", name: "Disarmements", forbids: ["deploy", "recruit"] },
-  { id: "cultural-sites", name: "Cultural Sites", forbids: ["demolish"] },
-  { id: "cargo-enforcement", name: "Cargo Enforcement", forbids: ["reclaim"] },
-  { id: "protect-ancestry", name: "Protect Ancestry", forbids: ["explore"] },
-  { id: "peace-resolution", name: "Peace Resolution", forbids: ["battle"] },
-  { id: "quarantine", name: "Quarantine", forbids: ["reinforce"] },
-  { id: "stockpiles", name: "Stockpiles", forbids: ["harvest"] },
-  { id: "naval-blockade", name: "Naval Blockade", forbids: ["embark"] }
-];
+export const LAWS: readonly Law[] = BASE_LAWS;
 
 export const lawById = (id: string | null | undefined): Law | undefined => [...LAWS, ...COMMONWEALTH_LAWS].find(law => law.id === id);
-const LAW_TECH: Record<string, string> = {
-  "naval-blockade": "harbor-construction",
-  "cargo-enforcement": "archeology-science",
-  "protect-ancestry": "archeology-science"
-};
+const LAW_TECH: Record<string, string> = Object.fromEntries(
+  BASE_LAWS.flatMap(law => law.technology ? [[law.id, law.technology]] : [])
+);
 export const availableLaws = (state: KinState): readonly Law[] => state.commonwealth ? COMMONWEALTH_LAWS : LAWS.filter(law =>
   !LAW_TECH[law.id] || state.order.some(player => hasCard(state, player, LAW_TECH[law.id])));
 

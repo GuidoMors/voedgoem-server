@@ -271,8 +271,11 @@ export function tacticTargets(state: KinState, player: string, card: string): Ta
         id: character.id,
         label: `${characterById(character.def)?.name ?? character.def} in ${name(state, character.owner!)}'s court`
       }));
-    case "blackmail":
-      return state.armies.filter(army => army.strength <= 3).map(army => ({ id: army.id, label: `Army ${army.id} of ${name(state, army.owner)} (strength ${army.strength})` }));
+    case "blackmail": {
+      const maximum = TACTICS_CARDS.find(card => card.id === "blackmail")?.parameters?.["maximum-strength"];
+      const limit = typeof maximum === "number" ? maximum : 3;
+      return state.armies.filter(army => army.strength <= limit).map(army => ({ id: army.id, label: `Army ${army.id} of ${name(state, army.owner)} (strength ${army.strength})` }));
+    }
     case "shoulders-of-giants":
       return state.items.filter(item => cardById(item.def)?.kind === "technology" && courtOf(item) && item.def !== "steampower").map(item => ({
         id: item.id,

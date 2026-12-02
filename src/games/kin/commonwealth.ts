@@ -1,7 +1,7 @@
 import { addItem } from "./cards";
 import { population } from "./buildings";
 import { naturalOrder } from "./draft";
-import { COMMONWEALTH_LAWS } from "./cards.data";
+import { COMMONWEALTH_LAWS, KIN_RULES } from "./cards.data";
 import { discardEnacted, enactedLaw, lawBoard } from "./laws";
 import { activationError, endTurn, setTapped, type Source } from "./play";
 import { shuffle } from "./rng";
@@ -14,7 +14,14 @@ const partyLeader = (state: KinState, player: string) => state.commonwealth!.mem
 export function startCommonwealth(state: KinState, leader: string) {
   discardEnacted(state);
   const regularLaws = structuredClone(lawBoard(state));
-  state.commonwealth = { members: [...state.order], leader, oppositionLeader: null, step: 1, value: 1, regularLaws };
+  state.commonwealth = {
+    members: [...state.order],
+    leader,
+    oppositionLeader: null,
+    step: KIN_RULES.commonwealth["start-step"],
+    value: KIN_RULES.commonwealth["start-value"],
+    regularLaws
+  };
   state.laws = { deck: shuffle(state.rng, COMMONWEALTH_LAWS.map(law => law.id)), discard: [], enacted: null };
   for (const def of ["oppose", "overthrow", "commonwealth-donation"]) addItem(state, def, "board:phase");
   addItem(state, "cautious-schemer", `court:${leader}`, leader);
@@ -28,8 +35,12 @@ export function cleanupCommonwealth(state: KinState) {
 }
 
 export function rewardCommonwealthAction(state: KinState, player: string, action: string) {
-  if (state.commonwealth?.members.includes(player) && enactedLaw(state)?.rewards?.includes(action))
-    state.players[player].resources.gold = gold(state, player) + 1;
+  const law = enactedLaw(state);
+  if (state.commonwealth?.members.includes(player) && law?.rewards?.includes(action)) {
+    const amount = law.rewardAmount ?? 1;
+    const resource = law.rewardResource ?? "gold";
+    if (resource === "gold") state.players[player].resources.gold = gold(state, player) + amount;
+  }
 }
 
 export function eventOrder(state: KinState, players: string[]): string[] {
@@ -73,8 +84,8 @@ export function donate(state: KinState, player: string, action: Record<string, u
   const total = Object.values(donation.donations).reduce((sum, paid) => sum + paid, 0);
   const commonwealth = state.commonwealth!;
   if (total >= commonwealth.value) {
-    commonwealth.step = Math.min(10, commonwealth.step + 1);
-    commonwealth.value = Math.min(20, total);
+    commonwealth.step = Math.min(KIN_RULES.commonwealth.steps, commonwealth.step + 1);
+    commonwealth.value = Math.min(KIN_RULES.commonwealth["maximum-value"], total);
   } else commonwealth.value = Math.max(1, total);
   state.players[commonwealth.leader].resources.gold = gold(state, commonwealth.leader) + Math.floor(total / 2);
   play.turn = donation.activator;
