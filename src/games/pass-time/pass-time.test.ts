@@ -135,6 +135,37 @@ test("seven-to-twelve-player deals form pairs around six shared hands", () => {
   assert.equal(snapshot.seats.find((seat: any) => seat.id === "player-1").cardCount, 2);
 });
 
+test("kicking a paired player preserves the shared hand", () => {
+  const { state } = joinSeats(7);
+  begin(state);
+
+  const sharedBefore = [...state.hands["player-1"]];
+  assert.equal(sharedBefore.length, 2);
+
+  assert.equal(passTime.kick?.(state, "player-7"), true);
+  assert.deepEqual(state.hands["player-1"], sharedBefore);
+  assert.equal(state.seats["player-7"], undefined);
+  assert.equal(state.seats["player-1"].handOwner, "player-1");
+});
+
+test("kicking the pair owner transfers the shared hand to the partner", () => {
+  const { state } = joinSeats(7);
+  begin(state);
+
+  const sharedBefore = [...state.hands["player-1"]];
+  assert.equal(sharedBefore.length, 2);
+
+  assert.equal(passTime.kick?.(state, "player-1"), true);
+  assert.equal(state.seats["player-1"], undefined);
+  assert.equal(state.seats["player-7"].handOwner, "player-7");
+  assert.deepEqual(state.hands["player-7"], sharedBefore);
+  assert.equal(state.hands["player-1"], undefined);
+
+  const snapshot = passTime.snapshot(state, "player-7", new Set(context.connected.keys()));
+  assert.equal(snapshot.seats.find((seat: any) => seat.id === "player-7").pairedWith, null);
+  assert.equal(snapshot.seats.find((seat: any) => seat.id === "player-7").cardCount, 2);
+});
+
 test("snapshots hide undealt and unplayed card values", () => {
   const { state } = joinSeats(3);
   begin(state);

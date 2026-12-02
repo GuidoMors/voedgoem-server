@@ -371,6 +371,41 @@ function requiredTurnSegment(state: PassTimeState, turnNumber: number) {
   return index < 0 ? null : index;
 }
 
+function kickSeat(state: PassTimeState, userId: string) {
+  const seat = state.seats[userId];
+  if (!seat) return false;
+  const oldOwner = seat.handOwner;
+  delete state.seats[userId];
+
+  const remainingPeers = Object.values(state.seats).filter(item => item.handOwner === oldOwner);
+  if (remainingPeers.length > 0) {
+    const newOwner = remainingPeers.sort((a, b) => a.order - b.order)[0].id;
+    remainingPeers.forEach(item => { item.handOwner = newOwner; });
+
+    if (oldOwner !== newOwner) {
+      if (state.hands[oldOwner]) state.hands[newOwner] = state.hands[oldOwner];
+      if (state.pendingHands[oldOwner]) state.pendingHands[newOwner] = state.pendingHands[oldOwner];
+      if (state.dealtHands[oldOwner]) state.dealtHands[newOwner] = state.dealtHands[oldOwner];
+      if (state.huddleMessages[oldOwner]) state.huddleMessages[newOwner] = state.huddleMessages[oldOwner];
+      delete state.hands[oldOwner];
+      delete state.pendingHands[oldOwner];
+      delete state.dealtHands[oldOwner];
+      delete state.huddleMessages[oldOwner];
+    }
+  } else {
+    delete state.hands[oldOwner];
+    delete state.pendingHands[oldOwner];
+    delete state.dealtHands[oldOwner];
+    delete state.huddleMessages[oldOwner];
+  }
+
+  if (state.currentPlayerId === userId) {
+    state.currentPlayerId = nextPlayer(state, userId);
+  }
+  state.passedHandMove = state.passedHandMove.filter(id => id !== userId);
+  return true;
+}
+
 export const passTime: GameModule<PassTimeState> = {
   info: {
     id: "pass-time",
@@ -447,8 +482,7 @@ export const passTime: GameModule<PassTimeState> = {
       case "kick": {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if (!actor.isHost || state.phase !== "lobby" || !target) return "ignore";
-        delete state.seats[target.id];
-        return "save";
+        return kickSeat(state, target.id) ? "save" : "ignore";
       }
       case "huddle_send": {
         if (state.phase !== "playing" || !seat || typeof message.text !== "string") return "ignore";
@@ -641,18 +675,7 @@ export const passTime: GameModule<PassTimeState> = {
     return true;
   },
   kick(state, userId) {
-    const seat = state.seats[userId];
-    if (!seat) return false;
-    delete state.seats[userId];
-    delete state.hands[seat.handOwner];
-    delete state.pendingHands[seat.handOwner];
-    delete state.dealtHands[seat.handOwner];
-    delete state.huddleMessages[seat.handOwner];
-    if (state.currentPlayerId === userId) {
-      state.currentPlayerId = nextPlayer(state, userId);
-    }
-    state.passedHandMove = state.passedHandMove.filter(id => id !== userId);
-    return true;
+    return kickSeat(state, userId);
   },
   participants: state => new Set(Object.keys(state.seats)),
 

@@ -14,6 +14,7 @@ import {
   isLobbyAuthenticated,
   isParticipatingSocket,
   passwordFailure,
+  removeBotMembership,
   shouldHandleLobbyPassword
 } from "./lobby-helpers";
 import {
@@ -513,7 +514,7 @@ export class Lobby extends DurableObject<Env> {
           bot.forcePass = message.enabled;
         } else if (message.type === "bot:remove") {
           state.bots = bots.filter(item => item.id !== bot.id);
-          game.disconnect(state.data, bot.id);
+          removeBotMembership(game as Parameters<typeof removeBotMembership>[0], state.data, bot.id);
         } else {
           const inner = message.message;
           if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return;

@@ -91,6 +91,18 @@ export function botSnapshotsForAdmin(
   return Object.fromEntries(bots.map(bot => [bot.id, snapshot(bot.id)]));
 }
 
+export function removeBotMembership(
+  game: {
+    kick?: (state: unknown, userId: string) => boolean;
+    disconnect: (state: unknown, userId: string) => boolean;
+  },
+  state: unknown,
+  botId: string
+) {
+  if (game.kick) return game.kick(state, botId);
+  return game.disconnect(state, botId);
+}
+
 export function lobbySummaryFields(
   playerCount: number,
   pendingResultCount: number,

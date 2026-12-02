@@ -12,6 +12,7 @@ import {
   isParticipatingSocket,
   canManageBots,
   botSnapshotsForAdmin,
+  removeBotMembership,
   lobbySummaryFields,
   humanResultPlayers
 } from "./lobby-helpers";
@@ -94,6 +95,30 @@ test("only admins can manage bots and receive bot snapshots", () => {
     botSnapshotsForAdmin(true, [{ id: "bot-1" }, { id: "bot-2" }], id => ({ id })),
     { "bot-1": { id: "bot-1" }, "bot-2": { id: "bot-2" } }
   );
+});
+
+test("bot removal uses kick membership cleanup instead of view disconnect cleanup", () => {
+  let kicked = false;
+  let disconnected = false;
+  const game = {
+    kick: (_state: unknown, botId: string) => {
+      kicked = botId === "bot-1";
+      return kicked;
+    },
+    disconnect: (_state: unknown, _botId: string) => {
+      disconnected = true;
+      return false;
+    }
+  };
+
+  assert.equal(removeBotMembership(game, {}, "bot-1"), true);
+  assert.equal(kicked, true);
+  assert.equal(disconnected, false);
+
+  const disconnectOnly = {
+    disconnect: (_state: unknown, botId: string) => botId === "bot-2"
+  };
+  assert.equal(removeBotMembership(disconnectOnly, {}, "bot-2"), true);
 });
 
 test("lobby summary exposes aggregate counts without player details", () => {
