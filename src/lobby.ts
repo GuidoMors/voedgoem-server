@@ -277,11 +277,31 @@ export class Lobby extends DurableObject<Env> {
     if (url.pathname === "/summary" && request.method === "GET") {
       return new Response(JSON.stringify({
         playerCount: this.state ? this.module().participants(this.state.data).size : 0,
+        memberIds: this.state ? [...this.module().participants(this.state.data)] : [],
         pendingResultCount: this.state?.pendingGameResults?.length ?? 0,
         lifecycle: this.lifecycleCounters
       }), {
         headers: { "Content-Type": "application/json" }
       });
+    }
+
+    if (url.pathname === "/kick" && request.method === "POST") {
+      const userId = request.headers.get("x-user-id");
+      if (!userId || !this.state) return new Response(null, { status: 400 });
+      const game = this.module();
+      if (game.kick) {
+        if (!game.kick(this.state.data, userId)) return new Response(null, { status: 404 });
+      } else {
+        const outcome = game.handle(
+          this.state.data,
+          { userId: this.state.hostId, username: this.state.hostName, isHost: true, isAdmin: true },
+          { type: "kick", userId },
+          { connected: this.connectedUserIds() }
+        );
+        if (typeof outcome === "object" || outcome === "ignore") return new Response(null, { status: 404 });
+      }
+      await this.commit();
+      return new Response(null, { status: 204 });
     }
 
     if (url.pathname === "/close") {

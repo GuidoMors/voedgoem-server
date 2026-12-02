@@ -171,8 +171,11 @@ test("Woerdgoem players can unseat themselves only during lobby and draft", () =
 
   assert.equal(
     codenames.handle(state, redOperative, { type: "unseat" }, { connected }),
-    "save"
+    "ignore"
   );
+  assert.ok(state.seats.redOperative);
+
+  assert.equal(codenames.kick?.(state, "redOperative"), true);
   assert.equal(state.seats.redOperative, undefined);
 
   assert.equal(
@@ -194,10 +197,12 @@ test("Woerdgoem players can unseat themselves only during lobby and draft", () =
       isHost: true,
       isAdmin: false
     }, { type: "leave" }, { connected }),
-    "save"
+    "ignore"
   );
+  assert.ok(state.seats.redSpy);
+
+  assert.equal(codenames.kick?.(state, "redSpy"), true);
   assert.equal(state.seats.redSpy, undefined);
-  assert.equal(state.draftTurn, "blue");
 
   state.phase = "playing";
   state.seats.blueSpy = {

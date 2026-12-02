@@ -372,6 +372,12 @@ export const thirtyone: GameModule<ThirtyOneState> = {
     return false;
   },
 
+  kick(state, userId) {
+    if (!state.seats[userId]) return false;
+    delete state.seats[userId];
+    return true;
+  },
+
   participants: state => new Set(Object.keys(state.seats)),
 
   // Wake up when scoring starts so displays receive the card.

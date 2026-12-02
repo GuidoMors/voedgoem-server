@@ -353,7 +353,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const lobbies = await Promise.all(results.map(async lobby => {
       const response = await lobbyStub(env, lobby.id).fetch("https://lobby/summary");
       if (!response.ok) throw new HttpError(502, "Could not load lobby player counts.");
-      const { playerCount } = await response.json<{ playerCount: number }>();
+      const { playerCount, memberIds } = await response.json<{ playerCount: number; memberIds: string[] }>();
       return {
         id: lobby.id,
         game: lobby.game === "saboteur" ? "dworf" : lobby.game,
@@ -363,6 +363,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         createdAt: lobby.createdAt,
         isPasswordProtected: !!lobby.isPasswordProtected,
         playerCount,
+        memberIds,
         maxPlayers: GAMES[lobby.game === "saboteur" ? "dworf" : lobby.game].maxPlayers
       };
     }));
@@ -389,6 +390,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     const [, id, ws] = lobbyMatch;
     if (ws && method === "GET") return connectToLobby(request, env, user, id);
     if (!ws && method === "GET") return json({ lobby: await findLobby(env, id) });
+    if (!ws && method === "DELETE" && url.searchParams.get("action") === "leave") {
+      const response = await lobbyStub(env, id).fetch("https://lobby/kick", {
+        method: "POST",
+        headers: { "x-user-id": user.id }
+      });
+      if (!response.ok) throw response.status === 404
+        ? new HttpError(404, "You are not a member of this lobby.")
+        : new HttpError(502, "Could not leave the lobby.");
+      return new Response(null, { status: 204 });
+    }
     if (!ws && method === "DELETE") {
       const lobby = await findLobby(env, id);
       if (!user.isAdmin && lobby.hostId !== user.id) throw new HttpError(403, "Only the host or an admin can close this lobby.");

@@ -297,6 +297,20 @@ function deal(state: PassTimeState) {
       const owner = seats[index % 2].handOwner;
       assignCard(owner, card.id, index < 6 ? state.hands[owner] : (state.pendingHands[owner] ??= []));
     });
+  } else if (seats.length === 5) {
+    dealt.forEach((card, index) => {
+      const ownerIndex = index < 3
+        ? 0
+        : index < 6
+          ? 1
+          : index < 8
+            ? 2
+            : index < 10
+              ? 3
+              : 4;
+      const owner = seats[ownerIndex].handOwner;
+      assignCard(owner, card.id, state.hands[owner]);
+    });
   } else if (seats.length > 6) {
     const originalSeats = seats.slice(0, 6);
     dealt.forEach((card, index) => {
@@ -429,7 +443,7 @@ export const passTime: GameModule<PassTimeState> = {
         return "save";
       case "leave":
       case "unseat":
-        return "ignore";
+            return "ignore";
       case "kick": {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if (!actor.isHost || state.phase !== "lobby" || !target) return "ignore";
@@ -571,8 +585,110 @@ export const passTime: GameModule<PassTimeState> = {
     }
   },
 
-  disconnect: () => false,
+  disconnect(state, userId) {
+    const seat = state.seats[userId];
+    if (!seat) return false;
+
+    const oldOwner = seat.handOwner;
+    delete state.seats[userId];
+
+    if (oldOwner === userId) {
+      const peers = Object.values(state.seats).filter(item => item.handOwner === oldOwner);
+      if (peers.length > 0) {
+        const newOwner = peers.sort((a, b) => a.order - b.order)[0].id;
+        peers.forEach(item => { item.handOwner = newOwner; });
+        if (state.hands[oldOwner] && oldOwner !== newOwner) {
+          state.hands[newOwner] = state.hands[oldOwner];
+          delete state.hands[oldOwner];
+        }
+        if (state.pendingHands[oldOwner] && oldOwner !== newOwner) {
+          state.pendingHands[newOwner] = state.pendingHands[oldOwner];
+          delete state.pendingHands[oldOwner];
+        }
+        if (state.dealtHands[oldOwner] && oldOwner !== newOwner) {
+          state.dealtHands[newOwner] = state.dealtHands[oldOwner];
+          delete state.dealtHands[oldOwner];
+        }
+        if (state.huddleMessages[oldOwner] && oldOwner !== newOwner) {
+          state.huddleMessages[newOwner] = state.huddleMessages[oldOwner];
+          delete state.huddleMessages[oldOwner];
+        }
+      } else {
+        delete state.hands[oldOwner];
+        delete state.pendingHands[oldOwner];
+        delete state.dealtHands[oldOwner];
+        delete state.huddleMessages[oldOwner];
+      }
+    } else {
+      const remainingPeers = Object.values(state.seats).filter(item => item.handOwner === oldOwner);
+      if (remainingPeers.length === 1 && remainingPeers[0].id === oldOwner) {
+        delete state.huddleMessages[oldOwner];
+      }
+    }
+
+    if (state.currentPlayerId === userId) {
+      state.currentPlayerId = nextPlayer(state, userId);
+    }
+    if (state.passedHandMove.includes(userId)) {
+      state.passedHandMove = state.passedHandMove.filter(id => id !== userId);
+    }
+    if (Object.values(state.seats).every(item => item.handOwner !== oldOwner) || state.phase === "lobby") {
+      delete state.hands[oldOwner];
+      delete state.pendingHands[oldOwner];
+      delete state.dealtHands[oldOwner];
+      delete state.huddleMessages[oldOwner];
+    }
+    return true;
+  },
+  kick(state, userId) {
+    const seat = state.seats[userId];
+    if (!seat) return false;
+    delete state.seats[userId];
+    delete state.hands[seat.handOwner];
+    delete state.pendingHands[seat.handOwner];
+    delete state.dealtHands[seat.handOwner];
+    delete state.huddleMessages[seat.handOwner];
+    if (state.currentPlayerId === userId) {
+      state.currentPlayerId = nextPlayer(state, userId);
+    }
+    state.passedHandMove = state.passedHandMove.filter(id => id !== userId);
+    return true;
+  },
   participants: state => new Set(Object.keys(state.seats)),
+
+  openSpots(state, userId) {
+    if (state.phase !== "lobby" || state.seats[userId] || Object.keys(state.seats).length >= MAX_PLAYERS) return [];
+    return [{ type: "join" }];
+  },
+
+  botMove(state, botId) {
+    const seat = state.seats[botId];
+    if (!seat || state.phase !== "playing") return null;
+
+    if (state.step === "hand-move") {
+      return state.passedHandMove.includes(botId) ? null : { type: "pass_hand_move" };
+    }
+    if (state.step !== "cards") return null;
+
+    const firstCardCanBePlayedByAnyone = state.currentPlayerId === null && state.turnNumber === 0;
+    if (!firstCardCanBePlayedByAnyone && state.currentPlayerId !== botId) return null;
+
+    const hand = state.hands[seat.handOwner] ?? [];
+    if (!hand.length) return null;
+    const requiredSegment = requiredTurnSegment(state, state.turnNumber + 1);
+    const segments = requiredSegment !== null ? [requiredSegment] : [0, 1, 2, 3, 4, 5];
+
+    for (const cardId of hand) {
+      const card = getCard(state, cardId);
+      if (!card) continue;
+      for (const segment of segments) {
+        if (!canPlace(state, card, segment)) {
+          return { type: "play", cardId, segment };
+        }
+      }
+    }
+    return null;
+  },
 
   takeResult(state) {
     if (state.phase !== "results" || state.recorded) return null;
@@ -610,7 +726,8 @@ export const passTime: GameModule<PassTimeState> = {
       maxPlayers: MAX_PLAYERS,
       seats: Object.values(state.seats).sort((a, b) => a.order - b.order).map(item => ({
         id: item.id, username: item.username, order: item.order, connected: connected.has(item.id),
-        pairedWith: Object.values(state.seats).find(other => other.id !== item.id && other.handOwner === item.handOwner)?.id ?? null
+        pairedWith: Object.values(state.seats).find(other => other.id !== item.id && other.handOwner === item.handOwner)?.id ?? null,
+        cardCount: state.phase === "playing" ? (state.hands[item.handOwner] ?? []).length : 0
       })),
       huddleMessages: seat && Object.values(state.seats).some(other => other.id !== seat.id && other.handOwner === seat.handOwner)
         ? state.huddleMessages[seat.handOwner] ?? []

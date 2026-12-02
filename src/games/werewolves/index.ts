@@ -59,7 +59,7 @@ interface WerewolvesState {
     moonCards: boolean;
   };
   steps: Step[];
-  stepHistory?: { step: Step; submissions: Record<string, ActionValue>; override: ActionValue | null; chosen: ActionValue | null; names: Record<string, string> }[];
+  stepHistory?: { step: Step; submissions: Record<string, ActionValue>; override: ActionValue | null; chosen: ActionValue | null; names: Record<string, string>; before?: WerewolvesState }[];
   submissions: Record<string, Record<string, ActionValue>>;
   overrides: Record<string, ActionValue>;
   actions: Record<string, ActionValue>;
@@ -290,6 +290,7 @@ function startNight(state: WerewolvesState) {
   }
   pushRoleStep(state, night, "little-girl", "little-girl-check", "The Little Girl chooses a player. Report whether they visited anyone tonight.", "night");
   night.push(step(state, "day", "night-deaths", "At dawn, wake everyone up, and reveal these deaths in a random order.", "gm"));
+  for (const pending of night) if (pending.kind === "night-deaths") pending.phase = "day";
   state.steps = night;
 }
 
@@ -340,6 +341,22 @@ function bearmanActive(state: WerewolvesState) {
   return state.settings.rolePool.includes("bearman") && roleAlive(state, "bearman");
 }
 
+function bearmanDiedDuringNight(state: WerewolvesState) {
+  const bearId = roleHolderId(state, "bearman");
+  return !!bearId && nightDeathOutcome(state).deaths.some(death => death.id === bearId);
+}
+
+function dawnBearmanStep(state: WerewolvesState): Step | null {
+  if (bearmanDiedDuringNight(state)) return null;
+  if (bearmanActive(state)) {
+    return step(state, "day", "bearman-growl", "Report whether the Bearman's bear growls and why.", "gm");
+  }
+  if (undraftedRole(state, "bearman")) {
+    return pretendRoleStep(state, "bearman", "Pause as if checking the bear's reaction; do not announce a growl result.", "day");
+  }
+  return null;
+}
+
 function bearmanReport(state: WerewolvesState) {
   const bearmanId = roleHolderId(state, "bearman");
   const neighbors = bearmanId ? ([-1, 1] as const).map(direction => circularNeighbor(state, bearmanId, direction)) : [];
@@ -359,11 +376,24 @@ function skipUnavailableBearman(state: WerewolvesState) {
 }
 
 function ensureThroatcutterReveal(state: WerewolvesState) {
+  if (!state.silencedId || state.actions.silence?.day !== state.day
+    || state.actions.silence?.acknowledged === true
+    || state.steps.some(item => item.kind === "throatcutter-result")) return;
+  const targetId = state.silencedId;
+  const cutterId = state.actions.silence.cutterId;
   const dawn = state.steps.findIndex(item => item.kind === "night-deaths");
-  if (dawn < 0 || !state.silencedId || state.actions.silence?.day !== state.day
-    || state.actions.silence?.revealed === true || state.steps.some(item => item.kind === "throatcutter-reveal")) return;
-  state.steps.splice(dawn, 0, step(state, "day", "throatcutter-reveal",
-    `Wake everyone up and announce that ${state.seats[state.silencedId]?.username ?? "the selected player"} has their throat cut today. They cannot speak, but may still vote.`, "gm", { targetId: state.silencedId }));
+  const resultStep = step(
+    state,
+    dawn >= 0 ? "night" : "day",
+    "throatcutter-result",
+    `Privately tell ${state.seats[targetId]?.username ?? "the selected player"} that their throat has been cut. They must confirm seeing the message.`,
+    "role",
+    { actorId: targetId, required: true, data: { targetId, cutterId } }
+  );
+  if (dawn >= 0) state.steps.splice(dawn, 0, resultStep);
+  else state.steps.unshift(resultStep);
+  privatelyReveal(state, targetId, "throatcutter-result", { targetId, cutterId });
+  if (typeof cutterId === "string") privatelyReveal(state, cutterId, "throatcutter-result", { targetId, cutterId });
 }
 
 function wiseWolfWarning(state: WerewolvesState, targetId: string | null) {
@@ -476,6 +506,7 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
       if (step.actorMode === "role") return hasTarget(true);
       break;
     case "feeling-watched":
+    case "throatcutter-result":
     case "sniffer-result":
     case "seer-result":
     case "guard-result":
@@ -544,7 +575,10 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
       break;
     }
     case "big-bad-wolf":
-      if (value.pass !== true) return hasTarget();
+      if (value.pass === true) break;
+      if (typeof value.targetId === "string") return hasTarget();
+      if (Object.keys(value).length === 0) break;
+      return "Choose a living player or pass.";
       break;
     case "skip-vote":
       if (typeof value.skip !== "boolean") return "Vote yes or no on skipping the lynch.";
@@ -607,6 +641,7 @@ function actorsForStep(state: WerewolvesState, current: Step): string[] {
 }
 
 function activeRoleActionsAllowed(state: WerewolvesState, actorId: string, current: Step) {
+  if (current.kind === "throatcutter-result") return current.actorId === actorId && isAlive(state, actorId);
   if (current.kind === "feeling-watched") return current.actorId === actorId && isAlive(state, actorId);
   if (current.actorMode === "hunter") return current.actorId === actorId;
   if (!isAlive(state, actorId) || isAbsent(state, actorId)) return false;
@@ -692,6 +727,63 @@ function savePrivateAction(state: WerewolvesState, step: Step, value: ActionValu
   if (step.actorId) privatelyReveal(state, step.actorId, `action:${step.kind}`, value);
 }
 
+function replayHistory(state: WerewolvesState, historyStepId: string, value: ActionValue): string | null {
+  const entries = state.stepHistory ?? [];
+  const index = entries.findIndex(entry => entry.step.id === historyStepId);
+  if (index < 0) return "That step is not available for replay.";
+  const before = entries[index].before;
+  if (!before) return "Older history cannot be replayed.";
+  Object.assign(state, structuredClone(before));
+
+  const replayed = structuredClone(entries.slice(0, index));
+  state.stepHistory = replayed;
+  for (let i = index; i < entries.length; i++) {
+    const entry = entries[i];
+    const stepIndex = state.steps.findIndex(step => step.id === entry.step.id);
+    const current = stepIndex >= 0 ? state.steps[stepIndex] : structuredClone(entry.step);
+    if (stepIndex >= 0) state.steps.splice(stepIndex, 1);
+    const saved = i === index ? {} : structuredClone(entry.submissions);
+    const chosen = i === index ? value : entry.override ?? entry.chosen ?? undefined;
+    if (i === index) state.overrides[current.id] = structuredClone(value);
+    else if (entry.override) state.overrides[current.id] = structuredClone(entry.override);
+    else delete state.overrides[current.id];
+
+    const resolved = resolveStep(state, current, chosen, saved);
+    if (resolved) return resolved;
+    if (current.kind === "silence-target") {
+      const targetId = typeof chosen?.targetId === "string" ? chosen.targetId : null;
+      if (chosen?.pass === true || !targetId) {
+        delete state.actions.silence;
+        if (state.silencedId) state.silencedId = null;
+        state.throatcutterUsed = false;
+      } else {
+        state.actions.silence = { targetId, cutterId: current.actorId, day: current.day };
+        state.silencedId = current.day === state.day ? targetId : null;
+        state.throatcutterUsed = true;
+      }
+    }
+    replayed.push({
+      step: structuredClone(current),
+      submissions: structuredClone(saved),
+      override: i === index ? structuredClone(value) : structuredClone(entry.override),
+      chosen: structuredClone(chosen ?? null),
+      names: structuredClone(entry.names),
+      before: structuredClone(entry.before)
+    });
+  }
+  state.stepHistory = replayed;
+  if (state.actions.silence && state.actions.silence.day !== state.day) {
+    state.silencedId = null;
+  }
+  if (state.actions.silence?.day !== state.day) {
+    state.silencedId = null;
+  }
+  skipUnavailableBearman(state);
+  ensureThroatcutterReveal(state);
+  ensureMayorStep(state);
+  return null;
+}
+
 function finishGame(state: WerewolvesState, winner: WerewolvesState["winner"], factionWinners: string[] = []) {
   state.phase = "results";
   state.winner = winner;
@@ -703,6 +795,43 @@ function finishGame(state: WerewolvesState, winner: WerewolvesState["winner"], f
   state.winners = [...new Set(state.winners)];
   state.steps = [];
   addEvent(state, winner === "draw" ? "The game ends in a draw." : `The ${winner === "lovers" ? "lovers" : winner} win.`);
+}
+
+function lynchOutcome(state: WerewolvesState, targetId: string | null) {
+  if (!targetId) return null;
+  const target = state.seats[targetId];
+  if (!target) return null;
+  const role = target.role;
+  const judgeId = roleAlive(state, "judge") ? roleHolderId(state, "judge") : null;
+  const following: string[] = [];
+  if (role === "fool") {
+    following.push("Reveal Jester as the Fool");
+    following.push("Announce the Fool's individual victory");
+    if (state.mayorId === targetId) following.push("Choose a successor mayor");
+    if (state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false) following.push("Hold a second lynch");
+    following.push("Check faction win conditions");
+  } else {
+    if (judgeId && !state.judgeUsed) {
+      following.push("Offer the Judge a reveal");
+      following.push("If revealed: become mayor and restart the lynch");
+    }
+    following.push("Reveal and kill the selected player");
+    if (role === "hunter") following.push("Trigger the Hunter's death shot");
+    if (state.lovers?.includes(targetId)) following.push("Trigger lover heartbreak");
+    if (role === "elder") following.push("Apply Elder ability loss");
+    if (state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false) following.push("Hold a second lynch");
+    following.push("Check faction win conditions");
+  }
+  return {
+    targetId,
+    targetName: target.username,
+    role: state.buried ? null : role ?? null,
+    isFool: role === "fool",
+    judgeMayIntervene: !!judgeId && !state.judgeUsed,
+    willDie: role !== "fool",
+    roleRevealed: role !== "fool" && !state.buried,
+    following
+  };
 }
 
 function getWinCheck(state: WerewolvesState) {
@@ -786,7 +915,7 @@ function getSubmission(state: WerewolvesState, current: Step): ActionValue | und
 }
 
 function confirmRequirements(state: WerewolvesState, current: Step): string | null {
-  if (["seer-result", "sniffer-result", "guard-result", "little-girl-result", "feeling-watched"].includes(current.kind)) {
+  if (["seer-result", "sniffer-result", "guard-result", "little-girl-result", "feeling-watched", "throatcutter-result"].includes(current.kind)) {
     return getSubmission(state, current)?.acknowledged === true
       ? null : `Wait for the ${current.role ? ROLE_INFO[current.role].name : "player"} to confirm seeing the result.`;
   }
@@ -873,6 +1002,11 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
     case "mayor-nominations":
       state.mayorCandidates = Object.entries(submissions).filter(([, vote]) => vote.candidate === true).map(([id]) => id);
       addEvent(state, `${state.mayorCandidates.length} player(s) are running for mayor.`);
+      if (state.mayorCandidates.length === 1) {
+        state.mayorId = state.mayorCandidates[0];
+        state.steps = state.steps.filter(item => item.kind !== "mayor-speeches" && item.kind !== "mayor-election");
+        addEvent(state, `${state.seats[state.mayorId]?.username ?? "The mayor"} is elected mayor; they are the only candidate.`);
+      }
       break;
     case "mayor-election": {
       if (typeof chosen.targetId === "string") {
@@ -978,7 +1112,12 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
         state.throatcutterUsed = true;
         if (current.actorId) state.nightVisitors.push(current.actorId);
         savePrivateAction(state, current, chosen);
-        state.actions.silence = { targetId, day: state.day };
+        state.actions.silence = { targetId, cutterId: current.actorId, day: state.day };
+        privatelyReveal(state, targetId, "throatcutter-result", { targetId, cutterId: current.actorId });
+        if (current.actorId) privatelyReveal(state, current.actorId, "throatcutter-result", { targetId, cutterId: current.actorId });
+        state.steps.unshift(step(state, "night", "throatcutter-result",
+          `Privately tell ${state.seats[targetId]?.username ?? "the selected player"} that their throat has been cut. They must confirm seeing the message.`,
+          "role", { actorId: targetId, required: true, data: { targetId, cutterId: current.actorId } }));
       } else {
         savePrivateAction(state, current, { pass: true });
         state.actions[current.kind] = { pass: true };
@@ -999,12 +1138,6 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       savePrivateAction(state, current, action);
       break;
     }
-    case "throatcutter-reveal":
-      if (state.silencedId && state.actions.silence?.day === state.day) {
-        state.actions.silence.revealed = true;
-        addEvent(state, `${state.seats[state.silencedId]?.username ?? "A player"} has their throat cut today and cannot speak, but may still vote.`);
-      }
-      break;
     case "night-deaths": {
       const outcome = nightDeathOutcome(state);
       const summary = [...outcome.summary, ...outcome.notes];
@@ -1019,12 +1152,14 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
         : "No deaths will be revealed this morning.");
       state.actions.nightResolutionSummary = { events: summary };
       queueDeathEntries(state, resolvedDeaths);
+      const bearmanStep = dawnBearmanStep(state);
+      if (bearmanStep) state.steps.unshift(bearmanStep);
       if (state.absentId && state.absentThroughNight < state.day) state.absentId = null;
       state.steps.push(...daySteps(state));
       break;
     }
     case "big-bad-wolf":
-      if (chosen.pass === true) break;
+      if (chosen.pass === true || typeof chosen.targetId !== "string") break;
       state.bigBadUsed = true;
       if (current.actorId && state.seats[current.actorId]) state.seats[current.actorId].publiclyRevealed = true;
       state.actions[current.kind] = { ...chosen, userId: current.actorId };
@@ -1298,8 +1433,6 @@ function daySteps(state: WerewolvesState): Step[] {
   const day = state.day;
   state.moonOffers = state.settings.moonCards ? shuffle(moonEligibility(state)).slice(0, 3) : [];
   const result = [step(state, "day", "day-check", "Check whether either faction has won and show the GM why play continues.", "gm")];
-  if (bearmanActive(state)) result.push(step(state, "day", "bearman-growl", "Report whether the Bearman's bear growls and why.", "gm"));
-  else if (undraftedRole(state, "bearman")) result.push(pretendRoleStep(state, "bearman", "Pause as if checking the bear's reaction; do not announce a growl result.", "day"));
   if (state.settings.moonCards) result.push(step(state, "day", "moon-offer", "Offer up to three eligible Moon cards; the mayor chooses one.", "mayor", {
     optional: state.moonOffers.length === 0,
     required: state.moonOffers.length > 0
@@ -1316,7 +1449,7 @@ function daySteps(state: WerewolvesState): Step[] {
 function dayForecast(state: WerewolvesState): string[] {
   return [
     "Check faction win conditions",
-    ...(bearmanActive(state) ? ["Report the Bearman's growl"] : undraftedRole(state, "bearman") ? ["Pretend: Bearman's report"] : []),
+    ...(!bearmanDiedDuringNight(state) && bearmanActive(state) ? ["Report the Bearman's growl"] : !bearmanDiedDuringNight(state) && undraftedRole(state, "bearman") ? ["Pretend: Bearman's report"] : []),
     ...(state.settings.moonCards ? ["Mayor chooses an eligible Moon card"] : []),
     "Discussion",
     ...(!state.bigBadUsed && (roleAlive(state, "big-bad-wolf") || undraftedRole(state, "big-bad-wolf")) ? [undraftedRole(state, "big-bad-wolf") ? "Pretend: Big Bad Wolf may act before voting" : "Big Bad Wolf may act before voting"] : []),
@@ -1499,6 +1632,20 @@ export const werewolves: GameModule<WerewolvesState> = {
     for (const key of Object.keys(fresh.night) as (keyof WerewolvesState["night"])[]) {
       if (state.night[key] === undefined) (state.night as any)[key] = fresh.night[key];
     }
+    if (state.actions.silence && typeof state.actions.silence === "object") {
+      state.actions.silence.revealed = false;
+      if (!state.actions.silence.cutterId) {
+        for (const [userId, results] of Object.entries(state.privateResults)) {
+          const privateAction = (results as Record<string, unknown>)["action:silence-target"];
+          if (typeof privateAction === "object" && privateAction !== null
+            && (privateAction as Record<string, unknown>).targetId === state.actions.silence.targetId) {
+            state.actions.silence.cutterId = userId;
+          }
+        }
+      }
+    }
+    state.events = state.events.filter(event => !/throat cut|throatcut/i.test(event));
+    state.steps = state.steps.filter(item => item.kind !== "throatcutter-reveal");
     skipUnavailableBearman(state);
     ensureThroatcutterReveal(state);
   },
@@ -1575,7 +1722,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!value) return { error: "Provide a current choice." };
         const draftError = validateDraft(value);
         if (draftError) return { error: draftError };
-        if (["sniffer-result", "seer-result", "guard-result", "little-girl-result", "feeling-watched", "wolf-target", "fool-win", "silence-target"].includes(current.kind) || targetsRetiredFool(state, value)) {
+        if (["sniffer-result", "seer-result", "guard-result", "little-girl-result", "feeling-watched", "throatcutter-result", "wolf-target", "fool-win", "silence-target"].includes(current.kind) || targetsRetiredFool(state, value)) {
           const error = validateValue(state, current, value, actor.userId);
           if (error) return { error };
         }
@@ -1601,7 +1748,6 @@ export const werewolves: GameModule<WerewolvesState> = {
       case "gm_action": {
         if (state.phase !== "playing" || !current || !canActAsGM(state, actor.userId)) return "ignore";
         if (current.kind === "pretend-role") return { error: "Pretend steps have no choices. Confirm the step to continue." };
-        if (current.kind === "throatcutter-reveal") return { error: "The Throatcutter target is already determined. Confirm the reveal to continue." };
         if (current.kind === "lynch-result" && current.targetId) return { error: "The lynch target is already determined and cannot be changed." };
         const value = requireRecord(message.value);
         if (!value) return { error: "Provide an action value to override or record." };
@@ -1654,13 +1800,18 @@ export const werewolves: GameModule<WerewolvesState> = {
             if (error) return { error };
           }
         }
+        if (current.kind === "throatcutter-result" && chosen?.acknowledged === true && state.actions.silence) {
+          state.actions.silence.acknowledged = true;
+        }
+        const beforeReplay = structuredClone(state);
         state.steps.shift();
         const historyEntry = {
           step: structuredClone(current),
           submissions: structuredClone(saved),
           override: structuredClone(state.overrides[current.id] ?? null),
           chosen: structuredClone(chosen ?? null),
-          names: Object.fromEntries(Object.values(state.seats).map(player => [player.id, player.username]))
+          names: Object.fromEntries(Object.values(state.seats).map(player => [player.id, player.username])),
+          before: beforeReplay
         };
         const resolved = resolveStep(state, current, chosen, saved);
         if (resolved) {
@@ -1690,6 +1841,21 @@ export const werewolves: GameModule<WerewolvesState> = {
         }
         return "save";
       }
+      case "edit_history": {
+        if (state.phase !== "playing" || !canActAsGM(state, actor.userId)) return "ignore";
+        const historyStepId = typeof message.historyStepId === "string" ? message.historyStepId : "";
+        const value = requireRecord(message.value);
+        if (!historyStepId || !value) return { error: "Choose a confirmed step and provide a replacement choice." };
+        const entry = (state.stepHistory ?? []).find(item => item.step.id === historyStepId);
+        if (!entry) return { error: "That step is not available for replay." };
+        if (["pretend-role", "seer-result", "sniffer-result", "guard-result", "little-girl-result", "throatcutter-result", "feeling-watched", "lynch-result"].includes(entry.step.kind)) {
+          return { error: "This confirmed step cannot be replayed." };
+        }
+        const error = validateDraft(value) ?? validateValue(state, entry.step, value, entry.step.actorId ?? entry.step.voterId ?? state.gmId ?? actor.userId);
+        if (error) return { error };
+        const replayError = replayHistory(state, historyStepId, value);
+        return replayError ? { error: replayError } : "save";
+      }
       case "record_violation": {
         if (state.phase !== "playing" || !canActAsGM(state, actor.userId) || !state.goodManners || current?.kind !== "discussion") return "ignore";
         const userId = message.userId;
@@ -1709,13 +1875,27 @@ export const werewolves: GameModule<WerewolvesState> = {
       }
       case "close_results":
         if (state.phase !== "results" || !actor.isAdmin) return "ignore";
+        const retainedSeats = Object.values(state.seats)
+          .sort((a, b) => a.order - b.order)
+          .map(player => ({
+            id: player.id,
+            username: player.username,
+            order: player.order,
+            alive: true
+          }));
+        const retainedSeatsById = Object.fromEntries(retainedSeats.map(player => [player.id, player]));
+        const retainedSettings = structuredClone(state.settings);
+        const retainedGMId = state.gmId;
+        const retainedGMName = state.gmName;
+        Object.assign(state, werewolves.create(), {
+          settings: retainedSettings,
+          seats: retainedSeatsById,
+          gmId: retainedGMId,
+          gmName: retainedGMName
+        });
         state.phase = "lobby";
         state.steps = [];
         state.stepHistory = [];
-        for (const player of Object.values(state.seats)) delete player.role;
-        state.seats = {};
-        state.gmId = null;
-        state.gmName = null;
         return "save";
       default:
         return "ignore";
@@ -1733,6 +1913,18 @@ export const werewolves: GameModule<WerewolvesState> = {
     void state;
     void userId;
     return false;
+  },
+
+  kick(state, userId) {
+    if (state.gmId === userId) {
+      state.gmId = null;
+      state.gmName = null;
+    } else if (state.seats[userId]) {
+      delete state.seats[userId];
+    } else {
+      return false;
+    }
+    return true;
   },
 
   participants: state => new Set([...Object.keys(state.seats), ...(state.gmId ? [state.gmId] : [])]),
@@ -1766,9 +1958,9 @@ export const werewolves: GameModule<WerewolvesState> = {
         inactive: retiredFool(state, player.id),
         connected: connected.has(player.id),
         mayor: player.id === state.mayorId,
-        silenced: (isGM || player.id === viewerId || state.actions.silence?.revealed === true) && state.silencedId === player.id,
+        silenced: (isGM || player.id === viewerId || viewerId === state.actions.silence?.cutterId) && state.silencedId === player.id,
         throatCut: state.silencedId === player.id && state.actions.silence?.day === state.day
-          && state.actions.silence?.revealed === true && current?.phase === "day",
+            && (isGM || player.id === viewerId || viewerId === state.actions.silence?.cutterId) && current?.phase === "day",
         absent: isAbsent(state, player.id),
         publiclyRevealed: !!player.publiclyRevealed
       };
@@ -1806,7 +1998,6 @@ export const werewolves: GameModule<WerewolvesState> = {
       "fool-win": "The GM announces the Fool's individual victory. Play continues.",
       "death-reveal": "The GM is resolving a death.",
       "night-deaths": "Dawn breaks. The GM resolves the night's events.",
-      "throatcutter-reveal": "The GM announces whose throat was cut today.",
       "day-end": "The day is ending."
     };
     const publicStep = current
@@ -1828,13 +2019,14 @@ export const werewolves: GameModule<WerewolvesState> = {
     const upcomingSteps = isGM && current
       ? current.phase === "night"
         ? [{ phase: "day", steps: [
-            ...(state.silencedId && state.actions.silence?.day === state.day ? ["Reveal the Throatcutter's victim"] : []),
             "Resolve and reveal night deaths at dawn",
             ...dayForecast(state)
           ] }]
         : current.phase === "day"
           ? [
-              ...(["night-deaths", "throatcutter-reveal"].includes(current.kind) ? [{ phase: "day", current: true, steps: ["Reveal night deaths", ...dayForecast(state)] }] : []),
+              ...(["night-deaths", "throatcutter-result"].includes(current.kind)
+                ? [{ phase: "day", current: true, steps: ["Reveal night deaths", ...dayForecast(state)] }]
+                : []),
               { phase: "night", steps: nightForecast(state) }
             ]
           : current.phase === "before-first-night"
@@ -1925,7 +2117,8 @@ export const werewolves: GameModule<WerewolvesState> = {
       gmPrivateResults: isGM ? state.privateResults : undefined,
       gmActions: isGM
         ? { ...state.actions, ...(currentWinCheck ? { lastWinCheck: currentWinCheck } : {}),
-            ...(current?.kind === "bearman-growl" ? { bearman: bearmanReport(state) } : {}) }
+            ...(current?.kind === "bearman-growl" ? { bearman: bearmanReport(state) } : {}),
+            ...(current?.kind === "lynch-result" ? { lynchOutcome: lynchOutcome(state, current.targetId ?? state.lynchTarget ?? state.overrides[current.id]?.targetId as string | null) } : {}) }
         : undefined,
       nightDeathPreview: isGM && current?.kind === "night-deaths"
         ? (() => {

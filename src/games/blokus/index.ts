@@ -299,6 +299,12 @@ export const blokus: GameModule<BlokusState> = {
     return false;
   },
 
+  kick(state, userId) {
+    if (!state.players[userId]) return false;
+    delete state.players[userId];
+    return true;
+  },
+
   participants: state => new Set(Object.keys(state.players)),
 
   takeResult(state) {

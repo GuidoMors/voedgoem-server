@@ -290,18 +290,7 @@ export const codenames: GameModule<CodenamesState> = {
       }
       case "leave":
       case "unseat": {
-        if (state.phase !== "lobby" && state.phase !== "draft") return "ignore";
-        if (!seat) return "ignore";
-        delete state.seats[actor.userId];
-        if (state.phase === "draft" && seat.role === "spymaster") {
-          const remainingSpymaster = Object.values(state.seats).find(
-            item => item.team === seat.team && item.role === "spymaster"
-          );
-          if (!remainingSpymaster && state.draftTurn === seat.team) {
-            state.draftTurn = other(seat.team);
-          }
-        }
-        return "save";
+        return "ignore";
       }
       case "kick": {
         // The host can remove anyone from their position. During the draft the spymasters stay, since the draft depends on them.
@@ -461,6 +450,17 @@ export const codenames: GameModule<CodenamesState> = {
     void state;
     void userId;
     return false;
+  },
+
+  kick(state, userId) {
+    const seat = state.seats[userId];
+    if (!seat) return false;
+    delete state.seats[userId];
+    if (seat.role === "spymaster" && state.draftTurn === seat.team) {
+      const remaining = Object.values(state.seats).find(item => item.team === seat.team && item.role === "spymaster");
+      if (!remaining) state.draftTurn = seat.team === "red" ? "blue" : "red";
+    }
+    return true;
   },
 
   participants: state => new Set(Object.keys(state.seats)),

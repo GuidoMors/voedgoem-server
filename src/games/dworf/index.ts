@@ -686,6 +686,15 @@ export const dworf: GameModule<DworfState> = {
     return false;
   },
 
+  kick(state, userId) {
+    const seated = state.seats[userId];
+    const playerIndex = state.players.findIndex(player => player.id === userId);
+    if (!seated && playerIndex < 0) return false;
+    if (seated) delete state.seats[userId];
+    if (playerIndex >= 0) state.players.splice(playerIndex, 1);
+    return true;
+  },
+
   participants: state => new Set(state.phase === "lobby" ? Object.keys(state.seats) : state.players.map(player => player.id)),
 
   takeResult(state) {

@@ -39,6 +39,8 @@ export interface GameModule<S> {
   // Legacy hook for game-local reconnect state. Socket closure must not remove
   // a participant; only a host's kick action or an explicit leave/unseat action may do that.
   disconnect(state: S, userId: string): boolean;
+  // Removes a user from all game status and seat membership. Used for explicit hub/host kick.
+  kick?(state: S, userId: string): boolean;
   // Join messages (one per open spot) that would seat this user right now; empty when they can't join. Used by admin test bots.
   openSpots?(state: S, userId: string): Record<string, unknown>[];
   // Next move an autopiloted test bot would make right now, or null to wait.

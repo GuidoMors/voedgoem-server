@@ -6,13 +6,17 @@ The Werewolves Village seats list is the seating order. In the pregame lobby, th
 
 During an active Werewolves game, the lobby host can use **Exit game** in Host controls. After confirmation, everyone returns to the pregame lobby as spectators; the match and GM assignment are cleared, game settings are preserved, and no match result is recorded.
 
+After a finished match, **Return to lobby** preserves the village seating order and GM assignment from the match, clears all match roles and state, and keeps the players seated for the next setup.
+
+During mayor nominations, exactly one candidate is elected mayor immediately and the speeches and election steps are skipped. With zero or multiple candidates, the normal mayor election flow remains in place.
+
 Werewolves GM recording controls show each player's options as a row of buttons beside their name, including individual Werewolf choices. Players use the same option buttons on their own devices. Their recorded selection is highlighted; unanswered questions have no selected option. Clicking another option changes it immediately. Multi-target and potion actions are recorded once all required selections are complete. The GM still confirms the step separately. Town names remain text inputs, and secret role icons in target buttons remain GM-only.
 
 A live summary beside **Confirm step and continue** shows the recorded choices or step being confirmed, including the agreed Werewolf target, passes, votes, potion targets, and private results. Missing votes or pack disagreements are shown rather than implying an outcome is ready.
 
 GM-recorded individual choices are reflected on the acting player's device, and player changes are reflected in the GM controls. These selections remain private to the actor and GM; town-name updates synchronize without recreating the text field.
 
-The GM can browse previously confirmed steps with **Previous step**, **Next step**, and **Return to current step**. History is private to the GM and read-only: browsing never rewinds gameplay or edits earlier choices. Steps confirmed before history recording was introduced are not available.
+The GM can browse previously confirmed steps with **Previous step**, **Next step**, and **Return to current step**. While browsing a replayable historical choice, the GM can replace it and replay later confirmed steps from that point. Replay removes effects that came from the old choice and does not carry an old date-specific effect into a later day. Private acknowledgement, pretend and determined lynch steps are not replayable. Steps confirmed before history recording was introduced are not available.
 
 After each Sniffer check, a separate result step privately shows the discovered role on the Sniffer's device and in the GM controls. The result must be marked **Seen it** before the GM can continue. First-night Werewolf checks still show thumbs-down, followed by another check after acknowledgement.
 
@@ -26,7 +30,7 @@ Werewolves cannot select a Werewolf-aligned attack target, including themselves 
 
 The Throatcutter can silence only active Villager-aligned targets, including an unconverted Wolfchild, never Werewolves or neutrals. Eligible choices are shared privately with the Throatcutter and GM; player selections, GM choices, and final confirmation all enforce this restriction. Passing remains allowed.
 
-After a Throatcutter uses their ability, a separate GM announcement step precedes dawn's night-death list. Confirming it publicly marks the victim's town card with a red dashed border and **Throat cut · Cannot speak** for that day. They may still vote; the marker disappears when the next night begins. Passing or an undrafted Throatcutter causes no reveal or marker.
+After a Throatcutter uses their ability, a separate private acknowledgement step tells only the target that their throat was cut. The GM and target can confirm the acknowledgement, like other private result steps. The target and Throatcutter can also see the private information on their devices when secret information is turned on; the GM always sees it. It is never included in public steps, village events, display snapshots, or public town markers. Passing or an undrafted Throatcutter causes no private result or marker.
 
 Visible role badges below village avatars use team colors: grey for the Fool, yellow for Villagers, and red for Werewolves. The Wolfchild's badge is yellow while their chosen player lives and red after that player dies.
 
@@ -34,12 +38,12 @@ After the Wolfchild selects their imitation target, **feeling-watched** wakes th
 
 The GM's dawn death list includes each player's role icon. Deaths caused by Old Knight protection distinguish **Old Knight's Last Stand** (the Knight) from **Old Knight's Revenge** (the Werewolf); these causes carry through to death reveals and village events.
 
-Night deaths are resolved at dawn in the daytime phase, before individual death reveals and the day's win-condition check.
+Night deaths are resolved at dawn in the daytime phase, before individual death reveals and the day's win-condition check. When active, the Bearman's dawn report is the first queued morning step, before individual death reveals and the win-condition check.
 Every night begins with the GM instruction to tell everyone to close their eyes and go to sleep. No player action is required; the GM continues when ready.
 
 At dawn, the GM's upcoming-steps panel previews the remaining daytime flow even before those steps are queued. Once resolved, the actual queued daytime steps replace that forecast. Next-night steps remain a separate preview.
 
-The Bearman's dawn report is skipped if the Bearman is dead or outside the role pool, including when they die during the morning reveals. Before confirmation, the GM sees whether the bear growls and why: either closest living neighbour in circular seating order must be Werewolf-aligned, with the Cloaked Wolf treated as a Villager.
+The Bearman's dawn report is skipped if the Bearman is dead or outside the role pool, including when they die during the night or during later morning reveals. Before confirmation, the GM sees whether the bear growls and why: either closest living neighbour in circular seating order must be Werewolf-aligned, with the Cloaked Wolf treated as a Villager.
 
 The GM's dawn list previews only actual deaths using the same calculation as resolution. Unsuccessful Old Knight protection, potion saves, and an Elder surviving a Werewolf attack appear as small notes below the list, not as death entries.
 
@@ -47,10 +51,13 @@ Cupido's confirmed assignment immediately queues **lovers-meet**: the GM wakes b
 
 Roles in the pool but not dealt to a player receive GM-only **Pretend** steps at their normal action moments (including first-night roles, Alchemist, Bearman, Big Bad Wolf, and Judge intervention). These steps have no choices, player UI, private results, or gameplay effects; the GM pauses and confirms to continue. Roles outside the pool and assigned roles that have died remain skipped. Conditional abilities such as the Hunter's death shot still require their actual trigger.
 
+The Big Bad Wolf step defaults to **Pass**. A target or pass must be recorded explicitly for the ability to activate; confirming an untouched or empty Big Bad Wolf step leaves the role inactive and does not reveal or kill anyone.
+
 Revealed deaths include their cause in Village events and the death list for all viewers. Buried still hides the victim's role, not the cause of death.
 Heartbreak causes also name the player's lover, including in the death list for previously recorded deaths.
 
 When the lynch result already determines the last player's identity, the GM can only confirm it, not choose a different target.
+The GM's lynch-result panel previews exactly what confirmation will do: the target and role reveal status, death or Fool individual victory, possible Judge intervention, death-triggered abilities, and the queued following steps.
 
 The chain of votes to spare players continues until exactly one player remains unsaved. That player is the lynch target; having two unsaved players does not end voting or automatically spare the mayor.
 

@@ -539,6 +539,18 @@ export const wordlePvp: GameModule<WordleState> = {
     return false;
   },
 
+  kick(state, userId) {
+    const seat = state.seats[userId];
+    if (!seat) return false;
+    delete state.seats[userId];
+    const team = state.teams[seat.team];
+    delete team.positions[userId];
+    delete team.waiting[userId];
+    delete team.waitingSince[userId];
+    delete team.feedback[userId];
+    return true;
+  },
+
   openSpots(state, userId) {
     if (state.phase !== "lobby" || state.seats[userId]) return [];
     if (state.singleTeam) {

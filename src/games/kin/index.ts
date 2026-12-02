@@ -90,6 +90,13 @@ export const kin: GameModule<KinState> = {
     return false;
   },
 
+  kick(state, userId) {
+    if (!state.players[userId]) return false;
+    delete state.players[userId];
+    state.seats = state.seats.filter(id => id !== userId);
+    return true;
+  },
+
   participants: state => new Set(Object.keys(state.players)),
 
   snapshot(state, viewerId, connected) {

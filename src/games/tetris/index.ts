@@ -247,6 +247,15 @@ export const tetris: GameModule<TetrisState> = {
     return false;
   },
 
+  kick(state, userId) {
+    if (!state.players[userId]) return false;
+    delete state.players[userId];
+    for (const team of state.teams) {
+      team.memberIds = team.memberIds.filter(id => id !== userId);
+    }
+    return true;
+  },
+
   connect(state, userId) {
     const expired = expireDisconnectedPlayers(state, Date.now());
     const reconnected = !!state.disconnects && userId in state.disconnects;
