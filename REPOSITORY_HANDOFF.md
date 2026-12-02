@@ -1,0 +1,120 @@
+# Repository Handoff
+
+This document records the server baseline for future implementation prompts.
+It complements `PROJECT_CONTEXT.md`, `ARCHITECTURE.md` and `REQUIREMENTS.md`.
+
+## Baseline
+
+- Branch: `feature/repository-handoff-2026-12-02`
+- Base: `main`
+- Latest local base commit: `bbaae02`
+- Sibling frontend branch: `feature/repository-handoff-2026-12-02`
+- Worktree state is clean before future feature edits.
+
+## Technology and runtime
+
+- TypeScript Cloudflare Worker with Durable Objects and D1.
+- `src/index.ts` owns HTTP routing, authentication, CORS and WebSocket upgrade
+  forwarding.
+- `src/lobby.ts` owns lobby state, sockets, chat, bot management, broadcasts,
+  ticks and result persistence.
+- `src/games/types.ts` defines the shared `GameModule` contract.
+- `src/games/<id>/index.ts` contains each game module.
+- `src/games/registry.ts` exposes the generated module registry.
+- `scripts/build-game-registry.mjs` generates `modules.generated.ts`; do not edit
+  generated registry output manually.
+- `src/stats.ts` defines statistics aggregates.
+- `migrations/` contains ordered additive D1 schema changes.
+
+## Registered games
+
+The generated baseline registry contains Blokus, Codenames, Dworf, Kin, Pass
+Time, Tetris, 31 Seconds, Werewolves, Wordle PvP and Waar ligt dat land
+(canonical ID `waar-ligt-dat-land`).
+
+## Development commands
+
+```powershell
+npm install
+npm run db:migrate:local
+npm run dev
+npm test
+npm run typecheck
+npm run build
+```
+
+Generated words, the Wordle list and game registry are rebuilt by package
+lifecycle scripts. `npm run build` is a Wrangler dry-run, not a deployment.
+
+## Authoritative invariants
+
+- The frontend is not authoritative for roles, permissions, turns or scoring.
+- Every game action passes through its module's `handle` and normal lobby
+  serialization.
+- Hidden information must use `snapshot()` and `perViewer: true` when audience
+  identity affects output.
+- Display accounts are read-only spectators and are excluded from game
+  connected-player logic.
+- Bot moves are normal game actions and must pass module validation.
+- Bots are excluded from persisted user results.
+- Preserve lobby state across deployments through migration/defaulting logic.
+- Password hashes, session-token hashes and recovery-key hashes remain server-side.
+- Do not log credentials or plaintext recovery keys.
+
+## Test-bot contract
+
+A complete game implementation may use:
+
+- `openSpots()` for valid join messages and capacity.
+- `kick()` and `disconnect()` for membership lifecycle.
+- `botMove()` for legal Autopilot actions.
+- `snapshot()` for per-viewer and controlled-bot views.
+- `getTurnBotId` in the sibling frontend for manual turn-based control.
+
+Added bots start as spectators. Bots only join through an open spot, and bot
+removal must remove their game membership and state.
+
+## Results and statistics
+
+`takeResult()` supplies user IDs and stable role, win/loss and optional
+game-specific fields. `src/stats.ts` aggregates those fields. Preserve canonical
+game IDs in the route and aggregate map, including hyphenated IDs such as
+`pass-time`.
+
+## Persistence and operational policy
+
+- Use additive migrations.
+- Never edit an already-applied migration for changed production behavior.
+- `npm run db:migrate:local` changes only local D1 state.
+- Remote migration requires explicit authorization.
+- Deployment requires explicit authorization.
+- The lobby's result outbox and idempotent result ID protect against duplicate
+  persistence.
+- Verify `CURRENT_STATUS.md` before relying on dated deployment verification.
+
+## Cross-repository feature checklist
+
+1. Update this server module, protocol types and tests.
+2. Coordinate frontend snapshot rendering and action messages.
+3. Add or update statistics and result semantics.
+4. Add game and bot lifecycle tests.
+5. Run tests, typecheck and dry-run build.
+6. For browser work, verify the sibling app against a local server.
+7. Do not migrate remotely or deploy unless explicitly authorized.
+
+## Release policy
+
+Do not commit, push, merge or deploy on an implementation turn unless the user
+explicitly asks. At the close-session signal:
+
+1. Commit branch work in both repositories.
+2. Push both feature branches.
+3. Merge both to `main` only after required validation.
+4. Push `main` and record final commit/status.
+
+## 2026-12-02 Plenet UI handoff
+
+- No server protocol or game-rule change was needed for the Plenet hub-bar and
+  admin-question-editor styling work.
+- The existing `/api/admin/plenet-questions` routes and question data contracts
+  remain the authority for the frontend editor.
