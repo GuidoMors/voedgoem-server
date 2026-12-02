@@ -82,6 +82,10 @@ export function canManageBots(isAdmin: boolean) {
   return isAdmin;
 }
 
+export function canKickLobbyMember(isHost: boolean, isAdmin: boolean) {
+  return isHost || isAdmin;
+}
+
 export function botSnapshotsForAdmin(
   isAdmin: boolean,
   bots: Array<{ id: string }>,

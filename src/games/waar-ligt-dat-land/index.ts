@@ -309,7 +309,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
       case "leave":
         return "ignore";
       case "kick":
-        if (!actor.isHost || state.phase !== "lobby" || typeof message.userId !== "string" || !state.players[message.userId]) return "ignore";
+        if ((!actor.isHost && !actor.isAdmin) || state.phase !== "lobby" || typeof message.userId !== "string" || !state.players[message.userId]) return "ignore";
         delete state.players[message.userId];
         return "save";
       case "setOptions": {

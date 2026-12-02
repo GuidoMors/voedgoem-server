@@ -8,6 +8,7 @@ import { flushPendingGameResults, type PendingGameResult } from "./game-results"
 import {
   acceptLobbyPassword,
   botSnapshotsForAdmin,
+  canKickLobbyMember,
   canManageBots,
   humanResultPlayers,
   isDisplaySocket,
@@ -464,6 +465,25 @@ export class Lobby extends DurableObject<Env> {
     const game = this.module();
     const hostId = state.hostId;
     const context = () => ({ connected: this.connectedUserIds() });
+
+    if (message.type === "kick") {
+      if (!canKickLobbyMember(who.userId === hostId, !!who.isAdmin)) return;
+      const userId = typeof message.userId === "string" ? message.userId : null;
+      if (!userId) return;
+      if (game.kick) {
+        if (!game.kick(state.data, userId)) return;
+      } else {
+        const outcome = game.handle(
+          state.data,
+          { userId: who.userId, username: who.username, isHost: who.userId === hostId, isAdmin: !!who.isAdmin },
+          { type: "kick", userId },
+          context()
+        );
+        if (outcome === "ignore" || typeof outcome === "object") return;
+      }
+      await this.commit();
+      return;
+    }
 
     // Admin-only testing tools: manage bots and act on their behalf.
     if (message.type === "bot:add" || message.type === "bot:remove" || message.type === "bot:act" || message.type === "bot:join" || message.type === "bot:auto" || message.type === "bot:forcePass") {
