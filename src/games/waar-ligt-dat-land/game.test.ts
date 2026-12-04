@@ -10,6 +10,7 @@ import { DISPLAY_VIEWER } from "../../viewer";
 
 const host: Actor = { userId: "host", username: "Host", isHost: true, isAdmin: false };
 const guest: Actor = { userId: "guest", username: "Guest", isHost: false, isAdmin: false };
+const other: Actor = { userId: "other", username: "Other", isHost: false, isAdmin: false };
 const context = { connected: new Map<string, string>() };
 
 test("the game is listed as Plenet", () => {
@@ -74,34 +75,16 @@ test("country guess and trivia scoring finish with a private target and a result
     assert.equal(question.answerEn, QUESTIONS_EN[target]?.[question.category]?.[1]);
     assert.equal(question.explanationEn, QUESTIONS_EN[target]?.[question.category]?.[2]);
     assert.ok(question.explanation.length > 0);
-    if (question.trueFalse) {
-      const hiddenAnswerSnapshot = waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId]));
-      assert.equal(hiddenAnswerSnapshot.trivia?.answer, null);
-      assert.equal(hiddenAnswerSnapshot.trivia?.answerEn, null);
-      assert.equal(hiddenAnswerSnapshot.trivia?.explanation, null);
-      assert.equal(hiddenAnswerSnapshot.trivia?.explanationEn, null);
-      assert.equal(waarLigtDatLand.handle(state, host, { type: "answer", correct: question.answer.startsWith("Waar") }, context), "save");
-      const answerSnapshot = waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId]));
-      assert.equal(answerSnapshot.step, "turnComplete");
-      assert.equal(answerSnapshot.trivia?.answer, question.answer);
-      assert.equal(answerSnapshot.trivia?.questionEn, question.questionEn);
-      assert.equal(answerSnapshot.trivia?.answerEn, question.answerEn);
-      assert.equal(answerSnapshot.trivia?.explanation, question.explanation);
-      assert.equal(answerSnapshot.trivia?.explanationEn, question.explanationEn);
-      assert.equal(answerSnapshot.trivia?.response, question.answer.startsWith("Waar"));
-      assert.equal(answerSnapshot.trivia?.correct, true);
-      assert.equal(answerSnapshot.reviewerId, null);
-      assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, context), "ignore");
-    } else {
-      assert.equal(state.step, "answer");
-      const answerSnapshot = waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId]));
-      assert.equal(answerSnapshot.trivia?.answer, question.answer);
-      assert.equal(answerSnapshot.trivia?.answerEn, question.answerEn);
-      assert.equal(answerSnapshot.trivia?.explanation, question.explanation);
-      assert.equal(answerSnapshot.trivia?.explanationEn, question.explanationEn);
-      assert.equal(answerSnapshot.reviewerId, host.userId);
-      assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, context), "save");
-    }
+    assert.equal(state.step, "answer");
+    assert.equal(question.trueFalse, true);
+    const answerSnapshot = waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId]));
+    assert.equal(answerSnapshot.trivia?.answer, question.answer);
+    assert.equal(answerSnapshot.trivia?.answerEn, question.answerEn);
+    assert.equal(answerSnapshot.trivia?.explanation, question.explanation);
+    assert.equal(answerSnapshot.trivia?.explanationEn, question.explanationEn);
+    assert.equal(answerSnapshot.reviewerId, host.userId);
+    assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, context), "save");
+    assert.equal(waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId])).step, "turnComplete");
 
     assert.equal(state.players.host.score, 3);
     assert.equal(waarLigtDatLand.handle(state, host, { type: "next" }, context), "save");
@@ -279,11 +262,14 @@ test("rejected open answers are also revealed to all viewers after grading", () 
   });
 });
 
-test("legacy open-question reveal actions still route review to the next connected player", () => {
+test("legacy reveal actions route both question types to the next connected reviewer", () => {
   const state = waarLigtDatLand.create();
   waarLigtDatLand.handle(state, host, { type: "join" }, context);
   waarLigtDatLand.handle(state, guest, { type: "join" }, context);
   waarLigtDatLand.handle(state, host, { type: "start" }, context);
+  const connectedContext = {
+    connected: new Map([[host.userId, host.username], [guest.userId, guest.username]])
+  };
   state.step = "trivia";
   state.trivia = {
     category: 0,
@@ -295,11 +281,18 @@ test("legacy open-question reveal actions still route review to the next connect
     explanationEn: null,
     trueFalse: false
   };
-  assert.equal(waarLigtDatLand.handle(state, host, { type: "revealAnswer" }, context), "save");
+  assert.equal(waarLigtDatLand.handle(state, host, { type: "revealAnswer" }, connectedContext), "save");
   assert.equal(state.step, "answer");
   const reviewerSnapshot = waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId]));
   assert.equal(reviewerSnapshot.reviewerId, guest.userId);
   assert.equal(reviewerSnapshot.trivia?.answer, "Answer");
+
+  state.step = "trivia";
+  state.trivia.trueFalse = true;
+  assert.equal(waarLigtDatLand.handle(state, host, { type: "revealAnswer" }, connectedContext), "save");
+  assert.equal(state.step, "answer");
+  assert.equal(waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId])).reviewerId, guest.userId);
+  assert.equal(waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId, guest.userId])).trivia?.answer, null);
 });
 
 test("legacy open-question review steps migrate to immediate reviewer display", () => {
@@ -318,42 +311,63 @@ test("legacy open-question review steps migrate to immediate reviewer display", 
   };
   waarLigtDatLand.migrate?.(state);
   assert.equal(state.step, "answer");
+
+  state.step = "trivia";
+  state.trivia.trueFalse = true;
+  waarLigtDatLand.migrate?.(state);
+  assert.equal(state.step, "answer");
 });
 
-test("true/false answers are checked immediately and never need a reviewer", () => {
+test("true/false questions are reviewed by the next connected player before revealing the answer", () => {
   withRandom(0.1, () => {
     const state = waarLigtDatLand.create();
     waarLigtDatLand.handle(state, host, { type: "join" }, context);
     waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+    waarLigtDatLand.handle(state, other, { type: "join" }, context);
     waarLigtDatLand.handle(state, host, { type: "setOptions", roundsPerPlayer: 1 }, context);
     waarLigtDatLand.handle(state, host, { type: "start" }, context);
     state.deck = ["NLD"];
     waarLigtDatLand.handle(state, host, { type: "draw" }, context);
     waarLigtDatLand.handle(state, host, { type: "guess", countryId: state.targetId }, context);
     assert.equal(state.trivia?.trueFalse, true);
-
-    const hiddenSnapshot = waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId]));
-    assert.equal(hiddenSnapshot.trivia?.answer, null);
-    assert.equal(hiddenSnapshot.trivia?.answerEn, null);
-    assert.equal(hiddenSnapshot.trivia?.explanation, null);
-    assert.equal(hiddenSnapshot.trivia?.explanationEn, null);
-    const correctAnswer = state.trivia!.answer.startsWith("Waar");
+    assert.equal(state.step, "answer");
+    const connected = new Set([host.userId, guest.userId, other.userId]);
+    const connectedContext = {
+      connected: new Map([
+        [host.userId, host.username],
+        [guest.userId, guest.username],
+        [other.userId, other.username]
+      ])
+    };
+    const reviewerSnapshot = waarLigtDatLand.snapshot(state, guest.userId, connected);
+    assert.equal(reviewerSnapshot.reviewerId, guest.userId);
+    assert.equal(reviewerSnapshot.trivia?.answer, state.trivia?.answer);
+    assert.equal(reviewerSnapshot.trivia?.answerEn, state.trivia?.answerEn);
+    assert.equal(reviewerSnapshot.trivia?.explanation, state.trivia?.explanation);
+    for (const viewerId of [host.userId, other.userId, "spectator", DISPLAY_VIEWER]) {
+      const hidden = waarLigtDatLand.snapshot(state, viewerId, connected);
+      assert.equal(hidden.trivia?.answer, null, `${viewerId} must not see the answer before grading`);
+      assert.equal(hidden.trivia?.answerEn, null, `${viewerId} must not see the English answer before grading`);
+      assert.equal(hidden.trivia?.explanation, null, `${viewerId} must not see the explanation before grading`);
+    }
     const scoreBefore = state.players.host.score;
-    assert.equal(waarLigtDatLand.handle(state, host, { type: "answer", correct: !correctAnswer }, context), "save");
-    const snapshot = waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId]));
-    assert.equal(snapshot.step, "turnComplete");
-    assert.equal(snapshot.reviewerId, null);
-    assert.equal(snapshot.trivia?.correct, false);
-    assert.equal(snapshot.trivia?.answer, state.trivia?.answer);
-    assert.equal(snapshot.trivia?.answerEn, state.trivia?.answerEn);
-    assert.equal(snapshot.trivia?.explanation, state.trivia?.explanation);
-    assert.equal(snapshot.trivia?.explanationEn, state.trivia?.explanationEn);
+    assert.equal(waarLigtDatLand.handle(state, host, { type: "grade", correct: true }, connectedContext), "ignore");
+    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, connectedContext), "save");
+    for (const viewerId of [host.userId, guest.userId, other.userId, "spectator", DISPLAY_VIEWER]) {
+      const snapshot = waarLigtDatLand.snapshot(state, viewerId, connected);
+      assert.equal(snapshot.step, "turnComplete");
+      assert.equal(snapshot.reviewerId, null);
+      assert.equal(snapshot.trivia?.correct, false);
+      assert.equal(snapshot.trivia?.answer, state.trivia?.answer);
+      assert.equal(snapshot.trivia?.answerEn, state.trivia?.answerEn);
+      assert.equal(snapshot.trivia?.explanation, state.trivia?.explanation);
+      assert.equal(snapshot.trivia?.explanationEn, state.trivia?.explanationEn);
+    }
     assert.equal(state.players.host.score, scoreBefore);
-    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: true }, context), "ignore");
   });
 });
 
-test("a saved true/false answer from the previous review flow is resolved once", () => {
+test("legacy true/false answer state waits for the reviewer instead of resolving itself", () => {
   withRandom(0.1, () => {
     const state = waarLigtDatLand.create();
     waarLigtDatLand.handle(state, host, { type: "join" }, context);
@@ -369,13 +383,17 @@ test("a saved true/false answer from the previous review flow is resolved once",
     state.triviaAnswerRevealed = true;
     state.step = "answer";
     const scoreBefore = state.players.host.score;
-    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, context), "save");
+    const connectedContext = { connected: new Map([[host.userId, host.username], [guest.userId, guest.username]]) };
+    const reviewerSnapshot = waarLigtDatLand.snapshot(state, guest.userId, new Set([host.userId, guest.userId]));
+    assert.equal(reviewerSnapshot.trivia?.answer, state.trivia?.answer);
+    assert.equal(reviewerSnapshot.trivia?.response, state.triviaResponse);
+    assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, connectedContext), "save");
     assert.equal(state.step, "turnComplete");
-    assert.equal(state.triviaCorrect, true);
-    assert.equal(state.players.host.score, scoreBefore + 1);
+    assert.equal(state.triviaCorrect, false);
+    assert.equal(state.players.host.score, scoreBefore);
     assert.equal(waarLigtDatLand.handle(state, host, { type: "next" }, context), "save");
     assert.equal(state.triviaCorrect, null);
-    assert.equal(state.players.host.score, scoreBefore + 1);
+    assert.equal(state.players.host.score, scoreBefore);
   });
 });
 

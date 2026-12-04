@@ -26,15 +26,14 @@ sibling frontend guide at
   and open-ended questions. If a country has no question of the selected type,
   generate a geography question using its centre coordinate so both formats
   remain available for the game.
-- Check true/false answers immediately on the server and award 1 point only
-  for the correct choice; these answers do not need another player's review.
-  For open-ended questions, a correct country guess immediately shows the
-  question to the active player and the answer to the next connected reviewer
-  in turn order, selected from the lobby's live connections. The active player
-  answers aloud; the reviewer may approve or reject it. Only that reviewer may
-  grade, and award 1 point to the active player only when approved. After
-  grading, reveal the answer to all viewers, including display spectators. If
-  no other player is connected, the active player reviews their own answer.
+- For both true/false and open-ended questions, a correct country guess
+  immediately shows the question to the active player and the answer to the
+  next connected reviewer in turn order, selected from the lobby's live
+  connections. The active player answers aloud; the reviewer may approve or
+  reject it. Only that reviewer may grade, and award 1 point to the active
+  player only when approved. After grading, reveal the answer to all viewers,
+  including display spectators. If no other player is connected, the active
+  player reviews their own answer.
   Do not allow grading before review or changing the result after grading.
 - After feedback, advance to the next participant/turn. After the final turn,
   finish the game. Highest score wins; all players tied for highest score are
@@ -47,7 +46,7 @@ Keep question data and answer keys server-side. The Dutch question bank is in
 `questions.ts`; `questions-en.ts` contains the English questions and answers
 for all 195 countries, keyed by the same six categories. Each entry contains
 the question, a simple answer, and an explanation. Snapshots must withhold both
-answer and explanation from non-reviewers until an open question is graded.
+answer and explanation from non-reviewers until a question is graded.
 Review both banks for
 accuracy before release. Admin edits are stored in D1 and loaded when a match
 starts; they change the question and explanation only, not the answer key.
@@ -66,12 +65,12 @@ Country IDs must agree with the frontend's map dataset.
   feedback, and finished. Use an explicit phase and turn index; reject actions
   that are invalid for the phase or actor.
 - Define typed, bounded actions for joining/leaving a seat, host options/start,
-  drawing a country, guessing a country, answering true/false, reviewer
-  approval/rejection, and advancing after feedback.
+  drawing a country, guessing a country, reviewer approval/rejection, and
+  advancing after feedback.
   The host may set rounds only in the waiting phase.
 - The clue country name is public, but keep the target map ID/geometry and
-  true/false answer out of snapshots until their respective reveal/resolution.
-  For open-ended questions, only the reviewer receives the answer before
+  trivia answer out of snapshots until their respective reveal/resolution.
+  For both question types, only the reviewer receives the answer before
   grading; after judgment, all viewers may see it. Set `perViewer` for this
   viewer-specific snapshot and test spectator, active participant, reviewer,
   other participant, display viewer, and bot views.
@@ -124,11 +123,11 @@ Add focused tests for:
 - Draw/deck exhaustion and reshuffle, valid/invalid country IDs, duplicate
   guesses, 3/2/1 location scoring, and a miss after three attempts.
 - Balanced true/false/open-question selection, immediate reviewer answer
-  visibility, next-player review authorization, exactly-once trivia scoring,
-  and attempts to grade in the wrong phase.
+  visibility for both question types, next-player review authorization,
+  exactly-once trivia scoring, and attempts to grade in the wrong phase.
 - Turn/round completion, ties, final results, and bot-result exclusion.
 - Snapshot privacy before and after country/answer reveal for players,
-  spectators, display viewers, and bots. Before an open-question judgment, only
+  spectators, display viewers, and bots. Before a question is judged, only
   its reviewer receives the answer; after judgment, all viewers receive it.
 - Bot seating, manual actions, removal/disconnect, and turn-control flows.
   Verify that Autopilot remains unsupported and does not change game state.

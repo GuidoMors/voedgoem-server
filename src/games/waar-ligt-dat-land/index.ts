@@ -207,27 +207,6 @@ function makeQuestion(state: WorldState, countryId: string): Trivia {
   };
 }
 
-function resolveLegacyTrueFalseAnswer(state: WorldState): boolean {
-  const current = activePlayer(state);
-  if (
-    state.phase !== "playing"
-    || state.step !== "answer"
-    || !state.trivia?.trueFalse
-    || typeof state.triviaResponse !== "boolean"
-    || !current
-  ) return false;
-
-  const correct = state.triviaResponse === state.trivia.answer.startsWith("Waar");
-  if (correct) {
-    current.score++;
-    current.correctTrivia++;
-  }
-  state.triviaCorrect = correct;
-  state.step = "turnComplete";
-  state.turnMessage = correct ? "Correct! +1 point." : `Not quite. ${state.trivia.answer}.`;
-  return true;
-}
-
 export const waarLigtDatLand: GameModule<WorldState> = {
   info: {
     id: "waar-ligt-dat-land",
@@ -238,7 +217,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
   perViewer: true,
 
   migrate(state) {
-    if (state.phase === "playing" && state.step === "trivia" && state.trivia && !state.trivia.trueFalse) {
+    if (state.phase === "playing" && state.step === "trivia" && state.trivia) {
       state.step = "answer";
     }
   },
@@ -287,7 +266,6 @@ export const waarLigtDatLand: GameModule<WorldState> = {
   }),
 
   handle(state, actor, message, context) {
-    if (resolveLegacyTrueFalseAnswer(state)) return "save";
     const player = state.players[actor.userId];
     switch (message.type) {
       case "join": {
@@ -357,7 +335,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
           current.score += 3 - state.wrongGuesses.length;
           current.countriesFound++;
           state.trivia = makeQuestion(state, countryId);
-          state.step = state.trivia.trueFalse ? "trivia" : "answer";
+          state.step = "answer";
           state.turnMessage = `Correct! +${3 - state.wrongGuesses.length} points.`;
         } else {
           state.wrongGuesses.push(countryId);
@@ -373,22 +351,6 @@ export const waarLigtDatLand: GameModule<WorldState> = {
             state.turnMessage = `${COUNTRIES[countryId as keyof typeof COUNTRIES].name} is about ${state.distanceFeedback.at(-1)?.distanceKm} km away.`;
           }
         }
-        return "save";
-      }
-      case "answer": {
-        const current = activePlayer(state);
-        if (state.phase !== "playing" || state.step !== "trivia" || current?.id !== actor.userId || !state.trivia?.trueFalse) return "ignore";
-        if (typeof message.correct !== "boolean") return { error: "Choose True or False." };
-        const correct = message.correct === state.trivia.answer.startsWith("Waar");
-        if (correct) {
-          current.score++;
-          current.correctTrivia++;
-        }
-        state.triviaResponse = message.correct;
-        state.triviaCorrect = correct;
-        state.triviaAnswerRevealed = true;
-        state.step = "turnComplete";
-        state.turnMessage = correct ? "Correct! +1 point." : `Not quite. ${state.trivia.answer}.`;
         return "save";
       }
       case "grade": {
@@ -408,7 +370,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         return "save";
       }
       case "revealAnswer":
-        if (state.phase !== "playing" || state.step !== "trivia" || activePlayer(state)?.id !== actor.userId || !state.trivia || state.trivia.trueFalse) return "ignore";
+        if (state.phase !== "playing" || state.step !== "trivia" || activePlayer(state)?.id !== actor.userId || !state.trivia) return "ignore";
         state.step = "answer";
         return "save";
       case "next": {
@@ -489,15 +451,12 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     }));
     const currentPlayer = players.length ? players[state.turnIndex % players.length] : null;
     const targetRevealed = state.step === "trivia" || state.step === "answer" || state.step === "turnComplete";
-    const reviewerId = state.step === "answer" && state.trivia && !state.trivia.trueFalse
+    const reviewerId = state.step === "answer" && state.trivia
       ? reviewerPlayer(state, connected)?.id ?? null
       : null;
     const answerVisible = state.step === "turnComplete"
       ? state.triviaAnswerRevealed
-      : state.step === "answer" && (
-        (state.trivia?.trueFalse === true && state.triviaAnswerRevealed)
-        || reviewerId === viewerId
-      );
+      : state.step === "answer" && reviewerId === viewerId;
     return {
       phase: state.phase,
       step: state.step,
