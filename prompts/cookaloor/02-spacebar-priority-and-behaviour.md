@@ -48,6 +48,13 @@ If the player is adding ingredients to an existing stack, that stack's current p
 
 The combination rules determine the resulting ingredients and tool.
 
+If both stacks have a tool, the player retains their carried tool while placing
+the ingredients. Otherwise the carried tool transfers. Adding only a tool does
+not reset processing progress. Ordered wildcard combinations preserve unrelated
+ingredients and run repeatedly until the stack is stable.
+
+Combining `poop` with a `plate` produces `poop` on a `dirty_plate`.
+
 ### What Happens After a Drop
 
 Placing an item can trigger the behaviour of the tile underneath or in front of the placement location.
@@ -77,7 +84,7 @@ This priority is considered only when the player's hands are empty.
 The game looks for an item stack that is:
 
 - In front of the player.
-- Within the allowed pickup distance.
+- Within 40 pixels of the player's forward pickup position.
 - On the side of the player that they are facing.
 
 If more than one stack qualifies, the closest eligible stack is selected.
@@ -188,6 +195,11 @@ If the submission tile accepts the placement and the dish meets the submission r
 
 The spacebar itself does not guarantee a successful submission. The contents and order must match a recipe.
 
+Dirty plates are cleaned by placing the dirty plate on a sink and remaining
+stationary for 4 seconds. The dish stays on the sink, not in the player's hands.
+Movement or pickup pauses washing and retains partial progress. Collect the clean
+plate after completion; placing an interrupted dish back on the sink resumes it.
+
 ## 9. Recipe Submission and the Spacebar
 
 Recipe submission is part of the drop-and-tile interaction.
@@ -199,11 +211,15 @@ For a submission to be checked:
 - The submitted ingredients must match a recipe belonging to the player's team.
 - The number of ingredients and their order must match exactly.
 
-A correct submission earns the configured points and completes the recipe.
+A correct cooperative submission earns points and completes the recipe. A correct versus submission completes the recipe and transfers/adds the replacement recipe according to versus rules without scoring points.
 
-An incorrect submission causes the configured penalty.
+An incorrect cooperative submission causes the configured 25-point penalty. An incorrect versus submission has no score or life effect.
 
-A dirty plate is produced after either result.
+Either result consumes the submitted plate stack and schedules a dirty-dish
+return at the next plate dispenser in round-robin order. After 10 seconds that
+dispenser gains one available charge. Additional returns queue and become
+available one per subsequent 10-second cycle. Returns never replace ground stacks
+or consume an existing charge. Dispensers initially offer one dirty dish.
 
 ## 10. Direction and Target Selection
 
@@ -221,7 +237,7 @@ An item may be visible but still not be eligible for pickup if it is too far awa
 
 The game limits how quickly ordinary interaction requests can be sent.
 
-There is a short delay of approximately one tenth of a second between accepted requests from the normal controls.
+There is a 100-millisecond delay between accepted interaction requests from the normal controls.
 
 This is an input-rate limit, not a queue of actions.
 

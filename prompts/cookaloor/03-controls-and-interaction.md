@@ -39,12 +39,13 @@ The direction a player faces is important when interacting.
 The spacebar uses the current facing direction. It does not automatically turn the player toward the nearest item or the nearest dispenser.
 
 The game checks the tile in front of the player and searches for eligible ground items in the player's forward area.
+Eligible ground items must be within 40 pixels of the player's forward pickup position.
 
 Some alternative pointer-based controls can set the facing direction based on where the player points or taps before requesting an interaction.
 
 ## 4. Mouse and Touch Controls
 
-The game also supports pointer-based controls on the play area and directional controller.
+The game also supports pointer-based controls directly on the play area.
 
 These controls can be used to move or point the player.
 
@@ -54,17 +55,22 @@ The game uses the same interaction priorities as the spacebar. Changing the dire
 
 Holding and dragging can be used to direct movement. Releasing the pointer ends the corresponding movement input.
 
-## 5. On-Screen Directional Controls
+## 5. In-Game Panels
 
-The on-screen directional buttons control movement.
+The recipe panel on the right contains game time, cooperative score and heart
+icons for remaining lives, followed by the recipes. Versus mode shows each
+team's hearts. The current difficulty and the player's held inventory are not
+displayed in this panel.
 
-Pressing a directional button moves the player in that direction.
-
-Releasing it stops that directional input.
-
-These buttons are movement controls, not a separate pickup, drop, dispenser or submission command.
+Round beige toggles open the site menu and, on mobile, the recipe drawer.
+There are no bottom-left directional or interaction buttons. Use the keyboard
+or the direct board controls described above.
 
 ## 6. Chat Input
+
+## 5.1 Versus Team Switching
+
+In versus mode, players may switch teams from the lobby before the match starts.
 
 When the in-game message input is active, keyboard input is treated as text entry rather than gameplay control.
 
@@ -85,6 +91,12 @@ Moving during manual processing can interrupt that processing.
 Picking up an item also stops processing associated with the item's previous location.
 
 Players should therefore avoid moving away from an item while a manual processing action is underway if they want that action to continue.
+
+Source-derived processor durations are:
+
+- Cutting board: 6 seconds.
+- Sink: 4 seconds.
+- Furnace: 11 seconds per automatic cooking transition.
 
 ## 9. Practical Control Reminders
 

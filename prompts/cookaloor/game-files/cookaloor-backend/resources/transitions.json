@@ -8,7 +8,6 @@
 {"input": ["cabbage"], "tool":"none","action": "chop", "ordered":false,"output": ["cabbage_chopped"],"tool_output":"none"},
 {"input": ["potato"], "tool":"none","action": "chop", "ordered":false,"output": ["potato_chopped"],"tool_output":"none"},
 {"input": ["potato_chopped"], "tool":"pan","action": "cook", "ordered":false,"output": ["fries"],"tool_output":"pan"},
-{"input": ["rice"], "tool":"pot","action": "cook", "ordered":false,"output": ["rice_cooked"],"tool_output":"pot"},
 {"input": ["tomato_chopped"], "tool":"none","action": "chop", "ordered":false,"output": ["ketchup"],"tool_output":"none"},
 {"input": "*", "tool":"*","action": "delete", "ordered":false,"output": [],"tool_output":"none"},
 {"input": "*", "tool":"plate","action": "submit", "ordered":false,"output": [],"tool_output":"none"},

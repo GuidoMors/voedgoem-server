@@ -2,15 +2,17 @@
 
 ## 1. Overview
 
-Cookaloor is a cooperative kitchen game in which players move around a kitchen, collect ingredients and tools, prepare food, and submit completed dishes to fulfil recipes.
+Cookaloor is a kitchen game in which players move around a kitchen, collect ingredients and tools, prepare food, and submit completed dishes to fulfil recipes. It supports cooperative and versus modes.
 
 The game is played on a grid-based kitchen layout. Players move around the kitchen and interact with the objects and items around them.
 The grids for the kitchens are found in kitchens.json. Ignore the template kitchen, it should not be a playable kitchen. What each tile means is found in KitchenHashes.js. Kitchens with 111 doors and 222 doors are kitchens for the versus game mode. Kitchen without 111 and 222 doors are kitchens for the cooperative game mode.
 
-The result of an interaction depends on the player's current situation, what they are holding, what is directly in front of them, and whether the relevant object can be used. For how specific interactions work check spacebar priority and controld and interaction markdowns.
+A `333` yellow-door tile is treated as a regular floor tile in the current implementation because no third team exists. It must not change mode eligibility or act as a team door unless third-team support is added later.
 
-The goal is to collect ingredients from dispensers, interact with them by cooking them or chopping them, to make dishes. Dishes are submitted to the submit counter for points. Only dishes that are requested can be submitted, wrong dishes lead to minus points.
-To find all the recipes check the recipes.json. Each recipe also has a difficulty. At the beginning of the game only recipes of difficulty one are chosen, but as the game lasts longer, more and more difficult recipes are picked when selecting recipes.
+The result of an interaction depends on the player's current situation, what they are holding, what is directly in front of them, and whether the relevant object can be used. For specific interactions, check the spacebar priority and controls/interaction documents.
+
+The goal is to collect ingredients from dispensers, interact with them by cooking them or chopping them, to make dishes. Dishes are submitted to the submit counter. Only dishes that are requested can be submitted. Cooperative submissions can gain or lose points; versus recipes determine lives and replacement flow rather than points.
+To find all the recipes check the recipes.json. Each recipe also has a difficulty. At the beginning of the game, only recipes with difficulty 1 are selected. Every 240 seconds (4 minutes), the selectable difficulty phase increases by 1. At each phase, only recipes with the exact current difficulty are selectable. Difficulty stops increasing at 6.
 
 If the context of a specific game element is not clear, check the game files folder to find out.
 
@@ -24,9 +26,13 @@ When using models for the players of the game, use the avatars that players have
 
 Players have individual positions and facing directions. The starting positions of players are found in kitchens.json.
 
-The game has 2 modes. Cooperative, and versus. In cooperative all players belong to the same team. In versus, players belong to different teams.
+The game has exactly 2 modes: cooperative and versus. In cooperative all players belong to the same team. In versus, players belong to different teams. Legacy timed or target-score source modes are not part of the supported implementation.
 
 Recipes and team progress are associated with the relevant team.
+
+In versus mode, players can switch teams while in the lobby. Team assignment is not permanent until the game starts.
+
+At the start of a game, the cooperative mode has 3 active recipes. Versus mode starts each team with 2 active recipes.
 
 ## 3. Movement and Facing
 
@@ -66,6 +72,8 @@ When a player places their carried stack where another stack already exists, the
 The resulting stack depends on the ingredients and tools involved and on the available combination rules.
 
 When ingredients are added to an existing ground stack, any processing progress associated with that ground stack is reset before the combination is completed.
+
+Combining `poop` with a `plate` produces `poop` on a `dirty_plate`. This special dirty-plate combination is retained.
 
 ## 6. Kitchen Tiles
 
@@ -113,6 +121,20 @@ Some tile actions happen immediately, while others require a processing period.
 
 Processing is detailed in the transitions.json
 
+The orphan `rice` / `rice_cooked` transition is not supported: rice and rice-cooked ingredients do not exist in the ingredient catalog and no kitchen dispenses rice.
+
+Source-derived processor durations are:
+
+- Cutting board: 6 seconds per chop.
+- Sink: 4 seconds per clean.
+- Furnace: 11 seconds per automatic cooking transition.
+
+Cutting and washing require placing the stack on the station and remaining
+stationary. Movement pauses manual processing; carried stacks never process.
+Furnaces continue unattended and automatically begin the next transition after
+each successful conversion. A missing processing transition produces `poop`,
+retains the tool and stops. An empty pan alone does not start cooking.
+
 ## 9. Recipes and Submissions
 
 Recipes specify which ingredients are required.
@@ -130,36 +152,56 @@ Having the correct ingredients in a different order is not sufficient.
 When a submission matches a recipe:
 
 - The recipe is completed and removed.
-- The team receives points.
-- The score bonus depends on the remaining time for the recipe.
+- In cooperative mode, the team receives points according to the cooperative score formula.
+- The score is `floor(recipe.points × (1 + 0.5 × (remaining seconds ÷ 120)))`. This gives up to a 50% time bonus.
 - The team's completed-recipe count increases.
-- A replacement recipe is created for a team with the fewest active recipes, normally avoiding the team that just completed one when another team can receive it.
+- In cooperative mode, the same team receives a replacement recipe.
 
 ### Failed Submission
 
 When a submission does not match a recipe:
 
-- The configured penalty is applied.
+- In cooperative mode, a wrong submission subtracts 25 points from the submitting team's score.
+- In versus mode, a wrong submission has no score or life effect.
 - The team's failed-submission count increases.
 
-A dirty plate is produced after either a successful or unsuccessful submission.
+Either a successful or unsuccessful plated submission consumes the submitted
+ground stack and queues a dirty-dish return at the next plate dispenser,
+round-robin. Each dispenser adds one available charge every 10 seconds while its
+return queue is nonempty; existing charges and ground stacks are untouched.
+
+Each plate dispenser starts with one `dirty_plate` and has a finite available
+supply. Place the dirty dish on a sink and remain still for 4 seconds to turn it
+into a clean `plate`. Interrupted washing retains progress, including while
+carried, but cannot advance again until the dish is placed back on a sink.
 
 ## 10. Game Time and Ending Conditions for cooperative
 
 The game tracks time as part of its game state.
 
-Each recipe has a duration. If within the duration it is not submitted, the team gets minus points.
+Each recipe has a duration of 120 seconds (2 minutes). If it is not submitted before the timer reaches zero, the team subtracts 50 points in cooperative mode; in versus mode it expires according to the versus timeout rules.
 
 Scores, completed recipes, failures and other configured conditions contribute to the final outcome.
 
+The cooperative team starts with 3 lives. The team loses 1 life whenever a recipe expires. The game ends when the cooperative team has 0 lives.
+
 The game can be paused by the host. Ordinary players cannot pause the game through the host-only pause control.
 
+Only cooperative games contribute to the Cookaloor high-score table.
 
-## 11. Game Time and Ending Conditions for versue game mode.
 
-Each team has lives. When a team has a recipe time out, they lose a live, and the other team gets a new recipe. When a team completes a recipe at the submit counter, the other team gets a new recipe. The first team to lose all lives loses the game, and the other team is the winner.
+## 11. Game Time and Ending Conditions for versus game mode
+
+Each team has lives. When a team has a recipe time out, that team loses 1 life and the timed-out recipe is transferred to the other team as if the other team had received it through a completed submission. No replacement recipe is added to the expired-team side for that timeout. When a team completes a recipe at the submit counter, the other team receives a new recipe. The first team to lose all lives loses the game, and the other team is the winner.
+
+The transferred recipe starts with a fresh 120-second timer.
+
+Versus recipes are points-neutral: completing or expiring a recipe does not use the cooperative score formula. Lives determine victory.
+Recipe expiration in versus costs 1 life and no points. Wrong submissions in versus cost neither lives nor points. Lives determine victory.
 
 A team starts with 3 lives.
+
+At exactly 5 minutes elapsed, each team gains 1 additional active recipe.
 
 ## 12. Important Interaction Principles
 

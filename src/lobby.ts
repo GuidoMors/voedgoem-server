@@ -456,6 +456,18 @@ export class Lobby extends DurableObject<Env> {
       return;
     }
     if (isDisplaySocket(who)) return;
+    if (message.type === "avatar:update") {
+      if (!state || !who) return;
+      const avatar = parseStoredAvatar(typeof message.avatar === "string" ? message.avatar : JSON.stringify(message.avatar));
+      if (!avatar) return;
+      who.avatar = avatar;
+      ws.serializeAttachment(who);
+      const avatars = (state.avatars ??= {});
+      avatars[who.userId] = avatar;
+      await this.save();
+      this.broadcastAvatars();
+      return;
+    }
     if (message.type === "chat:send") {
       await this.handleChatMessage(ws, who, message.text);
       return;
@@ -571,6 +583,10 @@ export class Lobby extends DurableObject<Env> {
     if (outcome === "volatile") {
       this.broadcastThrottled();
       return;
+    }
+    if (state.game === "cookaloor" && message.type === "start" && outcome === "save") {
+      await this.save();
+      this.broadcast();
     }
     await this.commit();
   }

@@ -20,6 +20,13 @@ const games: StatDef = { key: "games", label: "Games played", format: "number", 
 const winRate: StatDef = { key: "winRate", label: "Win rate", format: "percent", sql: rate("1", "1") };
 
 export const GAME_STATS: Record<string, StatDef[]> = {
+  cookaloor: [
+    games,
+    winRate,
+    { key: "bestScore", label: "Best score", format: "number", sql: `MAX("score")` },
+    { key: "completedRecipes", label: "Recipes completed", format: "number", sql: `SUM("extra")` },
+    { key: "avgScore", label: "Average score", format: "number", sql: `ROUND(AVG("score"))` }
+  ],
   codenames: [
     games,
     winRate,
