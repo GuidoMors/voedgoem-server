@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-04 Plenet merge
+
+- Merged shared globe views and reviewer-controlled true/false questions
+  (server `8d0b8bd`, frontend `86f22aa`).
+- Focused Plenet tests and TypeScript typecheck passed; frontend build and
+  browser interaction checks passed. No deployment or remote migration was performed.
+
 Last documentation review: 2026-12-01. This includes the latest local and
 remote verification performed for the current codebase.
 
