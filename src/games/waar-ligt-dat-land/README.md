@@ -69,6 +69,12 @@ Country IDs must agree with the frontend's map dataset.
   drawing a country, guessing a country, answering true/false, reviewer
   approval/rejection, and advancing after feedback.
   The host may set rounds only in the waiting phase.
+- The active player may send `globeView` throughout play, with finite
+  longitude (-180 to 180), latitude (-85 to 85), and zoom (1 to 100).
+  Send intermediate views as throttled volatile updates and the final idle
+  view with `commit: true` for persistence. Include the latest view in
+  per-viewer snapshots, and initialize older saved lobbies to the default view.
+  Ignore stale or non-active-player updates; display sockets remain read-only.
 - The clue country name is public, but keep the target map ID/geometry and
   true/false answer out of snapshots until their respective reveal/resolution.
   For open-ended questions, only the reviewer receives the answer before

@@ -17,6 +17,58 @@ test("the game is listed as Plenet", () => {
   assert.equal(waarLigtDatLand.perViewer, true);
 });
 
+test("the active player's bounded globe view is shared and persists when committed", () => {
+  const state = waarLigtDatLand.create();
+  const view = { type: "globeView", longitude: 43, latitude: -30, zoom: 2.5 };
+  assert.equal(waarLigtDatLand.handle(state, host, view, context), "ignore");
+  waarLigtDatLand.handle(state, host, { type: "join" }, context);
+  waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+  waarLigtDatLand.handle(state, host, { type: "start" }, context);
+  for (const step of ["draw", "guess", "trivia", "answer", "turnComplete"] as const) {
+    state.step = step;
+    assert.equal(waarLigtDatLand.handle(state, host, view, context), "volatile");
+    const snapshot = waarLigtDatLand.snapshot(state, DISPLAY_VIEWER, new Set([host.userId, guest.userId]));
+    assert.deepEqual(snapshot.globeView, { longitude: 43, latitude: -30, zoom: 2.5 });
+  }
+  assert.equal(waarLigtDatLand.handle(state, guest, { ...view, longitude: 90 }, context), "ignore");
+  assert.equal(waarLigtDatLand.handle(state, { ...guest, userId: DISPLAY_VIEWER }, view, context), "ignore");
+  assert.equal(waarLigtDatLand.handle(state, host, { ...view, commit: true }, context), "save");
+  state.turnIndex++;
+  assert.equal(waarLigtDatLand.handle(state, host, view, context), "ignore");
+  assert.equal(waarLigtDatLand.handle(state, guest, { ...view, longitude: -180, latitude: 85, zoom: 100 }, context), "volatile");
+  assert.deepEqual(state.globeView, { longitude: -180, latitude: 85, zoom: 100 });
+  state.phase = "results";
+  assert.equal(waarLigtDatLand.handle(state, guest, view, context), "ignore");
+});
+
+test("invalid globe updates are rejected without changing the last view", () => {
+  const state = waarLigtDatLand.create();
+  waarLigtDatLand.handle(state, host, { type: "join" }, context);
+  waarLigtDatLand.handle(state, host, { type: "start" }, context);
+  const valid = { type: "globeView", longitude: 0, latitude: 0, zoom: 1 };
+  for (const invalid of [
+    { longitude: NaN }, { longitude: Infinity }, { longitude: 181 }, { longitude: -181 },
+    { latitude: -86 }, { latitude: 86 }, { latitude: "0" },
+    { zoom: 0.99 }, { zoom: 101 }, { zoom: null }, { commit: "true" }
+  ]) {
+    assert.deepEqual(waarLigtDatLand.handle(state, host, { ...valid, ...invalid }, context), { error: "Choose a valid globe view." });
+    assert.deepEqual(state.globeView, { longitude: 0, latitude: 0, zoom: 1 });
+  }
+});
+
+test("old saved matches initialize their globe view without changing existing valid views", () => {
+  const state = waarLigtDatLand.create();
+  Reflect.deleteProperty(state, "globeView");
+  waarLigtDatLand.migrate!(state);
+  assert.deepEqual(state.globeView, { longitude: 0, latitude: 0, zoom: 1 });
+  state.globeView = { longitude: 25, latitude: -10, zoom: 3 };
+  waarLigtDatLand.migrate!(state);
+  assert.deepEqual(state.globeView, { longitude: 25, latitude: -10, zoom: 3 });
+  state.globeView.zoom = Infinity;
+  waarLigtDatLand.migrate!(state);
+  assert.deepEqual(state.globeView, { longitude: 0, latitude: 0, zoom: 1 });
+});
+
 test("English country and trivia translations cover every country and preserve question types", () => {
   assert.deepEqual(Object.keys(COUNTRIES).filter(countryId => !COUNTRY_NAMES_EN[countryId]), []);
   assert.deepEqual(Object.keys(QUESTIONS_EN).sort(), Object.keys(QUESTIONS).sort());
@@ -57,9 +109,14 @@ test("country guess and trivia scoring finish with a private target and a result
     assert.equal(waarLigtDatLand.handle(state, host, { type: "draw" }, context), "save");
 
     const target = state.targetId!;
+    waarLigtDatLand.handle(state, host, { type: "globeView", longitude: 30, latitude: 10, zoom: 2 }, context);
     const snapshot = waarLigtDatLand.snapshot(state, host.userId, new Set([host.userId]));
     assert.equal(snapshot.revealedCountryId, null);
     assert.equal("targetId" in snapshot, false);
+    const display = waarLigtDatLand.snapshot(state, DISPLAY_VIEWER, new Set([host.userId]));
+    assert.deepEqual(display.globeView, { longitude: 30, latitude: 10, zoom: 2 });
+    assert.equal(display.revealedCountryId, null);
+    assert.equal("targetId" in display, false);
 
     const wrongCountry = Object.keys(COUNTRIES).find(countryId => countryId !== target)!;
     assert.equal(waarLigtDatLand.handle(state, host, { type: "guess", countryId: wrongCountry }, context), "save");
@@ -369,6 +426,9 @@ test("a saved true/false answer from the previous review flow is resolved once",
     state.triviaAnswerRevealed = true;
     state.step = "answer";
     const scoreBefore = state.players.host.score;
+    assert.equal(waarLigtDatLand.handle(state, host, { type: "globeView", longitude: 1, latitude: 2, zoom: 3 }, context), "volatile");
+    assert.equal(state.step, "answer");
+    assert.equal(state.players.host.score, scoreBefore);
     assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: false }, context), "save");
     assert.equal(state.step, "turnComplete");
     assert.equal(state.triviaCorrect, true);
