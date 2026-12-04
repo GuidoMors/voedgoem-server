@@ -17,6 +17,49 @@ test("the game is listed as Plenet", () => {
   assert.equal(waarLigtDatLand.perViewer, true);
 });
 
+test("globe view updates are bounded, active-player-only, and shared with every viewer", () => {
+  const state = waarLigtDatLand.create();
+  waarLigtDatLand.handle(state, host, { type: "join" }, context);
+  waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+  Reflect.deleteProperty(state, "globeView");
+  waarLigtDatLand.migrate(state);
+  assert.deepEqual(state.globeView, { longitude: 0, latitude: 0, zoom: 1 });
+  assert.equal(waarLigtDatLand.handle(state, host, {
+    type: "globeView",
+    longitude: 30,
+    latitude: 10,
+    zoom: 2
+  }, context), "ignore");
+  waarLigtDatLand.handle(state, host, { type: "start" }, context);
+  waarLigtDatLand.handle(state, host, { type: "draw" }, context);
+
+  assert.equal(waarLigtDatLand.handle(state, guest, {
+    type: "globeView",
+    longitude: 30,
+    latitude: 10,
+    zoom: 2
+  }, context), "ignore");
+  for (const invalidView of [
+    { longitude: 181, latitude: 10, zoom: 2 },
+    { longitude: 30, latitude: 86, zoom: 2 },
+    { longitude: 30, latitude: 10, zoom: 101 }
+  ]) {
+    const invalid = waarLigtDatLand.handle(state, host, { type: "globeView", ...invalidView }, context);
+    assert.equal(typeof invalid, "object");
+    if (typeof invalid === "object") assert.match(invalid.error, /valid globe view/);
+  }
+
+  const view = { longitude: -120, latitude: 84, zoom: 12 };
+  assert.equal(waarLigtDatLand.handle(state, host, { type: "globeView", ...view }, context), "volatile");
+  for (const viewerId of [host.userId, guest.userId, "spectator", DISPLAY_VIEWER]) {
+    assert.deepEqual(
+      waarLigtDatLand.snapshot(state, viewerId, new Set([host.userId, guest.userId])).globeView,
+      view
+    );
+  }
+  assert.equal(waarLigtDatLand.handle(state, host, { type: "globeView", ...view, commit: true }, context), "save");
+});
+
 test("English country and trivia translations cover every country and preserve question types", () => {
   assert.deepEqual(Object.keys(COUNTRIES).filter(countryId => !COUNTRY_NAMES_EN[countryId]), []);
   assert.deepEqual(Object.keys(QUESTIONS_EN).sort(), Object.keys(QUESTIONS).sort());

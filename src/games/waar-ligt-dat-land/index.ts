@@ -7,6 +7,12 @@ import { QUESTIONS } from "./questions";
 
 type Step = "draw" | "guess" | "trivia" | "answer" | "turnComplete";
 
+interface GlobeView {
+  longitude: number;
+  latitude: number;
+  zoom: number;
+}
+
 interface Player {
   id: string;
   username: string;
@@ -43,6 +49,7 @@ interface WorldState {
   nextOrder: number;
   players: Record<string, Player>;
   turnIndex: number;
+  globeView: GlobeView;
   deck: string[];
   targetId: string | null;
   wrongGuesses: string[];
@@ -59,6 +66,7 @@ interface WorldState {
 const COUNTRY_IDS = Object.keys(COUNTRIES);
 const MAX_PLAYERS = 8;
 const MAX_ROUNDS = 50;
+const DEFAULT_GLOBE_VIEW: GlobeView = { longitude: 0, latitude: 0, zoom: 1 };
 const CATEGORY_NAMES = [
   "Taal & Schrift",
   "Muziek & Dans",
@@ -236,8 +244,24 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     maxPlayers: MAX_PLAYERS
   },
   perViewer: true,
+  volatileMs: 50,
 
   migrate(state) {
+    const view = state.globeView;
+    if (
+      !view
+      || !Number.isFinite(view.longitude)
+      || view.longitude < -180
+      || view.longitude > 180
+      || !Number.isFinite(view.latitude)
+      || view.latitude < -85
+      || view.latitude > 85
+      || !Number.isFinite(view.zoom)
+      || view.zoom < 1
+      || view.zoom > 100
+    ) {
+      state.globeView = { ...DEFAULT_GLOBE_VIEW };
+    }
     if (state.phase === "playing" && state.step === "trivia" && state.trivia && !state.trivia.trueFalse) {
       state.step = "answer";
     }
@@ -274,6 +298,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     nextOrder: 0,
     players: {},
     turnIndex: 0,
+    globeView: { ...DEFAULT_GLOBE_VIEW },
     deck: [],
     targetId: null,
     wrongGuesses: [],
@@ -327,6 +352,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         state.phase = "playing";
         state.step = "draw";
         state.turnIndex = 0;
+        state.globeView = { ...DEFAULT_GLOBE_VIEW };
         state.deck = shuffled(COUNTRY_IDS);
         state.recorded = false;
         for (const item of Object.values(state.players)) {
@@ -346,6 +372,30 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         current.guesses++;
         state.step = "guess";
         return "save";
+      }
+      case "globeView": {
+        const current = activePlayer(state);
+        if (state.phase !== "playing" || state.step !== "guess" || current?.id !== actor.userId) return "ignore";
+        const { longitude, latitude, zoom } = message;
+        if (
+          typeof longitude !== "number"
+          || !Number.isFinite(longitude)
+          || longitude < -180
+          || longitude > 180
+          || typeof latitude !== "number"
+          || !Number.isFinite(latitude)
+          || latitude < -85
+          || latitude > 85
+          || typeof zoom !== "number"
+          || !Number.isFinite(zoom)
+          || zoom < 1
+          || zoom > 100
+          || (message.commit !== undefined && typeof message.commit !== "boolean")
+        ) {
+          return { error: "Choose a valid globe view." };
+        }
+        state.globeView = { longitude, latitude, zoom };
+        return message.commit === true ? "save" : "volatile";
       }
       case "guess": {
         const current = activePlayer(state);
@@ -505,6 +555,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
       round: state.phase === "playing" && players.length ? Math.floor(state.turnIndex / players.length) + 1 : 0,
       turn: state.turnIndex,
       activePlayerId: state.phase === "playing" ? currentPlayer?.id ?? null : null,
+      globeView: state.globeView,
       reviewerId,
       players,
       countries: Object.entries(COUNTRIES).map(([id, country]) => ({

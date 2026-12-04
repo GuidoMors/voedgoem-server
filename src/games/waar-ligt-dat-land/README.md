@@ -92,6 +92,12 @@ Country IDs must agree with the frontend's map dataset.
   https://www.naturalearthdata.com/); the HTML's supplied fallback points are
   used for tiny countries without a polygon. Test distance rounding and
   boundary behavior.
+- During the guessing step, only the active participant may send bounded
+  `globeView` updates (longitude, latitude, and zoom). Broadcast intermediate
+  camera updates as volatile snapshots and persist a settled view; snapshots
+  expose the same camera to players, spectators, and display viewers. The
+  frontend renders this camera read-only for everyone except the active player.
+  Validate longitude (-180..180), latitude (-85..85), and zoom (1..100).
 
 ## Results, statistics, and test bots
 
@@ -130,6 +136,8 @@ Add focused tests for:
 - Snapshot privacy before and after country/answer reveal for players,
   spectators, display viewers, and bots. Before an open-question judgment, only
   its reviewer receives the answer; after judgment, all viewers receive it.
+- Globe-view authorization, coordinate bounds, volatile updates, and shared
+  snapshots during the guessing step.
 - Bot seating, manual actions, removal/disconnect, and turn-control flows.
   Verify that Autopilot remains unsupported and does not change game state.
 
