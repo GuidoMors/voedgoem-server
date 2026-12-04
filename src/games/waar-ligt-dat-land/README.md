@@ -101,6 +101,9 @@ Country IDs must agree with the frontend's map dataset.
   https://www.naturalearthdata.com/); the HTML's supplied fallback points are
   used for tiny countries without a polygon. Test distance rounding and
   boundary behavior.
+- Snapshots expose the shared camera to players, spectators, and display
+  viewers. The frontend renders it read-only for everyone except the active
+  player.
 
 ## Results, statistics, and test bots
 
@@ -140,6 +143,8 @@ Add focused tests for:
 - Snapshot privacy before and after country/answer reveal for players,
   spectators, display viewers, and bots. Before either kind of judgment, only
   its reviewer receives the answer; after judgment, all viewers receive it.
+- Globe-view authorization, coordinate bounds, volatile updates, and shared
+  snapshots throughout play.
 - Bot seating, manual actions, removal/disconnect, and turn-control flows.
   Verify that Autopilot remains unsupported and does not change game state.
 
