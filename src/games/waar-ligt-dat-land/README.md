@@ -26,16 +26,18 @@ sibling frontend guide at
   and open-ended questions. If a country has no question of the selected type,
   generate a geography question using its centre coordinate so both formats
   remain available for the game.
-- Check true/false answers immediately on the server and award 1 point only
-  for the correct choice; these answers do not need another player's review.
-  For open-ended questions, a correct country guess immediately shows the
-  question to the active player and the answer to the next connected reviewer
-  in turn order, selected from the lobby's live connections. The active player
-  answers aloud; the reviewer may approve or reject it. Only that reviewer may
-  grade, and award 1 point to the active player only when approved. After
-  grading, reveal the answer to all viewers, including display spectators. If
-  no other player is connected, the active player reviews their own answer.
-  Do not allow grading before review or changing the result after grading.
+- For true/false questions, the active player answers aloud and the next
+  connected reviewer sees the correct answer and its explanation, then records
+  whether the player said True or False. Award 1 point only if that response
+  matches the answer key. For open-ended questions, a correct country guess
+  immediately shows the question to the active player and the answer to the
+  next connected reviewer in turn order, selected from the lobby's live
+  connections. The active player answers aloud; the reviewer may approve or
+  reject it. Only that reviewer may grade, and award 1 point to the active
+  player only when approved. After either kind of review, reveal the answer to
+  all viewers, including display spectators. If no other player is connected,
+  the active player reviews their own answer. Do not allow grading by
+  non-reviewers or changing the result after grading.
 - After feedback, advance to the next participant/turn. After the final turn,
   finish the game. Highest score wins; all players tied for highest score are
   winners.
@@ -47,7 +49,7 @@ Keep question data and answer keys server-side. The Dutch question bank is in
 `questions.ts`; `questions-en.ts` contains the English questions and answers
 for all 195 countries, keyed by the same six categories. Each entry contains
 the question, a simple answer, and an explanation. Snapshots must withhold both
-answer and explanation from non-reviewers until an open question is graded.
+answer and explanation from non-reviewers until the reviewer has graded.
 Review both banks for
 accuracy before release. Admin edits are stored in D1 and loaded when a match
 starts; they change the question and explanation only, not the answer key.
@@ -66,8 +68,9 @@ Country IDs must agree with the frontend's map dataset.
   feedback, and finished. Use an explicit phase and turn index; reject actions
   that are invalid for the phase or actor.
 - Define typed, bounded actions for joining/leaving a seat, host options/start,
-  drawing a country, guessing a country, answering true/false, reviewer
-  approval/rejection, and advancing after feedback.
+  drawing a country, guessing a country, recording a spoken true/false answer
+  as the reviewer, reviewer approval/rejection for open questions, and
+  advancing after feedback.
   The host may set rounds only in the waiting phase.
 - The active player may send `globeView` throughout play, with finite
   longitude (-180 to 180), latitude (-85 to 85), and zoom (1 to 100).
@@ -77,7 +80,7 @@ Country IDs must agree with the frontend's map dataset.
   Ignore stale or non-active-player updates; display sockets remain read-only.
 - The clue country name is public, but keep the target map ID/geometry and
   true/false answer out of snapshots until their respective reveal/resolution.
-  For open-ended questions, only the reviewer receives the answer before
+  For both question types, only the reviewer receives the answer before
   grading; after judgment, all viewers may see it. Set `perViewer` for this
   viewer-specific snapshot and test spectator, active participant, reviewer,
   other participant, display viewer, and bot views.
@@ -111,14 +114,15 @@ Country IDs must agree with the frontend's map dataset.
   participant, disconnect, capacity, and snapshot rules as human players.
 - Manual bot control is supported through the normal game actions. Add the
   frontend `getTurnBotId` behavior so an admin can control a bot on its turn;
-  map guesses, trivia answers, and open-answer reviews must pass the same
+  map guesses, trivia answers, and reviews must pass the same
   membership and phase validation as human actions.
-- Open-ended questions require another connected participant to review the
-  answer unless the active participant is alone. This does not support meaningful
-  knowledge-based Autopilot. For the initial version, implement no automatic
-  bot moves (`botMove()` returns `null`) and explicitly communicate that
-  Autopilot is unsupported. Revisit only if a fair, clearly defined bot policy
-  is designed; never let automated moves bypass normal validation.
+- True/false and open-ended questions require a connected player to review
+  them; if the active participant is alone, they review their own answer. This
+  does not support meaningful knowledge-based Autopilot. For the initial
+  version, implement no automatic bot moves (`botMove()` returns `null`) and
+  explicitly communicate that Autopilot is unsupported. Revisit only if a fair,
+  clearly defined bot policy is designed; never let automated moves bypass
+  normal validation.
 
 ## Tests
 
@@ -129,12 +133,12 @@ Add focused tests for:
 - Spectators versus seated participants, disconnect/reconnect, and turn order.
 - Draw/deck exhaustion and reshuffle, valid/invalid country IDs, duplicate
   guesses, 3/2/1 location scoring, and a miss after three attempts.
-- Balanced true/false/open-question selection, immediate reviewer answer
-  visibility, next-player review authorization, exactly-once trivia scoring,
-  and attempts to grade in the wrong phase.
+- Balanced true/false/open-question selection, reviewer answer visibility,
+  next-player review authorization, exactly-once trivia scoring, and attempts
+  to grade before a response or in the wrong phase.
 - Turn/round completion, ties, final results, and bot-result exclusion.
 - Snapshot privacy before and after country/answer reveal for players,
-  spectators, display viewers, and bots. Before an open-question judgment, only
+  spectators, display viewers, and bots. Before either kind of judgment, only
   its reviewer receives the answer; after judgment, all viewers receive it.
 - Bot seating, manual actions, removal/disconnect, and turn-control flows.
   Verify that Autopilot remains unsupported and does not change game state.

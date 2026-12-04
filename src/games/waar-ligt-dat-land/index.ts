@@ -58,6 +58,7 @@ interface WorldState {
   triviaAnswerRevealed: boolean;
   triviaResponse: boolean | null;
   triviaCorrect: boolean | null;
+  trueFalseReviewPending: boolean;
   questionOverrides?: QuestionOverrides;
   turnMessage: string;
   recorded: boolean;
@@ -116,6 +117,7 @@ function resetTurn(state: WorldState) {
   state.triviaAnswerRevealed = false;
   state.triviaResponse = null;
   state.triviaCorrect = null;
+  state.trueFalseReviewPending = false;
   state.turnMessage = "";
 }
 
@@ -221,6 +223,7 @@ function resolveLegacyTrueFalseAnswer(state: WorldState): boolean {
     state.phase !== "playing"
     || state.step !== "answer"
     || !state.trivia?.trueFalse
+    || state.trueFalseReviewPending
     || typeof state.triviaResponse !== "boolean"
     || !current
   ) return false;
@@ -253,8 +256,15 @@ export const waarLigtDatLand: GameModule<WorldState> = {
       || !Number.isFinite(view.zoom) || view.zoom < 1 || view.zoom > 100) {
       state.globeView = { ...DEFAULT_GLOBE_VIEW };
     }
-    if (state.phase === "playing" && state.step === "trivia" && state.trivia && !state.trivia.trueFalse) {
+    state.trueFalseReviewPending ??= false;
+    if (state.phase === "playing" && state.step === "trivia" && state.trivia) {
       state.step = "answer";
+      if (state.trivia.trueFalse) state.trueFalseReviewPending = true;
+    }
+    if (state.phase === "playing" && state.step === "answer" && state.trivia?.trueFalse && state.trueFalseReviewPending) {
+      state.triviaResponse = null;
+      state.triviaCorrect = null;
+      state.triviaAnswerRevealed = false;
     }
   },
 
@@ -298,6 +308,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     triviaAnswerRevealed: false,
     triviaResponse: null,
     triviaCorrect: null,
+    trueFalseReviewPending: false,
     turnMessage: "",
     recorded: false
   }),
@@ -386,7 +397,8 @@ export const waarLigtDatLand: GameModule<WorldState> = {
           current.score += 3 - state.wrongGuesses.length;
           current.countriesFound++;
           state.trivia = makeQuestion(state, countryId);
-          state.step = state.trivia.trueFalse ? "trivia" : "answer";
+          state.step = "answer";
+          state.trueFalseReviewPending = state.trivia.trueFalse;
           state.turnMessage = `Correct! +${3 - state.wrongGuesses.length} points.`;
         } else {
           state.wrongGuesses.push(countryId);
@@ -404,36 +416,30 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         }
         return "save";
       }
-      case "answer": {
-        const current = activePlayer(state);
-        if (state.phase !== "playing" || state.step !== "trivia" || current?.id !== actor.userId || !state.trivia?.trueFalse) return "ignore";
-        if (typeof message.correct !== "boolean") return { error: "Choose True or False." };
-        const correct = message.correct === state.trivia.answer.startsWith("Waar");
-        if (correct) {
-          current.score++;
-          current.correctTrivia++;
-        }
-        state.triviaResponse = message.correct;
-        state.triviaCorrect = correct;
-        state.triviaAnswerRevealed = true;
-        state.step = "turnComplete";
-        state.turnMessage = correct ? "Correct! +1 point." : `Not quite. ${state.trivia.answer}.`;
-        return "save";
-      }
       case "grade": {
         const reviewer = reviewerPlayer(state, new Set(context.connected.keys()));
         if (state.phase !== "playing" || state.step !== "answer" || reviewer?.id !== actor.userId || !state.trivia) return "ignore";
-        if (typeof message.correct !== "boolean") return { error: "Choose whether your answer was correct." };
-        if (message.correct) {
+        if (state.trivia.trueFalse && !state.trueFalseReviewPending) return "ignore";
+        if (typeof message.correct !== "boolean") {
+          return { error: state.trivia.trueFalse ? "Choose True or False." : "Choose whether your answer was correct." };
+        }
+        const correct = state.trivia.trueFalse
+          ? message.correct === state.trivia.answer.startsWith("Waar")
+          : message.correct;
+        if (state.trivia.trueFalse) state.triviaResponse = message.correct;
+        if (correct) {
           const current = activePlayer(state);
           if (!current) return "ignore";
           current.score++;
           current.correctTrivia++;
         }
-        state.triviaCorrect = message.correct;
+        state.triviaCorrect = correct;
         state.triviaAnswerRevealed = true;
+        state.trueFalseReviewPending = false;
         state.step = "turnComplete";
-        state.turnMessage = message.correct ? "Approved! +1 point." : "The answer was not approved.";
+        state.turnMessage = state.trivia.trueFalse
+          ? correct ? "Correct! +1 point." : `Not quite. ${state.trivia.answer}.`
+          : correct ? "Approved! +1 point." : "The answer was not approved.";
         return "save";
       }
       case "revealAnswer":
@@ -518,7 +524,9 @@ export const waarLigtDatLand: GameModule<WorldState> = {
     }));
     const currentPlayer = players.length ? players[state.turnIndex % players.length] : null;
     const targetRevealed = state.step === "trivia" || state.step === "answer" || state.step === "turnComplete";
-    const reviewerId = state.step === "answer" && state.trivia && !state.trivia.trueFalse
+    const reviewerId = state.step === "answer" && state.trivia && (
+      !state.trivia.trueFalse || state.trueFalseReviewPending
+    )
       ? reviewerPlayer(state, connected)?.id ?? null
       : null;
     const answerVisible = state.step === "turnComplete"
