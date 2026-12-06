@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-06 Impasta refinement session close
+
+- Merged server `a753eaf` and frontend `4727569` to `main`: automatic wins,
+  ban attribution and item drops, tray stacking, black floor and kitchen refinements.
+- All 646 server and 68 frontend tests passed; both production builds passed.
+- Live API version `f578475a-4118-4f8a-9284-0aa64815b5cb` and frontend version
+  `b1d4a5a8-a587-4596-a642-ec41084cb718` were verified before close.
+  No additional deployment or remote migration was performed during close.
+
 ## 2026-12-06 Impasta and favored words release
 
 - Merged server `f65eddc` and frontend `29f8383` to `main`; applied production
