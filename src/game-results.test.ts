@@ -77,3 +77,27 @@ test("duplicate result delivery is protected by resultId and userId", async () =
   assert.equal(boundValues[0], "tetris:test-lobby:1");
   assert.equal(boundValues[2], "user-1");
 });
+
+test("cooperative records are persisted with results and retried even when no players remain", async () => {
+  const record = { kitchenId: "map-1", score: 100, players: [{ id: "user-1", username: "Ada" }] };
+  const pending = pendingResult({ game: "cookaloor", players: [], cookaloorHighScore: record });
+  let statements: { sql: string; values: unknown[] }[] = [];
+  let fail = true;
+  const db = {
+    prepare: (sql: string) => ({ bind: (...values: unknown[]) => ({ sql, values }) }),
+    batch: async (batch: typeof statements) => {
+      statements = batch;
+      if (fail) throw new Error("temporary D1 failure");
+      return [];
+    }
+  } as unknown as D1Database;
+  const first = await flushPendingGameResults(db, [pending], 1_000);
+  assert.equal(first.pending.length, 1);
+  assert.deepEqual(first.pending[0].cookaloorHighScore, record);
+  assert.equal(statements.length, 1);
+  assert.match(statements[0].sql, /excluded\."score" > "cookaloorHighScores"\."score"/);
+  assert.deepEqual(statements[0].values, ["map-1", 100, JSON.stringify(record.players)]);
+  fail = false;
+  const retry = await flushPendingGameResults(db, first.pending, first.pending[0].nextAttemptAt);
+  assert.deepEqual(retry.pending, []);
+});

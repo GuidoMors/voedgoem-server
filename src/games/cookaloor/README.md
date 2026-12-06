@@ -137,6 +137,14 @@ Tile codes:
   normal collisions, then resumes any still-held movement. Snapshots expose the
   remaining ticks for all viewers, and existing players migrate without a slip.
 
+## Cooperative high scores
+
+- Each cooperative kitchen has a global high score, recorded when a round ends
+  normally and shown with the starting human team in the lobby Game tab.
+  Bot-assisted rounds, aborted rounds and older in-progress rounds without a
+  starting roster are ineligible. Ties retain the earlier record.
+  Apply migration `0017_cookaloor_highscores.sql` before deploying this server.
+
 ## Dish supply and returns
 
 - Each plate dispenser starts with one `dirty_plate`, configured in `tiles.json`.

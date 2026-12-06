@@ -73,6 +73,7 @@ interface CookaloorState {
   players: Record<string, CookPlayer>;
   order: string[];
   seats: string[];
+  highScorePlayers: { id: string; username: string }[] | null;
   items: GroundItem[];
   itemSequence: number;
   submissionSequence: number;
@@ -696,6 +697,9 @@ function checkWin(state: CookaloorState) {
 }
 
 function startGame(state: CookaloorState) {
+  state.highScorePlayers = state.mode === "cooperative"
+    ? state.order.map(id => ({ id, username: state.players[id].username }))
+    : null;
   state.phase = "playing";
   state.elapsed = 0;
   state.elapsedTicks = 0;
@@ -773,6 +777,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     players: {},
     order: [],
     seats: [],
+    highScorePlayers: null,
     items: [],
     itemSequence: 0,
     submissionSequence: 0,
@@ -801,6 +806,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     log: []
   }),
   migrate(state) {
+    state.highScorePlayers ??= null;
     state.dispensers ??= [];
     state.items ??= [];
     state.itemSequence ??= 0;
@@ -928,6 +934,10 @@ export const cookaloor: GameModule<CookaloorState> = {
       };
     }
     return {
+      ...(state.mode === "cooperative" && state.highScorePlayers?.length &&
+        state.highScorePlayers.every(player => !player.id.startsWith("bot-"))
+        ? { cookaloorHighScore: { kitchenId: state.kitchenId, score: state.scores[1], players: state.highScorePlayers } }
+        : {}),
       players: state.seats
         .filter(id => !id.startsWith("bot-"))
         .map(id => {

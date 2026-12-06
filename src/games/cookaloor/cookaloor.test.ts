@@ -911,7 +911,15 @@ test("finished matches persist before hibernation and can return durably to the 
       assert.equal(cookaloor.tick(state), "save", "the terminal tick must commit, not only broadcast");
       assert.equal(state.phase, "results");
       assert.equal(cookaloor.tickMs!(state), null);
-      assert.ok(cookaloor.takeResult!(state));
+      const result = cookaloor.takeResult!(state);
+      assert.ok(result);
+      if (mode === "cooperative") {
+        assert.deepEqual(result.cookaloorHighScore, {
+          kitchenId: state.kitchenId, score: state.scores[1], players: [{ id: "u1", username: "Ada" }]
+        });
+      } else {
+        assert.equal(result.cookaloorHighScore, undefined);
+      }
       const restored = structuredClone(state);
       cookaloor.migrate(restored);
       assert.equal(cookaloor.takeResult!(restored), null, "reloading must not record the result twice");
@@ -927,6 +935,43 @@ test("finished matches persist before hibernation and can return durably to the 
       assert.deepEqual(lobby.seats, [cook.userId]);
     });
   }
+});
+
+test("cooperative high scores retain the starting humans and exclude bot-assisted and legacy rounds", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "seat" });
+  cookaloor.handle(state, { userId: "u2", username: "Bea", isHost: false }, { type: "seat" });
+  startPlaying(state);
+  state.scores[1] = 1234;
+  cookaloor.kick!(state, "u2");
+  state.phase = "results";
+  assert.deepEqual(cookaloor.takeResult!(state)?.cookaloorHighScore, {
+    kitchenId: state.kitchenId, score: 1234,
+    players: [{ id: "u1", username: "Ada" }, { id: "u2", username: "Bea" }]
+  });
+
+  const bots = cookaloor.create();
+  cookaloor.handle(bots, cook, { type: "seat" });
+  cookaloor.handle(bots, { userId: "bot-1", username: "Bot", isHost: false }, { type: "seat" });
+  startPlaying(bots);
+  cookaloor.kick!(bots, "bot-1");
+  bots.phase = "results";
+  assert.equal(cookaloor.takeResult!(bots)?.cookaloorHighScore, undefined);
+
+  const legacy = cookaloor.create();
+  cookaloor.handle(legacy, cook, { type: "seat" });
+  startPlaying(legacy);
+  Reflect.deleteProperty(legacy, "highScorePlayers");
+  cookaloor.migrate(legacy);
+  legacy.phase = "results";
+  assert.equal(cookaloor.takeResult!(legacy)?.cookaloorHighScore, undefined);
+
+  const versus = cookaloor.create();
+  cookaloor.handle(versus, cook, { type: "setMode", mode: "versus" });
+  cookaloor.handle(versus, cook, { type: "seat" });
+  startPlaying(versus);
+  versus.phase = "results";
+  assert.equal(cookaloor.takeResult!(versus)?.cookaloorHighScore, undefined);
 });
 
 test("Cookaloor movement advances continuously instead of jumping one tile", () => {
