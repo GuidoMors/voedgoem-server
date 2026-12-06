@@ -1,0 +1,61 @@
+{
+  "category": "british_slang",
+  "question": "Name a British word that would make a Brit giggle.",
+  "pre_sentence": "muttering the word",
+  "words": [
+    {
+      "word": "bollocks",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "bonkers",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "cheeky",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "daft",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "gob",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "gobsmacked",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "pig",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "pissed",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "selfie",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

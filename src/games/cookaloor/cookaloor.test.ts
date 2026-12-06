@@ -3,9 +3,78 @@ import test from "node:test";
 import { cookaloor } from "./index";
 import { readFileSync } from "node:fs";
 import { COOKALOOR_TRANSITIONS } from "./data.generated";
+import { COOKALOOR_RECIPES } from "./recipes";
+import { buildKitchen, COOKALOOR_KITCHENS } from "./kitchens";
+import { IMPASTA_LAYOUT } from "./kitchen-layouts";
 import { applyCombinations } from "./transitions";
 
 const cook = { userId: "u1", username: "Ada", isHost: true };
+
+test("all Cookaloor modes select recipes from the editable recipe list", () => {
+  const names = COOKALOOR_RECIPES.map(recipe => recipe.name);
+  try {
+    COOKALOOR_RECIPES.forEach(recipe => { recipe.name = `Editable: ${recipe.name}`; });
+    for (const mode of ["cooperative", "versus"] as const) {
+      const state = cookaloor.create();
+      cookaloor.handle(state, cook, { type: "setMode", mode });
+      cookaloor.handle(state, cook, { type: "seat" });
+      assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+      assert.ok(state.recipes.length > 0);
+      assert.ok(state.recipes.every(recipe => recipe.name.startsWith("Editable: ")));
+    }
+    const impasta = impastaGame(12);
+    assert.equal(impasta.recipes.length, 7);
+    assert.ok(impasta.recipes.every(recipe => recipe.name.startsWith("Editable: ")));
+  } finally {
+    COOKALOOR_RECIPES.forEach((recipe, index) => { recipe.name = names[index]; });
+  }
+});
+
+test("editable kitchen codes preserve tiles, starting positions and preplaced items", () => {
+  const kitchen = buildKitchen({
+    id: 1, name: "Test", teamsize: 2,
+    grid: [["XXX", "XpX", "fur", "111", "222"], ["   ", " 0 ", " a ", "cut", "platedispenser1"]]
+  });
+  assert.deepEqual(kitchen.grid, [
+    ["table1", "table1", "furnace1", "floorred", "floorblue"],
+    ["floor1", "floor1", "floor1", "cuttingboard1", "platedispenser1"]
+  ]);
+  assert.deepEqual(kitchen.starts, [{ x: 1, y: 1, team: 1 }, { x: 2, y: 1, team: 2 }]);
+  assert.deepEqual(kitchen.preplaced, [
+    { x: 1, y: 0, ingredients: [], tool: "plate", progress: 0, progressType: "" },
+    { x: 2, y: 0, ingredients: [], tool: "pan", progress: 0, progressType: "" }
+  ]);
+  assert.throws(() => buildKitchen({ id: 1, name: "Test", teamsize: 1, grid: [["oops"]] }), /Unknown kitchen tile/);
+  assert.throws(() => buildKitchen({ id: 1, name: "Test", teamsize: 1, grid: [["constructor"]] }), /Unknown kitchen tile/);
+});
+
+test("editable Impasta tray markers activate in numeric order and start with plates", () => {
+  const layout = { id: 1, name: "Test", teamsize: 1, grid: [["t02", "   ", "t01", "bnb", "bel", "fur"]] };
+  const kitchen = buildKitchen(layout, 1);
+  assert.deepEqual(kitchen.grid, [["table1", "floor1", "servingtray", "banbutton", "bell", "furnace1"]]);
+  assert.deepEqual(kitchen.starts, [{ x: 1, y: 0, team: 1 }]);
+  assert.deepEqual(kitchen.preplaced, [
+    { x: 5, y: 0, ingredients: [], tool: "pan", progress: 0, progressType: "" },
+    { x: 2, y: 0, ingredients: [], tool: "plate", progress: 0, progressType: "" }
+  ]);
+  assert.throws(() => buildKitchen(layout, 3), /not have enough tray locations/);
+  assert.throws(() => buildKitchen({ ...layout, grid: [["t01", "t01"]] }, 1), /duplicate tray/);
+});
+
+test("legacy Impasta meals migrate to the ordered tray locations", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
+  state.trayMeals = [
+    { id: 1, ownerId: "u1", x: 0, y: 0, ingredients: [], tool: "plate" },
+    { id: 2, ownerId: "u2", x: 0, y: 0, ingredients: [], tool: "plate" }
+  ];
+  for (const meal of state.trayMeals) {
+    Reflect.deleteProperty(meal, "x");
+    Reflect.deleteProperty(meal, "y");
+  }
+  cookaloor.migrate!(state);
+  assert.deepEqual(state.trayMeals.map(({ x, y }) => ({ x, y })), [{ x: 9, y: 8 }, { x: 10, y: 8 }]);
+});
 
 function choppingGame(ingredient = "tomato") {
   const state = cookaloor.create();
@@ -31,6 +100,48 @@ function startPlaying(state: ReturnType<typeof cookaloor.create>) {
   cookaloor.handle(state, cook, { type: "start" });
   state.countdownEndsAt = Date.now();
   cookaloor.tick(state);
+}
+
+function impastaGame(count = 3) {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
+  for (let index = 0; index < count; index++) {
+    const id = `u${index + 1}`;
+    cookaloor.handle(state, {
+      userId: id,
+      username: index === 0 ? cook.username : `Chef ${index + 1}`,
+      isHost: index === 0
+    }, { type: "seat" });
+  }
+  cookaloor.handle(state, cook, { type: "start" });
+  state.countdownEndsAt = Date.now();
+  cookaloor.tick(state);
+  return state;
+}
+
+function faceImpastaTile(state: ReturnType<typeof cookaloor.create>, playerId: string, tile: string) {
+  const grid = cookaloor.snapshot(state, playerId, new Set()).grid;
+  const station = grid.flatMap((row, y) => row.map((name, x) => ({ name, x, y })))
+    .find(point => point.name === tile);
+  assert.ok(station, `the Impasta kitchen needs a ${tile} tile`);
+  const approach = [
+    { x: station.x, y: station.y + 1, direction: "up" },
+    { x: station.x, y: station.y - 1, direction: "down" },
+    { x: station.x + 1, y: station.y, direction: "left" },
+    { x: station.x - 1, y: station.y, direction: "right" },
+    { x: station.x - 1, y: station.y - 1, direction: "down-right" },
+    { x: station.x + 1, y: station.y - 1, direction: "down-left" },
+    { x: station.x - 1, y: station.y + 1, direction: "up-right" },
+    { x: station.x + 1, y: station.y + 1, direction: "up-left" }
+  ].find(point => grid[point.y]?.[point.x] === "floor1");
+  assert.ok(approach, `${tile} must be accessible`);
+  Object.assign(state.players[playerId], approach);
+}
+
+function impastaTrayPositions(state: ReturnType<typeof cookaloor.create>) {
+  return cookaloor.snapshot(state, cook.userId, new Set()).grid.flatMap((row, y) =>
+    row.flatMap((tile, x) => tile === "servingtray" ? [{ x, y }] : [])
+  );
 }
 
 function faceTile(state: ReturnType<typeof cookaloor.create>, x: number, y: number) {
@@ -83,6 +194,357 @@ test("Cookaloor versus starts two teams and two recipes per team", () => {
   assert.equal(state.recipes.filter(recipe => recipe.team === 2).length, 2);
   assert.equal(state.lives[1], 3);
   assert.equal(state.lives[2], 3);
+});
+
+test("cooperative kitchen choices exclude every map with team gates", () => {
+  const teamGateMaps = Object.entries(COOKALOOR_KITCHENS)
+    .filter(([, kitchen]) => kitchen.grid.some(row => row.some(tile =>
+      tile === "floorred" || tile === "floorblue" || tile === "flooryellow"
+    )))
+    .map(([id]) => id);
+  assert.ok(teamGateMaps.length > 0);
+
+  const state = cookaloor.create();
+  const cooperative = cookaloor.snapshot(state, cook.userId, new Set()).kitchens.map(kitchen => kitchen.id);
+  assert.ok(teamGateMaps.every(id => !cooperative.includes(id)));
+
+  cookaloor.handle(state, cook, { type: "setMode", mode: "versus" });
+  const versus = cookaloor.snapshot(state, cook.userId, new Set()).kitchens.map(kitchen => kitchen.id);
+  assert.ok(teamGateMaps.every(id => versus.includes(id)));
+});
+
+test("Impasta shares at most seven recipes and scales their actual difficulty up to six", () => {
+  for (let players = 3; players <= 12; players++) {
+    const state = impastaGame(players);
+    const expectedImposters = players < 6 ? 1 : players < 9 ? 2 : 3;
+    assert.equal(Object.values(state.players).filter(player => player.impastaRole === "imposter").length, expectedImposters);
+    assert.equal(state.recipes.length, Math.min(players, 7));
+    const difficulties = state.recipes.map(recipe => recipe.difficulty);
+    assert.equal(difficulties.filter(value => value === 6).length, Math.max(0, players - 5));
+    for (const recipe of state.recipes) {
+      assert.ok(COOKALOOR_RECIPES.some(definition =>
+        definition.name === recipe.name && definition.difficulty === recipe.difficulty &&
+        JSON.stringify(definition.ingredients) === JSON.stringify(recipe.ingredients)
+      ), "upgraded recipes must actually contain the ingredients of a recipe at that difficulty");
+    }
+    if (players <= 7) {
+      assert.deepEqual([...difficulties].sort((a, b) => a - b),
+        Array.from({ length: players }, (_, index) => Math.min(index + 1, 6)));
+    }
+    const levelSixRecipes = state.recipes.filter(recipe => recipe.difficulty === 6);
+    assert.equal(new Set(levelSixRecipes.map(recipe => recipe.name)).size,
+      Math.min(levelSixRecipes.length, COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === 6).length));
+    for (const viewerId of state.order) {
+      const snapshot = cookaloor.snapshot(state, viewerId, new Set(state.order));
+      assert.deepEqual(snapshot.recipes, state.recipes);
+      assert.equal(snapshot.players.find(player => player.id === viewerId)?.isImposter,
+        state.players[viewerId].impastaRole === "imposter");
+      assert.ok(snapshot.players.filter(player => player.id !== viewerId).every(player => player.isImposter === null));
+    }
+    const spectator = cookaloor.snapshot(state, "spectator", new Set(state.order));
+    assert.deepEqual(spectator.recipes, state.recipes);
+    assert.ok(spectator.players.every(player => player.isImposter === null));
+  }
+});
+
+test("Impasta requires three chefs and supports up to twelve", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
+  cookaloor.handle(state, cook, { type: "seat" });
+  cookaloor.handle(state, { userId: "u2", username: "Chef 2", isHost: false }, { type: "seat" });
+  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "Impasta needs at least 3 chefs." });
+  for (let index = 3; index <= 12; index++) {
+    cookaloor.handle(state, { userId: `u${index}`, username: `Chef ${index}`, isHost: false }, { type: "seat" });
+  }
+  assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).maxPlayers, 12);
+  assert.deepEqual(cookaloor.handle(state, { userId: "u13", username: "Chef 13", isHost: false }, { type: "seat" }),
+    { error: "The player slots are full." });
+  assert.deepEqual(cookaloor.openSpots!(state, "u13"), []);
+  state.seats.push("legacy-extra");
+  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "This mode supports at most 12 chefs." });
+});
+
+test("Impasta accepts only host-selected whole minutes from 1 to 30 and uses the selected duration", () => {
+  const state = cookaloor.create();
+  const other = { userId: "u2", username: "Chef 2", isHost: false };
+  assert.equal(state.impastaDurationSeconds, 360);
+  assert.equal(cookaloor.handle(state, cook, { type: "setImpastaDuration", seconds: 420 }), "ignore");
+  cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
+  assert.equal(cookaloor.handle(state, other, { type: "setImpastaDuration", seconds: 420 }), "ignore");
+  assert.equal(state.impastaDurationSeconds, 360);
+  for (const seconds of [60, 240, 420, 1800]) {
+    assert.equal(cookaloor.handle(state, cook, { type: "setImpastaDuration", seconds }), "save");
+    assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).impastaDurationSeconds, seconds);
+  }
+  for (const seconds of [0, 59, 90, 1801, 1860, NaN, Infinity, "420", null, undefined]) {
+    assert.deepEqual(cookaloor.handle(state, cook, { type: "setImpastaDuration", seconds }),
+      { error: "Choose a whole number of minutes from 1 to 30." });
+    assert.equal(state.impastaDurationSeconds, 1800);
+  }
+  cookaloor.handle(state, cook, { type: "setImpastaDuration", seconds: 420 });
+  cookaloor.handle(state, cook, { type: "seat" });
+  cookaloor.handle(state, other, { type: "seat" });
+  cookaloor.handle(state, { userId: "u3", username: "Chef 3", isHost: false }, { type: "seat" });
+  assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+  assert.equal(state.impastaEndsAt - state.countdownEndsAt, 420 * 1000);
+  assert.equal(cookaloor.handle(state, cook, { type: "setImpastaDuration", seconds: 60 }), "ignore");
+  assert.equal(state.impastaDurationSeconds, 420);
+});
+
+test("Impasta uses its Small Kitchen map with exactly one clean-plated tray per order", () => {
+  for (const playerCount of [3, 7, 8, 12]) {
+    const state = impastaGame(playerCount);
+    const snapshot = cookaloor.snapshot(state, cook.userId, new Set());
+    const trayPositions = impastaTrayPositions(state);
+    assert.equal(snapshot.kitchenId, "impasta-small-kitchen");
+    assert.equal(snapshot.kitchenName, IMPASTA_LAYOUT.name);
+    assert.equal(snapshot.kitchens.length, 1);
+    assert.equal(snapshot.kitchens[0].id, "impasta-small-kitchen");
+    assert.equal(trayPositions.length, Math.min(playerCount, 7));
+    assert.equal(snapshot.items.filter(item => item.tool === "plate" &&
+      snapshot.grid[item.y]?.[item.x] === "servingtray").length, Math.min(playerCount, 7));
+    for (const { x, y } of trayPositions) {
+      const plate = snapshot.items.find(item => item.x === x && item.y === y);
+      assert.deepEqual(plate?.ingredients, []);
+      assert.equal(plate?.tool, "plate");
+      assert.ok([
+        [x - 1, y - 1], [x, y - 1], [x + 1, y - 1],
+        [x - 1, y], [x + 1, y],
+        [x - 1, y + 1], [x, y + 1], [x + 1, y + 1]
+      ].some(([approachX, approachY]) => snapshot.grid[approachY]?.[approachX] === "floor1"),
+      "every tray has an accessible approach");
+    }
+    assert.ok(!snapshot.grid.flat().some(tile =>
+      ["submitcounter1", "floorred", "floorblue", "flooryellow", "platedispenser1"].includes(tile)
+    ));
+    assert.equal(snapshot.grid[8][8], "banbutton", "the red button replaces the left plate dispenser");
+    assert.equal(snapshot.grid[8][16], "bell", "the bell replaces the right plate dispenser");
+  }
+
+  const regular = cookaloor.snapshot(cookaloor.create(), cook.userId, new Set());
+  assert.ok(!regular.kitchens.some(kitchen => kitchen.id === "impasta-small-kitchen"));
+});
+
+test("an existing Impasta round retains its larger tray layout and exposes its recipes without old ownership", () => {
+  const state = impastaGame(12);
+  state.recipes = Array.from({ length: 13 }, (_, index) => ({
+    ...state.recipes[index % state.recipes.length],
+    id: `old-${index}`,
+    ownerId: `u${index + 1}`
+  }));
+  const snapshot = cookaloor.snapshot(state, "spectator", new Set());
+  assert.equal(snapshot.grid.flat().filter(tile => tile === "servingtray").length, 13);
+  assert.equal(snapshot.grid[5][8], "servingtray");
+  assert.equal(snapshot.recipes.length, 13);
+  assert.ok(snapshot.recipes.every(recipe => !("ownerId" in recipe)));
+  state.trayMeals = Array.from({ length: 8 }, (_, index) => ({
+    id: index, ownerId: "u1", x: 0, y: 0, ingredients: [], tool: "plate"
+  }));
+  for (const meal of state.trayMeals) {
+    Reflect.deleteProperty(meal, "x");
+    Reflect.deleteProperty(meal, "y");
+  }
+  cookaloor.migrate!(state);
+  assert.deepEqual({ x: state.trayMeals[7].x, y: state.trayMeals[7].y }, { x: 8, y: 5 });
+});
+
+test("Impasta chefs can take the clean plate from an individual serving tray", () => {
+  const state = impastaGame();
+  const playerId = state.order[0];
+  const player = state.players[playerId];
+  const [tray] = impastaTrayPositions(state);
+  player.x = tray.x - 0.5;
+  player.y = tray.y - 1;
+  player.direction = "down-right";
+  cookaloor.handle(state, { userId: playerId, username: player.username, isHost: false }, {
+    type: "act", direction: player.direction
+  });
+  assert.deepEqual(player.hands.ingredients, []);
+  assert.equal(player.hands.tool, "plate");
+  assert.ok(!state.items.some(item => item.x === tray.x && item.y === tray.y));
+});
+
+test("Impasta's physical tray accepts meals and stays locked while the bell is pending", () => {
+  const state = impastaGame();
+  const playerId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const player = state.players[playerId];
+  const recipe = state.recipes[0];
+  const [trayPosition] = impastaTrayPositions(state);
+  state.items = [];
+  faceImpastaTile(state, playerId, "servingtray");
+  player.hands = { ingredients: [...recipe.ingredients], tool: "plate", progress: 0, progressType: "" };
+  cookaloor.handle(state, { userId: playerId, username: player.username, isHost: playerId === cook.userId }, {
+    type: "act", direction: player.direction
+  });
+  assert.equal(state.trayMeals.length, 1);
+  assert.deepEqual(state.trayMeals[0].ingredients, recipe.ingredients);
+  assert.equal(state.trayMeals[0].x, trayPosition.x);
+  assert.equal(state.trayMeals[0].y, trayPosition.y);
+  assert.equal(player.hands.tool, null);
+
+  const imposterId = state.order.find(id => state.players[id].impastaRole === "imposter")!;
+  const imposter = state.players[imposterId];
+  faceImpastaTile(state, imposterId, "bell");
+  cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, {
+    type: "act", direction: imposter.direction
+  });
+  assert.ok(state.bellEndsAt > Date.now());
+  faceImpastaTile(state, playerId, "servingtray");
+  cookaloor.handle(state, { userId: playerId, username: player.username, isHost: false }, {
+    type: "act", direction: player.direction
+  });
+  assert.equal(state.trayMeals.length, 1, "chefs cannot place or remove meals while the bell is pending");
+});
+
+test("Impasta bell can only be cancelled by a regular chef and checks the full tray after ten seconds", () => {
+  const state = impastaGame();
+  const imposterId = state.order.find(id => state.players[id].impastaRole === "imposter")!;
+  const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const imposter = state.players[imposterId];
+  const regular = state.players[regularId];
+
+  faceImpastaTile(state, imposterId, "bell");
+  cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, { type: "act", direction: imposter.direction });
+  const deadline = state.bellEndsAt;
+  cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, { type: "act", direction: imposter.direction });
+  assert.equal(state.bellEndsAt, deadline, "imposters cannot cancel the pending bell");
+  faceImpastaTile(state, regularId, "bell");
+  cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, { type: "act", direction: regular.direction });
+  assert.equal(state.bellEndsAt, 0, "regular chefs can cancel the pending bell");
+
+  const trayPositions = impastaTrayPositions(state);
+  state.trayMeals = state.recipes.map((recipe, index) => ({
+    id: index + 1,
+    ownerId: regularId,
+    ...trayPositions[index],
+    ingredients: [...recipe.ingredients],
+    tool: "plate"
+  }));
+  state.trayMealSequence = state.trayMeals.length;
+  faceImpastaTile(state, imposterId, "bell");
+  cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, { type: "act", direction: imposter.direction });
+  state.bellEndsAt = Date.now() - 1;
+  assert.equal(cookaloor.tick(state), "save");
+  assert.equal(state.phase, "results");
+  assert.equal(state.impastaWinner, "regular");
+  assert.equal(cookaloor.snapshot(state, "spectator", new Set()).recipes.length, 3);
+  assert.ok(cookaloor.snapshot(state, "spectator", new Set()).players.every(player => player.isImposter !== null));
+});
+
+test("Impasta checks the full recipe multiset when recipes are duplicated", () => {
+  for (const complete of [true, false]) {
+    const state = impastaGame(12);
+    const trays = impastaTrayPositions(state);
+    state.trayMeals = state.recipes.map((recipe, index) => ({
+      id: index + 1,
+      ownerId: state.order[0],
+      ...trays[index],
+      ingredients: [...recipe.ingredients],
+      tool: "plate"
+    }));
+    if (!complete) {
+      const other = state.recipes.find(recipe => recipe.name !== state.recipes[0].name)!;
+      state.trayMeals[0].ingredients = [...other.ingredients];
+    }
+    state.bellEndsAt = Date.now() - 1;
+    assert.equal(cookaloor.tick(state), "save");
+    assert.equal(state.impastaWinner, complete ? "regular" : "imposter");
+  }
+});
+
+test("Imposters win when the bell checks a missing, extra, incorrect, or unplated meal", async t => {
+  const invalidTray = (state: ReturnType<typeof cookaloor.create>, kind: string) => {
+    const trayPositions = impastaTrayPositions(state);
+    const meals = state.recipes.map((recipe, index) => ({
+      id: index + 1,
+      ownerId: state.order[0],
+      ...trayPositions[index],
+      ingredients: [...recipe.ingredients],
+      tool: "plate" as string | null
+    }));
+    if (kind === "missing") return meals.slice(1);
+    if (kind === "extra") return [...meals, { id: meals.length + 1, ownerId: "extra", x: -1, y: -1, ingredients: ["poop"], tool: "plate" }];
+    if (kind === "incorrect") meals[0].ingredients[0] = "poop";
+    if (kind === "unplated") meals[0].tool = null;
+    return meals;
+  };
+  for (const kind of ["missing", "extra", "incorrect", "unplated"]) {
+    await t.test(kind, () => {
+      const state = impastaGame();
+      state.trayMeals = invalidTray(state, kind);
+      state.bellEndsAt = Date.now() - 1;
+      assert.equal(cookaloor.tick(state), "save");
+      assert.equal(state.phase, "results");
+      assert.equal(state.impastaWinner, "imposter");
+    });
+  }
+});
+
+test("Imposters win when the Impasta round timer expires", () => {
+  const state = impastaGame();
+  state.impastaEndsAt = Date.now() - 1;
+  assert.equal(cookaloor.tick(state), "save");
+  assert.equal(state.phase, "results");
+  assert.equal(state.impastaWinner, "imposter");
+});
+
+test("opening the kitchen-ban selection spends the one activation even if canceled", () => {
+  const state = impastaGame();
+  const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const regular = state.players[regularId];
+  faceImpastaTile(state, regularId, "banbutton");
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "act", direction: regular.direction
+  }), "save");
+  assert.equal(regular.banUsed, true);
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "cancelBan"
+  }), "save");
+  assert.equal(regular.banMenuOpen, false);
+  faceImpastaTile(state, regularId, "banbutton");
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "act", direction: regular.direction
+  }), "ignore");
+  assert.equal(regular.banMenuOpen, false);
+});
+
+test("banning an imposter reveals the role but does not end Impasta or waive recipes", () => {
+  const state = impastaGame();
+  const recipes = [...state.recipes];
+  const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const imposterId = state.order.find(id => state.players[id].impastaRole === "imposter")!;
+  const regular = state.players[regularId];
+  const imposter = state.players[imposterId];
+  faceImpastaTile(state, imposterId, "banbutton");
+  assert.equal(cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, {
+    type: "act", direction: imposter.direction
+  }), "ignore");
+  assert.equal(imposter.banMenuOpen, false);
+  faceImpastaTile(state, regularId, "banbutton");
+  cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "act", direction: regular.direction
+  });
+  assert.equal(regular.banMenuOpen, true);
+  assert.equal(regular.banUsed, true, "opening the ban selection consumes the chef's one activation");
+  const uninvolvedViewer = state.order.find(id => id !== imposterId)!;
+  assert.equal(cookaloor.snapshot(state, uninvolvedViewer, new Set()).players.find(player => player.id === imposterId)?.isImposter, null);
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "ban", targetId: imposterId
+  }), "save");
+  assert.equal(imposter.banned, true);
+  assert.equal(regular.banUsed, true);
+  assert.equal(state.phase, "playing");
+  assert.deepEqual(state.recipes, recipes, "all shared recipes remain required");
+  assert.equal(cookaloor.snapshot(state, uninvolvedViewer, new Set()).players.find(player => player.id === imposterId)?.isImposter, true);
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "ban", targetId: state.order.find(id => id !== regularId && id !== imposterId)!
+  }), "ignore");
+  faceImpastaTile(state, regularId, "banbutton");
+  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+    type: "act", direction: regular.direction
+  }), "ignore", "a regular chef cannot reopen the menu after using their ban");
+  cookaloor.tick(state);
+  assert.equal(state.phase, "playing", "removing every imposter is not an immediate regular-chef win");
 });
 
 test("Cookaloor snapshots expose grid, recipes and player positions", () => {
@@ -188,6 +650,36 @@ test("Cookaloor moves diagonally when two perpendicular directions are held", ()
   assert.ok(player.y > start.y);
   assert.ok(Math.abs((player.x - start.x) - (player.y - start.y)) < 0.0001);
   assert.equal(player.direction, "down-right");
+});
+
+test("vertical movement stops at the shifted foot collision bounds on either side of a counter", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "seat" });
+  startPlaying(state);
+  state.items = [];
+  const grid = cookaloor.snapshot(state, cook.userId, new Set()).grid;
+  const obstacle = grid.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y })))
+    .find(({ tile, x, y }) => tile === "table1" &&
+      grid[y - 1]?.[x] === "floor1" && grid[y + 1]?.[x] === "floor1");
+  assert.ok(obstacle, "the test kitchen needs a counter between walkable tiles");
+
+  const { x, y } = obstacle;
+  const player = state.players[cook.userId];
+  const step = (18 / 64) * (14 / 28);
+  const collisionSize = 30 / 64;
+  const collisionOffset = 10 / 64;
+  player.x = x;
+  player.y = y - 2;
+  cookaloor.handle(state, cook, { type: "move", direction: "down" });
+  tickFor(state, 30);
+  const downLimit = y - 0.5 - collisionOffset - collisionSize;
+  assert.ok(player.y < downLimit && player.y > downLimit - step, "moving down stops before entering the counter");
+
+  player.movement = { up: true, down: false, left: false, right: false };
+  player.y = y + 2;
+  tickFor(state, 30);
+  const upLimit = y + 0.5 - collisionOffset;
+  assert.ok(player.y >= upLimit && player.y < upLimit + step, "moving up can approach the counter face");
 });
 
 function slippingGame(mode: "cooperative" | "versus" = "cooperative") {

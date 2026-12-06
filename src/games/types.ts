@@ -26,6 +26,7 @@ export interface GameInfo {
 
 export interface GameModule<S> {
   info: GameInfo;
+  getMaxPlayers?(state: S): number;
   // True when snapshot() output depends on who is looking (e.g. hidden information).
   perViewer: boolean;
   create(): S;

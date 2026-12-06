@@ -1,0 +1,55 @@
+{
+  "category": "virtues",
+  "question": "Name a virtue you only pretend to have.",
+  "pre_sentence": "pretending to show",
+  "words": [
+    {
+      "word": "Charity",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Chastity",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Diligence",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Generosity",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Gratitude",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Humility",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Patience",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Temperance",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    }
+  ]
+}

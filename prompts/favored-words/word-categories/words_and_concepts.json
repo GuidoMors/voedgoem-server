@@ -1,0 +1,31 @@
+{
+  "category": "words_and_concepts",
+  "question": "Name a fancy word you'd use to sound smart.",
+  "pre_sentence": "whispering the word",
+  "words": [
+    {
+      "word": "Cacophony",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Labyrinth",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Quintessence",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Rehearsal",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "category": "music",
+  "question": "Name the music genre you'd play at your own funeral.",
+  "pre_sentence": "listening to some",
+  "words": [
+    {
+      "word": "classical",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "conductor",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "country",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "dj",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "edm",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "electronic",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "genre",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "hip-hop",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "indie",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "j-pop",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "jazz",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "k-pop",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "klassiek",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "lyrics",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "metal",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "oldies",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "pop",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "R'n'B",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "rap",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "reggae",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "rock",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "roll",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "techno",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

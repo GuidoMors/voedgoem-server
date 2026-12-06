@@ -1,0 +1,163 @@
+{
+  "category": "friends",
+  "question": "Name the friend who is always late.",
+  "pre_sentence": "hanging out with",
+  "words": [
+    {
+      "word": "alfons",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "capn",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "coco",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "daisy",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "dan",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "desley",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "floris",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "generaly",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "gilles",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "groomp",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "jafta",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "janara",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "joey",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "kaylee",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "lisa",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "marjolein",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "martin",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "nic",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "nils",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "pablo",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "pinda",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "robert",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "ryanne",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "scoot",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "septi",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "wisse",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

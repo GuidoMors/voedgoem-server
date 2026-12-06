@@ -4,6 +4,7 @@ import { verifyPassword } from "./auth";
 import type { Env } from "./env";
 import { DISPLAY_VIEWER } from "./viewer";
 import { MODULES } from "./games/registry";
+import type { Actor } from "./games/types";
 import { flushPendingGameResults, type PendingGameResult } from "./game-results";
 import {
   acceptLobbyPassword,
@@ -280,6 +281,9 @@ export class Lobby extends DurableObject<Env> {
       return new Response(JSON.stringify({
         playerCount: this.state ? this.module().participants(this.state.data).size : 0,
         memberIds: this.state ? [...this.module().participants(this.state.data)] : [],
+        maxPlayers: this.state
+          ? this.module().getMaxPlayers?.(this.state.data) ?? this.module().info.maxPlayers
+          : this.module().info.maxPlayers,
         pendingResultCount: this.state?.pendingGameResults?.length ?? 0,
         lifecycle: this.lifecycleCounters
       }), {
@@ -477,6 +481,19 @@ export class Lobby extends DurableObject<Env> {
     const game = this.module();
     const hostId = state.hostId;
     const context = () => ({ connected: this.connectedUserIds() });
+    const prepareAction = async (actor: Actor, action: Record<string, unknown>) => {
+      try {
+        await game.prepare?.(state.data, actor, action, this.runtimeEnv);
+        return true;
+      } catch (error) {
+        console.error(`Could not prepare ${state.game} game action.`, error);
+        const message = state.game === "codenames" || state.game === "thirtyone"
+          ? "Could not prepare that game action. Please try again."
+          : "Could not load the latest game questions. Please try again.";
+        try { ws.send(JSON.stringify({ type: "error", message })); } catch { /* socket is going away */ }
+        return false;
+      }
+    };
 
     if (message.type === "kick") {
       if (!canKickLobbyMember(who.userId === hostId, !!who.isAdmin)) return;
@@ -518,11 +535,18 @@ export class Lobby extends DurableObject<Env> {
         // Every spectating bot takes a random open spot, as if it had pressed a join button itself.
         const connected = new Map(context().connected);
         for (const bot of bots) connected.set(bot.id, bot.username);
+        let joined = false;
         for (const bot of [...bots].sort(() => Math.random() - 0.5)) {
           const spots = game.openSpots?.(state.data, bot.id) ?? [];
           if (!spots.length) continue;
           const spot = spots[Math.floor(Math.random() * spots.length)];
-          game.handle(state.data, { userId: bot.id, username: bot.username, isHost: false, isAdmin: false }, spot, { connected });
+          const actor = { userId: bot.id, username: bot.username, isHost: false, isAdmin: false };
+          if (!await prepareAction(actor, spot)) {
+            if (joined) await this.commit();
+            return;
+          }
+          const outcome = game.handle(state.data, actor, spot, { connected });
+          if (outcome === "save" || outcome === "volatile") joined = true;
         }
       } else {
         const bot = bots.find(item => item.id === message.botId);
@@ -550,7 +574,10 @@ export class Lobby extends DurableObject<Env> {
         } else {
           const inner = message.message;
           if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return;
-          const outcome = game.handle(state.data, { userId: bot.id, username: bot.username, isHost: false, isAdmin: false }, inner as Record<string, unknown>, context());
+          const actor = { userId: bot.id, username: bot.username, isHost: false, isAdmin: false };
+          const action = inner as Record<string, unknown>;
+          if (!await prepareAction(actor, action)) return;
+          const outcome = game.handle(state.data, actor, action, context());
           if (outcome === "ignore") return;
           if (typeof outcome === "object") {
             try { ws.send(JSON.stringify({ type: "error", message: `${bot.username}: ${outcome.error}` })); } catch { /* socket is going away */ }
@@ -567,13 +594,7 @@ export class Lobby extends DurableObject<Env> {
     }
 
     const actor = { userId: who.userId, username: who.username, isHost: who.userId === hostId, isAdmin: !!who.isAdmin };
-    try {
-      await game.prepare?.(state.data, actor, message, this.runtimeEnv);
-    } catch (error) {
-      console.error(`Could not prepare ${state.game} game action.`, error);
-      try { ws.send(JSON.stringify({ type: "error", message: "Could not load the latest game questions. Please try again." })); } catch { /* socket is going away */ }
-      return;
-    }
+    if (!await prepareAction(actor, message)) return;
     const outcome = game.handle(state.data, actor, message, context());
     if (outcome === "ignore") return;
     if (typeof outcome === "object") {
@@ -707,7 +728,7 @@ export class Lobby extends DurableObject<Env> {
       game: state.game,
       name: state.name,
       host: { id: state.hostId, name: state.hostName },
-      maxPlayers: game.info.maxPlayers,
+      maxPlayers: game.getMaxPlayers?.(state.data) ?? game.info.maxPlayers,
       spectators,
       bots: (state.bots ?? []).map(bot => ({ ...bot, forcePass: bot.forcePass !== false })),
       autoBots: !!state.autoBots

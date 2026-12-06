@@ -1,0 +1,91 @@
+{
+  "category": "lord_of_the_rings",
+  "question": "Name someone you'd take on a very long walk to a volcano.",
+  "pre_sentence": "walking to Mordor with",
+  "words": [
+    {
+      "word": "Aragorn",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Bilbo",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Frodo",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Galadriel",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Gandalf",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Gimli",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Gondor",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Legolas",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Mordor",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Rohan",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Sam",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Saruman",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Sauron",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Smaug",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    }
+  ]
+}

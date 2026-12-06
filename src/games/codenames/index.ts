@@ -1,4 +1,16 @@
 import type { GameModule } from "../types";
+import type { Env } from "../../env";
+import { listFavoredQuestionCategories } from "../../favored-questions";
+import {
+  addFavoredWordVote,
+  favoredWordKey,
+  listFavoredWords,
+  loadFavoredWordVoteStatuses,
+  normalizeFavoredWord,
+  type FavoredWord,
+  type FavoredWordVoteStatus
+} from "../../favored-word-votes";
+import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../favored-questions.generated";
 import { WORD_CATEGORIES, WORDS } from "./words.generated";
 
 type Team = "red" | "blue";
@@ -18,6 +30,29 @@ interface Card {
   word: string;
   color: Color;
   revealed: boolean;
+}
+
+interface Recommendation {
+  id: string;
+  userId: string;
+  username: string;
+  category: string;
+  preSentence: string;
+  question: string;
+  word: string;
+  wordKey: string;
+  voteCount: number;
+  votedBy: string[];
+  approved?: boolean;
+}
+
+interface PendingVote {
+  actorId: string;
+  recommendationId: string;
+  category: string;
+  wordKey: string;
+  voteCount: number;
+  approved: boolean;
 }
 
 interface Clue {
@@ -57,6 +92,14 @@ export interface CodenamesState {
   // Statistics bookkeeping: who revealed the assassin, and whether the result was already stored.
   assassinBy?: string | null;
   recorded?: boolean;
+  questionCatalog: FavoredQuestionCategory[];
+  questionCatalogLoaded: boolean;
+  questions: Record<string, FavoredQuestionCategory>;
+  answers: Record<string, string | null>;
+  favoredWords: FavoredWord[];
+  voteStatuses: Record<string, FavoredWordVoteStatus>;
+  recommendations: Recommendation[];
+  pendingVotes: Record<string, PendingVote>;
   // Team turn timer (spymaster + operatives). Time left when a turn ends early is banked for that team's next turn.
   turnEndsAt: number | null;
   timeBank: Record<Team, number>;
@@ -90,22 +133,40 @@ function shuffle<T>(items: T[]): T[] {
   return items;
 }
 
-function pickWordsByCategory(count: number): string[] {
-  const categories = shuffle(Object.values(WORD_CATEGORIES)
+function pickWordsByCategory(count: number, favoredWords: FavoredWord[], requiredWords: string[]): string[] {
+  const pools = new Map<string, string[]>(Object.entries(WORD_CATEGORIES)
+    .map(([category, words]) => [category, [...words]] as [string, string[]]));
+  for (const { category, word } of favoredWords) {
+    const words = pools.get(category) ?? [];
+    words.push(word);
+    pools.set(category, words);
+  }
+  const categories = shuffle([...pools.values()]
     .filter(words => words.length > 0)
     .map(words => shuffle([...words])));
   const selected: string[] = [];
+  const selectedKeys = new Set<string>();
+  for (const word of requiredWords) {
+    const key = normalizeFavoredWord(word);
+    if (selectedKeys.has(key)) continue;
+    selected.push(word);
+    selectedKeys.add(key);
+  }
+  const targetCount = Math.max(count, selected.length);
 
-  while (selected.length < count) {
+  while (selected.length < targetCount) {
     let progressed = false;
-    for (const words of categories) {
-      if (selected.length >= count) break;
+    for (const categoryWords of categories) {
+      if (selected.length >= targetCount) break;
+      const words = categoryWords.filter(word => !selectedKeys.has(normalizeFavoredWord(word)));
       if (words.length === 0) continue;
 
-      const remaining = count - selected.length;
+      const remaining = targetCount - selected.length;
       const available = Math.min(words.length, remaining, 6);
       const amount = available < 3 ? available : 3 + randomInt(available - 2);
-      selected.push(...words.splice(0, amount));
+      const chosen = words.slice(0, amount);
+      selected.push(...chosen);
+      chosen.forEach(word => selectedKeys.add(normalizeFavoredWord(word)));
       progressed = true;
     }
     if (!progressed) break;
@@ -135,14 +196,71 @@ function resetToLobby(state: CodenamesState) {
   state.endReason = null;
   state.assassinBy = null;
   state.recorded = false;
+  state.questionCatalog = [];
+  state.questionCatalogLoaded = false;
+  state.questions = {};
+  state.answers = {};
+  state.favoredWords = [];
+  state.voteStatuses = {};
+  state.recommendations = [];
+  state.pendingVotes = {};
   state.turnEndsAt = null;
   state.timeBank = { red: 0, blue: 0 };
   state.turnsStarted = { red: 0, blue: 0 };
 }
 
+function assignQuestion(state: CodenamesState, userId: string) {
+  if (state.questions[userId]) return;
+  const questions = state.questionCatalog.length ? state.questionCatalog : FAVORED_QUESTION_CATEGORIES;
+  state.questions[userId] = questions[randomInt(questions.length)];
+}
+
+function answerTargets(state: CodenamesState) {
+  return Object.values(state.seats).flatMap(seat => {
+    const answer = state.answers[seat.id];
+    const question = state.questions[seat.id];
+    if (typeof answer !== "string" || !question) return [];
+    return [{
+      category: question.category,
+      word: answer,
+      wordKey: normalizeFavoredWord(answer)
+    }];
+  });
+}
+
 function startGame(state: CodenamesState) {
-  const wordCount = state.wordCount;
-  const words = pickWordsByCategory(wordCount);
+  state.recommendations = Object.values(state.seats)
+    .sort((a, b) => a.order - b.order)
+    .flatMap(seat => {
+      const answer = state.answers[seat.id];
+      const question = state.questions[seat.id];
+      if (typeof answer !== "string" || !question) return [];
+      const word = answer.trim().replace(/\s+/g, " ");
+      const wordKey = normalizeFavoredWord(word);
+      const status = state.voteStatuses[favoredWordKey(question.category, wordKey)];
+      return [{
+        id: seat.id,
+        userId: seat.id,
+        username: seat.username,
+        category: question.category,
+        preSentence: question.preSentence,
+        question: question.question,
+        word,
+        wordKey,
+        voteCount: status?.voteCount ?? 0,
+        votedBy: status?.votedBy ?? [],
+        approved: status?.approved ?? false
+      }];
+    });
+  const requiredWordsByKey = new Map<string, string>();
+  for (const recommendation of state.recommendations) {
+    if (!requiredWordsByKey.has(recommendation.wordKey)) {
+      requiredWordsByKey.set(recommendation.wordKey, recommendation.word);
+    }
+  }
+  const requiredWords = [...requiredWordsByKey.values()];
+  const wordCount = Math.max(state.wordCount, requiredWords.length);
+  const words = pickWordsByCategory(wordCount, state.favoredWords, requiredWords);
   const startTeam: Team = "red";
   const { first, second, assassin, neutral } = distribution(wordCount);
   const colors: Color[] = shuffle([
@@ -163,6 +281,7 @@ function startGame(state: CodenamesState) {
   state.winner = null;
   state.endReason = null;
   state.recorded = false;
+  state.pendingVotes = {};
   state.assassinBy = null;
   state.timeBank = { red: 0, blue: 0 };
   state.turnsStarted = { red: 0, blue: 0 };
@@ -237,6 +356,8 @@ export const codenames: GameModule<CodenamesState> = {
   create: () => ({
     phase: "lobby", round: 0, nextOrder: 0, seats: {}, wordCount: DEFAULT_WORD_COUNT, hintLimit: DEFAULT_HINT_LIMIT, hints: [], hintsUsed: {}, draftTurn: "red", board: [], startTeam: "red", turn: "red",
     clue: null, history: [], winner: null, endReason: null,
+    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {},
+    favoredWords: [], voteStatuses: {}, recommendations: [], pendingVotes: {},
     turnEndsAt: null, timeBank: { red: 0, blue: 0 }, turnsStarted: { red: 0, blue: 0 }
   }),
 
@@ -246,6 +367,40 @@ export const codenames: GameModule<CodenamesState> = {
       if (state[key] === undefined) (state as any)[key] = fresh[key];
     }
     if (state.phase === "playing" && !state.turnEndsAt) startTurnTimer(state);
+  },
+
+  async prepare(state, actor, message, env) {
+    const type = message.type;
+    if (!state.questionCatalogLoaded &&
+      (type === "seat" || type === "scramble" || type === "scramble_teams" || type === "draft" || type === "start" || type === "begin")) {
+      state.questionCatalog = await listFavoredQuestionCategories(env.DB);
+      state.questionCatalogLoaded = true;
+    }
+
+    if (type === "begin" && actor.isHost && state.phase === "draft" && !validateGameStart(state)) {
+      const targets = answerTargets(state);
+      const [favoredWords, voteStatuses] = await Promise.all([
+        listFavoredWords(env.DB),
+        loadFavoredWordVoteStatuses(env.DB, targets, Object.keys(state.seats))
+      ]);
+      state.favoredWords = favoredWords;
+      state.voteStatuses = Object.fromEntries(voteStatuses);
+    }
+
+    if (type === "recommendation_vote" && state.phase === "results" && state.seats[actor.userId]) {
+      const recommendationId = typeof message.recommendationId === "string" ? message.recommendationId : "";
+      const recommendation = state.recommendations.find(item => item.id === recommendationId);
+      if (!recommendation || recommendation.votedBy.includes(actor.userId)) return;
+      const result = await addFavoredWordVote(env.DB, recommendation, actor.userId);
+      state.pendingVotes[JSON.stringify([actor.userId, recommendationId])] = {
+        actorId: actor.userId,
+        recommendationId,
+        category: recommendation.category,
+        wordKey: recommendation.wordKey,
+        voteCount: result.voteCount,
+        approved: result.approved
+      };
+    }
   },
 
   tickMs: state => (state.phase === "playing" && state.turnEndsAt ? Math.max(0, state.turnEndsAt - Date.now()) + 50 : null),
@@ -276,6 +431,7 @@ export const codenames: GameModule<CodenamesState> = {
         }
         if (!seat && Object.keys(state.seats).length >= codenames.info.maxPlayers) return { error: "The game is full." };
         state.seats[actor.userId] = { id: actor.userId, username: actor.username, team, role, order: seat?.order ?? state.nextOrder++ };
+        assignQuestion(state, actor.userId);
         return "save";
       }
       case "assign": {
@@ -297,6 +453,10 @@ export const codenames: GameModule<CodenamesState> = {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "operative"))) return "ignore";
         delete state.seats[target.id];
+        if (state.phase === "lobby" || state.phase === "draft") {
+          delete state.questions[target.id];
+          delete state.answers[target.id];
+        }
         return "save";
       }
       case "scramble": {
@@ -308,6 +468,7 @@ export const codenames: GameModule<CodenamesState> = {
         const teams = shuffle<Team>(["red", "blue"]);
         picked.forEach(([id, username], index) => {
           state.seats[id] = { id, username, team: teams[index], role: "spymaster", order: state.nextOrder++ };
+          assignQuestion(state, id);
         });
         return "save";
       }
@@ -325,6 +486,7 @@ export const codenames: GameModule<CodenamesState> = {
             : counts.red < counts.blue ? "red" : "blue";
           const role = index < 2 ? "spymaster" : "operative";
           state.seats[id] = { id, username, team, role, order: state.nextOrder++ };
+          assignQuestion(state, id);
           counts[team]++;
         });
         return "save";
@@ -337,8 +499,21 @@ export const codenames: GameModule<CodenamesState> = {
         if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > MAX_HINT_LIMIT) return { error: `Hints per spymaster must be between 0 and ${MAX_HINT_LIMIT}.` };
         state.wordCount = message.wordCount as number;
         state.hintLimit = limit;
+        Object.keys(state.seats).forEach(id => assignQuestion(state, id));
         state.draftTurn = randomInt(2) === 0 ? "red" : "blue";
         state.phase = "draft";
+        return "save";
+      }
+      case "question_answer": {
+        if ((state.phase !== "lobby" && state.phase !== "draft") || !seat || !state.questions[seat.id]) return "ignore";
+        if (message.word === null) {
+          state.answers[seat.id] = null;
+          return "save";
+        }
+        if (typeof message.word !== "string") return { error: "Enter one word or skip the question." };
+        const word = message.word.trim().replace(/\s+/g, " ");
+        if (!word || word.length > 60) return { error: "Your answer must be 1-60 characters, or you can skip." };
+        state.answers[seat.id] = word;
         return "save";
       }
       case "draft": {
@@ -349,6 +524,7 @@ export const codenames: GameModule<CodenamesState> = {
         if (!username || state.seats[id]) return { error: "That player is no longer available." };
         if (Object.keys(state.seats).length >= codenames.info.maxPlayers) return { error: "The game is full." };
         state.seats[id] = { id, username, team: seat.team, role: "operative", order: state.nextOrder++ };
+        assignQuestion(state, id);
         state.draftTurn = other(state.draftTurn);
         return "save";
       }
@@ -356,7 +532,23 @@ export const codenames: GameModule<CodenamesState> = {
         if (!actor.isHost || state.phase !== "draft") return "ignore";
         const problem = validateGameStart(state);
         if (problem) return { error: problem };
+        Object.keys(state.seats).forEach(id => assignQuestion(state, id));
         startGame(state);
+        return "save";
+      }
+      case "recommendation_vote": {
+        if (state.phase !== "results" || !seat) return "ignore";
+        const recommendationId = typeof message.recommendationId === "string" ? message.recommendationId : "";
+        const pendingKey = JSON.stringify([actor.userId, recommendationId]);
+        const pending = state.pendingVotes[pendingKey];
+        if (!pending || pending.actorId !== actor.userId || pending.recommendationId !== recommendationId) return "ignore";
+        for (const recommendation of state.recommendations) {
+          if (recommendation.category !== pending.category || recommendation.wordKey !== pending.wordKey) continue;
+          recommendation.voteCount = pending.voteCount;
+          recommendation.approved = pending.approved;
+          if (!recommendation.votedBy.includes(actor.userId)) recommendation.votedBy.push(actor.userId);
+        }
+        delete state.pendingVotes[pendingKey];
         return "save";
       }
       case "hint": {
@@ -456,6 +648,10 @@ export const codenames: GameModule<CodenamesState> = {
     const seat = state.seats[userId];
     if (!seat) return false;
     delete state.seats[userId];
+    if (state.phase === "lobby" || state.phase === "draft") {
+      delete state.questions[userId];
+      delete state.answers[userId];
+    }
     if (seat.role === "spymaster" && state.draftTurn === seat.team) {
       const remaining = Object.values(state.seats).find(item => item.team === seat.team && item.role === "spymaster");
       if (!remaining) state.draftTurn = seat.team === "red" ? "blue" : "red";
@@ -481,11 +677,19 @@ export const codenames: GameModule<CodenamesState> = {
   snapshot(state, viewerId, connected) {
     const viewer = state.seats[viewerId];
     const seeKey = state.phase === "results" || viewer?.role === "spymaster";
+    const myQuestion = (state.phase === "lobby" || state.phase === "draft") && viewer
+      ? state.questions[viewerId] && {
+        ...state.questions[viewerId],
+        answer: state.answers[viewerId] ?? "",
+        answered: Object.prototype.hasOwnProperty.call(state.answers, viewerId)
+      }
+      : null;
     return {
       phase: state.phase,
       round: state.round,
       wordCount: state.wordCount,
       draftTurn: state.draftTurn,
+      myQuestion,
       seats: Object.values(state.seats).sort((a, b) => a.order - b.order).map(({ id, username, team, role }) => ({ id, username, team, role, connected: connected.has(id) })),
       hintLimit: state.hintLimit,
       hintsLeft: viewer?.role === "spymaster" ? Math.max(0, state.hintLimit - (state.hintsUsed?.[viewerId] ?? 0)) : null,
@@ -507,6 +711,18 @@ export const codenames: GameModule<CodenamesState> = {
       startTeam: state.startTeam,
       clue: state.clue && { word: state.clue.word, number: state.clue.number, max: state.clue.max, guesses: state.clue.guesses },
       history: state.history,
+      recommendations: state.phase === "results" ? state.recommendations.map(item => ({
+        id: item.id,
+        userId: item.userId,
+        username: item.username,
+        category: item.category,
+        preSentence: item.preSentence,
+        question: item.question,
+        word: item.word,
+        voteCount: item.voteCount,
+        approved: item.approved ?? item.voteCount >= 3,
+        hasVoted: item.votedBy.includes(viewerId)
+      })) : [],
       winner: state.winner,
       endReason: state.endReason,
       remaining: state.phase === "lobby" || state.phase === "draft" ? null : { red: remaining(state, "red"), blue: remaining(state, "blue") },

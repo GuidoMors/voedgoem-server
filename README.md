@@ -6,7 +6,7 @@ Cloudflare Worker + D1 + Durable Objects backend for Voedgoem.
 - `src/lobby.ts` – generic `Lobby` Durable Object: one per lobby. Owns sockets, the host and broadcasting, and delegates game rules to the lobby's game module.
 - `src/games/types.ts` – the `GameModule` interface every game implements.
 - `src/games/registry.ts` – exports game modules and their public game info.
-- `src/games/<game>/` – one folder per game, with its `index.ts` exporting one `GameModule`. The registry is generated from these folders, so adding a game does not require editing a shared list. Game-specific word sources and generation guidance belong in their game guides.
+- `src/games/<game>/` – one folder per game, with its `index.ts` exporting one `GameModule`. The registry is generated from these folders, so adding a game does not require editing a shared list. Codenames and 31 Seconds share the tagged JSON word library in `prompts/favored-words/word-categories/`; their game guides document the generated pools.
 
 To add a game: create `src/games/<id>/index.ts` exporting exactly one const typed as `GameModule` (with `info`). The generated game registry is refreshed automatically by `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run deploy`; do not edit the generated file.
 
@@ -71,6 +71,11 @@ Admins and Hosters can optionally set a password when creating a lobby. Leave it
 The hub has a shared chat, and each lobby has its own chat over the lobby WebSocket. Chats retain at most 100 messages and expire each message after 30 days; closing a lobby deletes its chat history.
 
 Admins can also grant or revoke the Hoster role from the Admin dashboard. Hosters can create and host lobbies, including configuring their games, but do not have access to the Admin dashboard or its user-management features.
+
+Admins can add shared Favored Words by category and move them to or restore
+them from a banned list. Banning preserves votes and prevents those votes from
+automatically re-adding the word. Word pool changes apply to newly started
+Woerdgoem and 31 Seconds games; player answers in an active game remain separate.
 
 ## Deployment
 

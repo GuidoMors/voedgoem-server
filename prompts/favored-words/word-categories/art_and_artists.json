@@ -1,0 +1,73 @@
+{
+  "category": "art_and_artists",
+  "question": "Name an artist or art thing you'd pretend to understand at a museum.",
+  "pre_sentence": "painted by the genius of",
+  "words": [
+    {
+      "word": "Andy Warhol",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Da Vinci",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Easel",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Impressionism",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Kiln",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Michelangelo",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Mosaic",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Paint roller",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Paintbrush",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Surrealism",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Van Gogh",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "category": "water_and_waterways",
+  "question": "Name a body of water you'd cannonball into.",
+  "pre_sentence": "floating on the",
+  "words": [
+    {
+      "word": "bank",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "drain",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "drink",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "drought",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "ferry",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "flow",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "lake",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "liquid",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "mississippi",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "ocean",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "rapid",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "river",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "sail",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "sea",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Shipwreck",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "stream",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "swamp",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "water",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "waterfall",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "wave",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "wet",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

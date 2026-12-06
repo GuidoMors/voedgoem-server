@@ -10,7 +10,7 @@
     "words": "node scripts/build-words.mjs",
     "pretypecheck": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "typecheck": "tsc --noEmit",
-    "pretest": "node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
+    "pretest": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "test": "node scripts/test.mjs",
     "prebuild": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "build": "wrangler deploy --dry-run",

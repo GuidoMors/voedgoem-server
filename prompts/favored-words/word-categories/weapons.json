@@ -1,0 +1,253 @@
+{
+  "category": "weapons",
+  "question": "Name the weapon you'd wield in a very silly duel.",
+  "pre_sentence": "wielding a",
+  "words": [
+    {
+      "word": "ak-47",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "atomic bomb",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "axe",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "bazooka",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "bomber",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "bow",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "cannon",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "catapult",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "crossbow",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "cruise missile",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "dagger",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "desert eagle",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "fist",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "grenade",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Guillotine",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "halberd",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "hammer",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "hydrogen bomb",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "katana",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "knife",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "mace",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "machete",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "morning star",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "mortar",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "pistol",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "polearm",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "rapier",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "revolver",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "rifle",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "rocket launcher",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "saber",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "scythe",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "shield",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "shoe",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "shotgun",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "slingshot",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "spear",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "sword",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "trebuchet",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "uzi",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Wakizashi",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    }
+  ]
+}

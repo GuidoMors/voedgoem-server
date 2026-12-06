@@ -1,5 +1,8 @@
 import { parseAvatar, parseStoredAvatar } from "./avatar";
 import type { Env, SessionUser } from "./env";
+import { listFavoredQuestionCategories, saveFavoredQuestionEdit, validateFavoredQuestionEdit } from "./favored-questions";
+import { addManagedFavoredWord, listManagedFavoredWords, setFavoredWordBanned, validateFavoredWord } from "./favored-word-votes";
+import { FAVORED_QUESTION_CATEGORIES } from "./games/favored-questions.generated";
 import { GAMES } from "./games/registry";
 import { STARTER_CLOCKS, normalizeClock, validClock } from "./games/pass-time/clocks";
 import { COUNTRIES } from "./games/waar-ligt-dat-land/countries";
@@ -249,22 +252,6 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (path === "/api/chat/hub/ws" && method === "GET") return connectToHubChat(request, env, user);
 
-  if (method === "POST" && path === "/api/word-feedback") {
-    if (user.isDisplay) throw new HttpError(403, "Display accounts cannot submit word feedback.");
-    const body = await readBody(request);
-    if (body.kind !== "report" && body.kind !== "recommendation") throw new HttpError(400, "Choose whether to report or recommend a word.");
-    const word = text(body.word).trim().replace(/\s+/g, " ");
-    if (!word || word.length > 60 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(word)) {
-      throw new HttpError(400, "Words must be 1-60 characters.");
-    }
-    const wordKey = word.toLocaleLowerCase("en-US");
-    await env.DB.prepare(`
-      INSERT INTO "wordFeedback" ("wordKey", "word", "kind") VALUES (?1, ?2, ?3)
-      ON CONFLICT ("wordKey", "kind") DO NOTHING
-    `).bind(wordKey, word, body.kind).run();
-    return json({ message: body.kind === "report" ? "Word reported." : "Word recommended." }, 201);
-  }
-
   if (method === "GET" && path === "/api/games") return json({ games: Object.values(GAMES) });
   if (method === "GET" && path === "/api/pass-time/clocks") {
     await env.DB.batch(STARTER_CLOCKS.map(clock =>
@@ -353,7 +340,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const lobbies = await Promise.all(results.map(async lobby => {
       const response = await lobbyStub(env, lobby.id).fetch("https://lobby/summary");
       if (!response.ok) throw new HttpError(502, "Could not load lobby player counts.");
-      const { playerCount, memberIds } = await response.json<{ playerCount: number; memberIds: string[] }>();
+      const { playerCount, memberIds, maxPlayers } = await response.json<{ playerCount: number; memberIds: string[]; maxPlayers?: number }>();
       return {
         id: lobby.id,
         game: lobby.game === "saboteur" ? "dworf" : lobby.game,
@@ -364,7 +351,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         isPasswordProtected: !!lobby.isPasswordProtected,
         playerCount,
         memberIds,
-        maxPlayers: GAMES[lobby.game === "saboteur" ? "dworf" : lobby.game].maxPlayers
+        maxPlayers: maxPlayers ?? GAMES[lobby.game === "saboteur" ? "dworf" : lobby.game].maxPlayers
       };
     }));
     return json({ lobbies });
@@ -411,6 +398,33 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (path.startsWith("/api/admin/")) {
     if (!user.isAdmin) throw new HttpError(403, "Admins only.");
+    if (path === "/api/admin/favored-words" && method === "GET") {
+      return json({ categories: FAVORED_QUESTION_CATEGORIES.map(item => item.category), words: await listManagedFavoredWords(env.DB) });
+    }
+    if (path === "/api/admin/favored-words" && (method === "POST" || method === "PUT" || method === "DELETE")) {
+      const validated = validateFavoredWord(await readBody(request));
+      if ("error" in validated) throw new HttpError(400, validated.error);
+      if (method === "POST") {
+        if (!await addManagedFavoredWord(env.DB, validated.value)) {
+          throw new HttpError(409, "That word is already in this category or its banned list. Restore banned words instead.");
+        }
+        return json(validated.value, 201);
+      }
+      if (!await setFavoredWordBanned(env.DB, validated.value, method === "DELETE")) {
+        throw new HttpError(404, method === "DELETE" ? "Favored Word not found." : "Banned word not found.");
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/admin/favored-questions" && method === "GET") {
+      return json({ categories: await listFavoredQuestionCategories(env.DB) });
+    }
+    if (path === "/api/admin/favored-questions" && method === "PUT") {
+      const body = await readBody(request);
+      const validated = validateFavoredQuestionEdit(body);
+      if ("error" in validated) throw new HttpError(400, validated.error);
+      await saveFavoredQuestionEdit(env.DB, validated.value);
+      return json(validated.value);
+    }
     if (path === "/api/admin/plenet-questions" && method === "GET") {
       const countryId = url.searchParams.get("countryId");
       const language = url.searchParams.get("language");
@@ -490,27 +504,6 @@ async function route(request: Request, env: Env): Promise<Response> {
         FROM "users" ORDER BY "username" COLLATE NOCASE
       `).all<{ id: string; username: string; createdAt: string; isAdmin: number; isHoster: number; isDisplay: number; hasRecoveryKey: number }>();
       return json({ users: results.map(row => ({ ...row, isAdmin: !!row.isAdmin, isHoster: !!row.isHoster, isDisplay: !!row.isDisplay, hasRecoveryKey: !!row.hasRecoveryKey })) });
-    }
-    if (method === "GET" && path === "/api/admin/word-feedback") {
-      const { results } = await env.DB.prepare(`
-        SELECT "wordKey", MAX("word") AS "word",
-          MAX(CASE WHEN "kind" = 'report' THEN 1 ELSE 0 END) AS "reported",
-          MAX(CASE WHEN "kind" = 'recommendation' THEN 1 ELSE 0 END) AS "recommended",
-          MAX("submittedAt") AS "submittedAt"
-        FROM "wordFeedback"
-        GROUP BY "wordKey"
-        ORDER BY "submittedAt" DESC, "word" COLLATE NOCASE
-        LIMIT 500
-      `).all<{ wordKey: string; word: string; reported: number; recommended: number; submittedAt: string }>();
-      return json({ words: results.map(row => ({ ...row, reported: !!row.reported, recommended: !!row.recommended })) });
-    }
-    if (method === "DELETE" && path === "/api/admin/word-feedback") {
-      const body = await readBody(request);
-      const wordKey = text(body.wordKey).trim().toLocaleLowerCase("en-US");
-      if (!wordKey || wordKey.length > 60) throw new HttpError(400, "A valid word is required.");
-      const result = await env.DB.prepare(`DELETE FROM "wordFeedback" WHERE "wordKey" = ?1`).bind(wordKey).run();
-      if (result.meta.changes === 0) throw new HttpError(404, "Word feedback not found.");
-      return new Response(null, { status: 204 });
     }
     if (method === "POST" && path === "/api/admin/displays") {
       const body = await readBody(request);

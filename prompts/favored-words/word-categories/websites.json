@@ -1,0 +1,187 @@
+{
+  "category": "websites",
+  "question": "Name the website you'd secretly check at 3 a.m.",
+  "pre_sentence": "browsing",
+  "words": [
+    {
+      "word": "amazon",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "apple",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "bing",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "browse",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "chatgpt",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "click",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "digid",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "dropbox",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "ebay",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "facebook",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "google",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "instagram",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "link",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "linkedin",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "lorem ipsum",
+      "tag": "woerdgoem",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "microsoft",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "netflix",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "office",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "paypal",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "reddit",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "redtube",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "steam",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "tiktok",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "twitch",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "twitter",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "walmart",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "whatsapp",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "wikipedia",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "yahoo",
+      "tag": "woerdgoem",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "youtube",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

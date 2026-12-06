@@ -1,6 +1,8 @@
 import type { GameModule } from "../types";
+import { listFavoredQuestionCategories } from "../../favored-questions";
+import { addFavoredWordVote, favoredWordKey, listFavoredWords, loadFavoredWordVoteStatuses, normalizeFavoredWord, type FavoredWordVoteStatus } from "../../favored-word-votes";
+import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../favored-questions.generated";
 import { EASY_WORDS, HARD_WORDS } from "./words.generated";
-import { DISPLAY_VIEWER } from "../../viewer";
 
 type Team = "red" | "blue";
 type Role = "captain" | "player";
@@ -20,6 +22,17 @@ interface HistoryEntry {
   team: Team;
   describer: string;
   words: { word: string; correct: boolean }[];
+}
+
+interface Recommendation {
+  id: string;
+  username: string;
+  category: string;
+  word: string;
+  wordKey: string;
+  voteCount: number;
+  votedBy: string[];
+  approved?: boolean;
 }
 
 export interface ThirtyOneState {
@@ -46,6 +59,14 @@ export interface ThirtyOneState {
   history: HistoryEntry[];
   winner: Team | null;
   recorded?: boolean;
+  questionCatalog: FavoredQuestionCategory[];
+  questionCatalogLoaded: boolean;
+  questions: Record<string, FavoredQuestionCategory>;
+  answers: Record<string, string | null>;
+  easyWords: string[];
+  recommendations: Recommendation[];
+  voteStatuses: Record<string, FavoredWordVoteStatus>;
+  pendingVotes: Record<string, { recommendationId: string; category: string; wordKey: string; voteCount: number; approved: boolean }>;
 }
 
 export const EASY_WORDS_PER_CARD = 4;
@@ -88,10 +109,30 @@ function judgeId(state: ThirtyOneState, connected: Set<string>): string | null {
 }
 
 function drawCard(state: ThirtyOneState) {
-  if (state.easyDeck.length < EASY_WORDS_PER_CARD) state.easyDeck = shuffle(EASY_WORDS.map((_, index) => index));
-  if (state.hardDeck.length < HARD_WORDS_PER_CARD) state.hardDeck = shuffle(HARD_WORDS.map((_, index) => index));
-  const easy = state.easyDeck.splice(0, EASY_WORDS_PER_CARD).map(index => EASY_WORDS[index]);
-  const hard = state.hardDeck.splice(0, HARD_WORDS_PER_CARD).map(index => HARD_WORDS[index]);
+  const easyWords = state.easyWords.length ? state.easyWords : EASY_WORDS;
+  const boosted = new Set(state.recommendations.map(item => item.wordKey));
+  const refillEasy = () => shuffle(easyWords.flatMap((word, index) =>
+    Array<number>(boosted.has(normalizeFavoredWord(word)) ? 10 : 1).fill(index)
+  ));
+  const selected = new Set<string>();
+  const easy: string[] = [];
+  const hard: string[] = [];
+  while (easy.length < EASY_WORDS_PER_CARD) {
+    if (!state.easyDeck.length) state.easyDeck = refillEasy();
+    const word = easyWords[state.easyDeck.pop()!];
+    const key = normalizeFavoredWord(word);
+    if (selected.has(key)) continue;
+    selected.add(key);
+    easy.push(word);
+  }
+  while (hard.length < HARD_WORDS_PER_CARD) {
+    if (!state.hardDeck.length) state.hardDeck = shuffle(HARD_WORDS.map((_, index) => index));
+    const word = HARD_WORDS[state.hardDeck.pop()!];
+    const key = normalizeFavoredWord(word);
+    if (selected.has(key)) continue;
+    selected.add(key);
+    hard.push(word);
+  }
   state.card = [...easy, ...hard];
   state.marks = state.card.map(() => false);
 }
@@ -130,9 +171,47 @@ function resetToLobby(state: ThirtyOneState) {
   state.judgeAt = 0;
   state.history = [];
   state.winner = null;
+  state.questionCatalog = [];
+  state.questionCatalogLoaded = false;
+  state.questions = {};
+  state.answers = {};
+  state.easyWords = [];
+  state.recommendations = [];
+  state.voteStatuses = {};
+  state.pendingVotes = {};
+}
+
+function assignQuestion(state: ThirtyOneState, userId: string) {
+  if (state.questions[userId]) return;
+  const questions = state.questionCatalog.length ? state.questionCatalog : FAVORED_QUESTION_CATEGORIES;
+  state.questions[userId] = questions[randomInt(questions.length)];
+}
+
+function answerTargets(state: ThirtyOneState) {
+  return Object.values(state.seats).flatMap(seat => {
+    const word = state.answers[seat.id];
+    const question = state.questions[seat.id];
+    return typeof word === "string" && question
+      ? [{ category: question.category, word, wordKey: normalizeFavoredWord(word) }]
+      : [];
+  });
 }
 
 function startGame(state: ThirtyOneState) {
+  state.recommendations = Object.values(state.seats).sort((a, b) => a.order - b.order).flatMap(seat => {
+    const word = state.answers[seat.id];
+    const question = state.questions[seat.id];
+    if (typeof word !== "string" || !question) return [];
+    const wordKey = normalizeFavoredWord(word);
+    const status = state.voteStatuses[favoredWordKey(question.category, wordKey)];
+    return [{ id: seat.id, username: seat.username, category: question.category, word, wordKey, voteCount: status?.voteCount ?? 0, votedBy: status?.votedBy ?? [], approved: status?.approved ?? false }];
+  });
+  const easy = new Map((state.easyWords.length ? state.easyWords : EASY_WORDS).map(word => [normalizeFavoredWord(word), word]));
+  for (const recommendation of state.recommendations) easy.set(recommendation.wordKey, recommendation.word);
+  state.easyWords = [...easy.values()];
+  state.easyDeck = [];
+  state.hardDeck = [];
+  state.pendingVotes = {};
   state.scores = { red: 0, blue: 0 };
   state.rotation = { red: 0, blue: 0 };
   state.history = [];
@@ -176,7 +255,9 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   create: () => ({
     phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: DEFAULT_POINTS_TO_WIN, graceSeconds: DEFAULT_GRACE_SECONDS, draftTurn: "red",
     scores: { red: 0, blue: 0 }, turn: "red", turnPhase: "ready", describerId: null, easyDeck: [], hardDeck: [], card: [], marks: [], endsAt: 0, judgeAt: 0,
-    rotation: { red: 0, blue: 0 }, history: [], winner: null
+    rotation: { red: 0, blue: 0 }, history: [], winner: null,
+    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {},
+    easyWords: [], recommendations: [], voteStatuses: {}, pendingVotes: {}
   }),
 
   migrate(state) {
@@ -190,6 +271,38 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       state.turnPhase = "ready";
       state.endsAt = 0;
       state.judgeAt = 0;
+    }
+  },
+
+  async prepare(state, actor, message, env) {
+    if (!state.questionCatalogLoaded &&
+      (message.type === "seat" || message.type === "scramble" || message.type === "scramble_teams" || message.type === "draft" || message.type === "start" || message.type === "begin")) {
+      state.questionCatalog = await listFavoredQuestionCategories(env.DB);
+      state.questionCatalogLoaded = true;
+    }
+    if (message.type === "begin" && actor.isHost && state.phase === "draft" && !validateGameStart(state)) {
+      const [favoredWords, statuses] = await Promise.all([
+        listFavoredWords(env.DB),
+        loadFavoredWordVoteStatuses(env.DB, answerTargets(state), Object.keys(state.seats))
+      ]);
+      const words = new Map(EASY_WORDS.map(word => [normalizeFavoredWord(word), word]));
+      for (const { word } of favoredWords) {
+        const key = normalizeFavoredWord(word);
+        if (!words.has(key)) words.set(key, word);
+      }
+      state.easyWords = [...words.values()];
+      state.voteStatuses = Object.fromEntries(statuses);
+    }
+    if (message.type === "recommendation_vote" && state.phase === "playing" && state.turnPhase === "running" &&
+      Date.now() >= state.judgeAt && state.seats[actor.userId]) {
+      const recommendation = state.recommendations.find(item => item.id === message.recommendationId);
+      if (!recommendation || recommendation.votedBy.includes(actor.userId) ||
+        !state.card.some(word => normalizeFavoredWord(word) === recommendation.wordKey)) return;
+      const status = await addFavoredWordVote(env.DB, recommendation, actor.userId);
+      state.pendingVotes[JSON.stringify([actor.userId, recommendation.id])] = {
+        recommendationId: recommendation.id, category: recommendation.category,
+        wordKey: recommendation.wordKey, voteCount: status.voteCount, approved: status.approved
+      };
     }
   },
 
@@ -209,6 +322,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         }
         if (!seat && Object.keys(state.seats).length >= thirtyone.info.maxPlayers) return { error: "The game is full." };
         state.seats[actor.userId] = { id: actor.userId, username: actor.username, team, role, order: seat?.order ?? state.nextOrder++ };
+        assignQuestion(state, actor.userId);
         return "save";
       }
       case "assign": {
@@ -228,6 +342,8 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "player"))) return "ignore";
         delete state.seats[target.id];
+        delete state.questions[target.id];
+        delete state.answers[target.id];
         return "save";
       }
       case "scramble": {
@@ -239,6 +355,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         const teams = shuffle<Team>(["red", "blue"]);
         picked.forEach(([id, username], index) => {
           state.seats[id] = { id, username, team: teams[index], role: "captain", order: state.nextOrder++ };
+          assignQuestion(state, id);
         });
         return "save";
       }
@@ -256,6 +373,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
             : counts.red < counts.blue ? "red" : "blue";
           const role = index < 2 ? "captain" : "player";
           state.seats[id] = { id, username, team, role, order: state.nextOrder++ };
+          assignQuestion(state, id);
           counts[team]++;
         });
         return "save";
@@ -266,6 +384,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         if (problem) return { error: problem };
         state.pointsToWin = message.pointsToWin as number;
         state.graceSeconds = message.graceSeconds as number;
+        Object.keys(state.seats).forEach(id => assignQuestion(state, id));
         state.draftTurn = randomInt(2) === 0 ? "red" : "blue";
         state.phase = "draft";
         return "save";
@@ -278,6 +397,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         if (!username || state.seats[id]) return { error: "That player is no longer available." };
         if (Object.keys(state.seats).length >= thirtyone.info.maxPlayers) return { error: "The game is full." };
         state.seats[id] = { id, username, team: seat.team, role: "player", order: state.nextOrder++ };
+        assignQuestion(state, id);
         state.draftTurn = other(state.draftTurn);
         return "save";
       }
@@ -286,6 +406,33 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         const problem = validateGameStart(state);
         if (problem) return { error: problem };
         startGame(state);
+        return "save";
+      }
+      case "question_answer": {
+        if ((state.phase !== "lobby" && state.phase !== "draft") || !seat || !state.questions[seat.id]) return "ignore";
+        if (message.word === null) {
+          state.answers[seat.id] = null;
+          return "save";
+        }
+        if (typeof message.word !== "string") return { error: "Enter one word or skip the question." };
+        const word = message.word.trim().replace(/\s+/g, " ");
+        if (!word || word.length > 60) return { error: "Your answer must be 1-60 characters, or you can skip." };
+        state.answers[seat.id] = word;
+        return "save";
+      }
+      case "recommendation_vote": {
+        if (state.phase !== "playing" || state.turnPhase !== "running" || now < state.judgeAt || !seat) return "ignore";
+        const id = typeof message.recommendationId === "string" ? message.recommendationId : "";
+        const pendingKey = JSON.stringify([actor.userId, id]);
+        const pending = state.pendingVotes[pendingKey];
+        if (!pending || !state.card.some(word => normalizeFavoredWord(word) === pending.wordKey)) return "ignore";
+        for (const recommendation of state.recommendations) {
+          if (recommendation.category !== pending.category || recommendation.wordKey !== pending.wordKey) continue;
+          recommendation.voteCount = Math.max(recommendation.voteCount, pending.voteCount);
+          recommendation.approved = pending.approved;
+          if (!recommendation.votedBy.includes(actor.userId)) recommendation.votedBy.push(actor.userId);
+        }
+        delete state.pendingVotes[pendingKey];
         return "save";
       }
       case "open":
@@ -375,6 +522,10 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   kick(state, userId) {
     if (!state.seats[userId]) return false;
     delete state.seats[userId];
+    if (state.phase === "lobby" || state.phase === "draft") {
+      delete state.questions[userId];
+      delete state.answers[userId];
+    }
     return true;
   },
 
@@ -397,11 +548,12 @@ export const thirtyone: GameModule<ThirtyOneState> = {
 
   snapshot(state, viewerId, connected) {
     const judge = state.seats[judgeId(state, connected) ?? ""];
-    // The card is secret: only the describer and the judge may read it, and only once it is open.
-    const seesCard = state.phase === "playing" && state.turnPhase === "running" && (viewerId === state.describerId || viewerId === judge?.id
-      // Displays only get to see the words once the other team's captain is scoring.
-      || (viewerId === DISPLAY_VIEWER && Date.now() >= state.judgeAt));
+    // The card stays secret from everyone else until scoring begins.
+    const scoring = state.phase === "playing" && state.turnPhase === "running" && Date.now() >= state.judgeAt;
+    const seesCard = state.phase === "playing" && state.turnPhase === "running" &&
+      (viewerId === state.describerId || viewerId === judge?.id || scoring);
     const describer = state.seats[state.describerId ?? ""];
+    const question = state.questions[viewerId];
     return {
       phase: state.phase,
       round: state.round,
@@ -410,6 +562,13 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       turnSeconds: TURN_SECONDS,
       wordsPerCard: WORDS_PER_CARD,
       draftTurn: state.draftTurn,
+      myQuestion: (state.phase === "lobby" || state.phase === "draft") && state.seats[viewerId] && question
+        ? { ...question, answer: state.answers[viewerId] ?? "", answered: Object.prototype.hasOwnProperty.call(state.answers, viewerId) }
+        : null,
+      recommendations: scoring ? state.recommendations.filter(item => state.card.some(word => normalizeFavoredWord(word) === item.wordKey)).map(item => ({
+        id: item.id, username: item.username, category: item.category, word: item.word,
+        voteCount: item.voteCount, approved: item.approved ?? item.voteCount >= 3, hasVoted: item.votedBy.includes(viewerId)
+      })) : [],
       wordPoolSize: EASY_WORDS.length + HARD_WORDS.length,
       seats: Object.values(state.seats).sort((a, b) => a.order - b.order).map(({ id, username, team, role }) => ({ id, username, team, role, connected: connected.has(id) })),
       scores: state.scores,

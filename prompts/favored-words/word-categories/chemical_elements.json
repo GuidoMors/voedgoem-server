@@ -1,0 +1,235 @@
+{
+  "category": "chemical_elements",
+  "question": "Name an element a mad scientist would hoard in a secret lab.",
+  "pre_sentence": "dissolved in",
+  "words": [
+    {
+      "word": "Aluminum",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Argon",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Bismuth",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Boron",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Bromine",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Calcium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Carbon",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Chlorine",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Cobalt",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Copper",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Gallium",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Gold",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Helium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Hydrogen",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Iodine",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Iron",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Lead",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Lithium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Magnesium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Mercury",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Neon",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Nickel",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Nitrogen",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Oxygen",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Phosphorus",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Platinum",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Potassium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Rhodium",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Ruthenium",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Silicon",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Silver",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Sodium",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Sulfur",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Tin",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Titanium",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Tungsten",
+      "tag": "31seconds",
+      "difficulty": "hard",
+      "custom": false
+    },
+    {
+      "word": "Uranium",
+      "tag": "31seconds",
+      "difficulty": "easy",
+      "custom": false
+    },
+    {
+      "word": "Zinc",
+      "tag": "ALL",
+      "difficulty": "easy",
+      "custom": false
+    }
+  ]
+}

@@ -2,9 +2,20 @@
 
 Server game rules, state and validation notes. Consult the implementation and tests for current behavior; coordinate UI changes with the sibling frontend.
 
-Word categories are maintained in this directory's `words/` text files.
-`npm run words` runs `scripts/build-words.mjs` to bundle them into
-`words.generated.ts`; edit the source lists rather than the generated file.
+Word categories are maintained in the shared
+`prompts/favored-words/word-categories/*.json` library. `npm run words` runs
+`scripts/build-words.mjs` to bundle entries tagged `ALL` or `woerdgoem` into
+`words.generated.ts`; edit the JSON sources rather than the generated file.
+Each category remains a separate source pool. A word listed in multiple
+categories keeps each association, while a board never contains duplicate words.
+
+Each seated player receives one category question before the match and may
+submit one answer or skip it. Submitted answers are forced onto that match's
+board anonymously; the results snapshot then reveals the answer, source
+category, question and recommending player. Seated players may each vote once
+per category/word. Three distinct thumbs-up add the word to the persistent
+`Favored Word` pool for that category; approved words are loaded into later
+boards alongside the generated `ALL` and `woerdgoem` pools.
 
 - Game roles are spymaster and operative, assigned to the red or blue team.
 - Lobby seating lets players choose a team and role. The host can configure word count/hint allowance; the game uses a draft phase before play.

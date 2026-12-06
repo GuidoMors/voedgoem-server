@@ -20,5 +20,8 @@
 	"platedispenser1":{"name": "platedispenser1", "img":"static/Cookaloor/images/tiles/dispenser_plate_1.jpg", "charges":1, "dispenserRate": 0, "isBlocking":true, "action":"dispenser", "isForTools": true, "dispenserItem":"dirty_plate", "progress":0, "progressType":"manual"},
 	"floorred":{"name": "floorred", "img":"static/Cookaloor/images/tiles/floor_red_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"",  "isForTools": false,"progress":1, "progressType":""},	
 	"floorblue":{"name": "floorblue", "img":"static/Cookaloor/images/tiles/floor_blue_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"",  "isForTools": false,"progress":2, "progressType":""},	
-	"flooryellow":{"name": "flooryellow", "img":"static/Cookaloor/images/tiles/floor_yellow_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"", "isForTools": false, "progress":3, "progressType":""}
+	"flooryellow":{"name": "flooryellow", "img":"static/Cookaloor/images/tiles/floor_yellow_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"", "isForTools": false, "progress":3, "progressType":""},
+	"servingtray":{"name":"servingtray","img":"static/Cookaloor/images/tiles/serving_tray.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"serve","dispenserItem":"","isForTools":false,"progress":0,"progressType":""},
+	"bell":{"name":"bell","img":"static/Cookaloor/images/tiles/bell.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"bell","dispenserItem":"","isForTools":false,"progress":0,"progressType":""},
+	"banbutton":{"name":"banbutton","img":"static/Cookaloor/images/tiles/button.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"ban","dispenserItem":"","isForTools":false,"progress":0,"progressType":""}
 }

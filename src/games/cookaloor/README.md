@@ -1,7 +1,52 @@
 # Cookaloor processing
 
-Rules are generated from `prompts/cookaloor/resources/` by
-`scripts/build-cookaloor-data.mjs`. Do not hand-edit `data.generated.ts`.
+Ingredients, tools, tiles and transitions are generated from
+`prompts/cookaloor/resources/` by `scripts/build-cookaloor-data.mjs`. Do not
+hand-edit `data.generated.ts`.
+
+## Editing recipes
+
+Edit [`recipes.ts`](./recipes.ts), the live recipe list used by cooperative,
+versus and Impasta. Each recipe has a name, an ordered list of ingredient IDs,
+points and a difficulty from 1 to 6. Ingredient order and repeated ingredients
+matter when matching a finished dish. Use IDs from `ingredients.json` and keep
+at least one recipe for each difficulty. Changes apply to newly selected recipes
+after the server restarts or is rebuilt; no generation step is needed. The
+recipe JSON under `prompts/cookaloor/resources/` is the original reference, not
+the live source.
+
+## Editing kitchens
+
+Edit [`kitchen-layouts.ts`](./kitchen-layouts.ts), the live source for both
+regular kitchens and the separate Impasta kitchen. Each grid row is on its own
+line; each quoted value is one tile. Changes are picked up when the server
+restarts or is rebuilt; no generation step is needed. The kitchen JSON under
+`prompts/cookaloor/resources/` is the original reference, not the live source.
+
+Add a regular kitchen to `COOKALOOR_KITCHEN_LAYOUTS` with a unique key and
+numeric `id`, a `name`, `teamsize` and `grid`. The key is its saved map ID, so
+avoid renaming existing keys. Use consistent row widths and enough accessible
+starting locations. Team gates determine whether it appears in versus or
+cooperative; see below. Edit `IMPASTA_LAYOUT` separately for Impasta.
+
+Tile codes:
+
+- `"   "` is floor; `" 0 "` through `" 9 "` and `" a "` through `" i "`
+  are floor and starting positions for teams 1 and 2, respectively.
+- `XXX` is a table, `XpX` a table with a clean plate, and `111`, `222`, `333`
+  are red, blue and yellow team gates.
+- `fur` is a furnace with a pan, `cut` a cutting board, `sub` a submission
+  counter, `trs` trash and `pld` a plate dispenser.
+- `sil`, `sir`, `sit`, `sib` are sinks facing left, right, top and bottom.
+- `pod`, `chd`, `cad`, `bud`, `med`, `cud`, `tod`, `sad` dispense potato,
+  cheese, cabbage, bun, meat, cucumber, tomato and sausage, respectively.
+- In the Impasta layout, `bnb` is the ban button, `bel` the bell, and `t01`
+  through `t07` are potential serving trays. Tray markers activate in numeric
+  order, one per recipe, and unused markers become tables. Keep at least seven
+  uniquely numbered markers. Impasta starts players on floor tiles rather than
+  using regular starting markers.
+- Full tile IDs from `tiles.json` are also accepted. Unknown codes and invalid
+  tray configurations cause an explicit error rather than silently becoming floor.
 
 ## Starting a game
 
@@ -26,6 +71,15 @@ Rules are generated from `prompts/cookaloor/resources/` by
 - Back to lobby is host-only and sends `exit` from results. It saves the lobby
   phase, clears match timers, items, feedback and recipes, and preserves seats.
   Reloading after exit stays in the lobby; another match requires Start Cookaloor.
+
+## Kitchens and movement
+
+- Cooperative kitchen choices exclude every map containing a team-gate tile;
+  kitchens with team gates are reserved for versus.
+- The player's 30/64-tile collision footprint is offset 10 pixels down from its
+  base anchor. Movement blocking, interaction targeting, pickup, and slip checks
+  use this aligned vertical geometry so stopping distances match from either side
+  of a counter.
 
 ## Ground processing
 
@@ -61,8 +115,6 @@ Rules are generated from `prompts/cookaloor/resources/` by
 - Interaction priority remains drop, closest eligible pickup, dispenser, other
   tile behavior. Pickup uses the original forward point and 40/64-tile radius,
   facing-side checks, and raised counter-item position, not an exact-cell lookup.
-  Target coordinates convert the current collider-top anchor to the reference
-  game's collider-bottom convention without changing movement or collisions.
 - Drop appends all ingredients in order. If both stacks have tools, retain the
   carried tool while placing ingredients; otherwise transfer it. Tool dispensers
   reject drops, and trash deletes ingredients while retaining the carried tool.
@@ -107,6 +159,42 @@ Rules are generated from `prompts/cookaloor/resources/` by
   events retain their original deadlines after reload. Aborting, exiting, and
   starting a match clear feedback without reusing sequence IDs.
 - Migration initializes missing submission fields for existing lobbies.
+
+## Impasta mode
+
+- Impasta is a separate host-selectable mode with a 3-chef minimum and 12-chef
+  maximum. It uses a dedicated kitchen unavailable in other modes. The host
+  chooses a whole-number duration from 1 to 30 minutes (6 by default). The map removes
+  submission counters and team gates; it includes a red ban button and bell.
+- The map scales to exactly one serving-tray location per shared recipe. Each
+  active tray starts with a clean plate, while unused tray locations become
+  regular tables. Meals are stored on individual trays, so chefs can collect
+  the clean plate first and return each plated order to its own tray.
+- Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8 and 3 for
+  9–12. Everyone sees the same recipe list. There is one recipe per chef up to
+  seven; the seven-recipe difficulties are 1, 2, 3, 4, 5, 6 and 6. Each chef
+  above seven randomly upgrades a different non-6 recipe to difficulty 6, so
+  all seven are difficulty 6 at twelve chefs. Actual recipes are selected at
+  those difficulties; duplicates are allowed when a difficulty pool runs out.
+- The round timer starts after the normal countdown. All orders remain required,
+  even if a chef is banned. Banning every imposter does not end the round.
+- Complete meals must be plated and placed on the serving trays before the bell
+  is rung. While the bell is pending, no meal can be placed or removed. Any
+  Good Chef may cancel it by interacting with the bell again during its
+  10-second window; an imposter may ring it but cannot cancel it.
+- If the bell remains uncancelled for 10 seconds, the tray wins for Good
+  Chefs only when it contains exactly one correctly plated meal for every
+  shared recipe. Missing, extra, incorrectly ordered, or unplated meals win the
+  round for imposters. If time expires first, imposters win.
+- Good Chefs can use the kitchen-ban button once each. The server requires
+  the chef to be beside that physical tile; opening the target selection spends
+  that one activation, even if canceled. A banned chef is removed from play and
+  has their role revealed. Imposters cannot open or submit a ban.
+- Live snapshots disclose only the viewer's role, while all recipes are shared.
+  Banned chefs' roles are revealed to everyone, and all roles are revealed
+  after the result. Older active rounds with more than seven recipes retain
+  their historical tray positions; old over-capacity lobbies must reduce to 12
+  chefs to start.
 
 Validate with:
 

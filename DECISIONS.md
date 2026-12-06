@@ -54,9 +54,9 @@ This is a living record of decisions that shape the server. It describes the cur
 
 ## Word lists are generated during lifecycle scripts
 
-**Decision:** Text word lists are bundled into generated TypeScript by `scripts/build-words.mjs`, which runs before typecheck, build, and deploy. Codenames lists are read from `src/games/codenames/words/`; the 31 Seconds easy and hard pools are read from `prompts/31seconds/`.
+**Decision:** The shared JSON word library in `prompts/favored-words/word-categories/` is bundled into generated TypeScript by `scripts/build-words.mjs`, which runs before tests, typecheck, build, and deploy. Codenames uses `ALL` and `woerdgoem` entries while preserving category membership; 31 Seconds uses `ALL` and `31seconds` entries separated by difficulty. Favored question defaults are generated from each category's `pre_sentence` and `question`; admin edits are stored as per-category overrides in D1.
 
-**Rationale:** Word data remains maintainable as text files while the Worker receives a build-time module it can import.
+**Rationale:** One curated source can serve both games without mixing game-specific entries, while the Worker receives build-time modules it can import. D1 overrides let admins edit question text without trying to modify the deployed Worker's source files.
 
 ## Real-time progression is opt-in
 

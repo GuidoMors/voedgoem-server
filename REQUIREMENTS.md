@@ -86,9 +86,7 @@ The current routes are implemented in `src/index.ts`. Principal routes:
 | `DELETE` | `/api/lobbies/:id` | Host or admin closes lobby |
 | `GET` | `/api/stats/:game` | Read game statistics |
 | `GET` | `/api/chat/hub/ws` | Authenticated hub chat WebSocket |
-| `POST` | `/api/word-feedback` | Non-display user reports or recommends a word |
-| `GET` | `/api/admin/word-feedback` | Admin reads feedback |
-| `DELETE` | `/api/admin/word-feedback` | Admin removes feedback by word key |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/admin/favored-words` | Admin lists, adds, restores or bans category-specific Favored Words |
 | `GET` | `/api/pass-time/clocks` | Read the clock catalog; seeds missing starters |
 | `POST` | `/api/admin/pass-time/clocks` | Admin adds a custom clock |
 | `PUT`, `DELETE` | `/api/admin/pass-time/clocks/:id` | Admin edits or removes a custom clock |
