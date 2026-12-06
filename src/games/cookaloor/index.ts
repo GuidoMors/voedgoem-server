@@ -530,8 +530,9 @@ function movePlayers(state: CookaloorState) {
     if (!movement.up && !movement.down && !movement.left && !movement.right) continue;
     const horizontal = movement.left ? -1 : movement.right ? 1 : 0;
     const vertical = movement.up ? -1 : movement.down ? 1 : 0;
-    let dx = horizontal * step;
-    let dy = vertical * step;
+    const walkingStep = state.mode === "impasta" && player.banned ? step * 0.85 : step;
+    let dx = horizontal * walkingStep;
+    let dy = vertical * walkingStep;
     if (horizontal !== 0 && vertical !== 0) {
       dx *= 0.71;
       dy *= 0.71;

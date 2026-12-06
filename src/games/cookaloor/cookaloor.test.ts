@@ -929,6 +929,43 @@ test("finished matches persist before hibernation and can return durably to the 
   }
 });
 
+test("banned Impasta chefs walk at 85% speed without slowing their slips", () => {
+  const state = impastaGame();
+  const grid = cookaloor.snapshot(state, cook.userId, new Set()).grid;
+  const isFloor = (tile: string | undefined) => tile === "floor1" || tile === "floorblack";
+  const spot = grid.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y })))
+    .find(({ tile, x, y }) => isFloor(tile) && isFloor(grid[y]?.[x + 1]) &&
+      isFloor(grid[y + 1]?.[x]) && isFloor(grid[y + 1]?.[x + 1]));
+  assert.ok(spot);
+  state.items = [];
+  const player = state.players[cook.userId];
+  Object.assign(player, { x: spot.x, y: spot.y });
+  const step = (18 / 64) * (14 / 28);
+  for (const diagonal of [false, true]) {
+    player.movement = { up: false, down: diagonal, left: false, right: true };
+    const normal = structuredClone(state);
+    const banned = structuredClone(state);
+    banned.players[cook.userId].banned = true;
+    cookaloor.tick(normal);
+    cookaloor.tick(banned);
+    const normalPlayer = normal.players[cook.userId];
+    const bannedPlayer = banned.players[cook.userId];
+    const expected = step * (diagonal ? 0.71 : 1);
+    assert.ok(Math.abs(normalPlayer.x - spot.x - expected) < 1e-10);
+    assert.ok(Math.abs(bannedPlayer.x - spot.x - expected * 0.85) < 1e-10);
+    assert.ok(Math.abs(normalPlayer.y - spot.y - (diagonal ? expected : 0)) < 1e-10);
+    assert.ok(Math.abs(bannedPlayer.y - spot.y - (diagonal ? expected * 0.85 : 0)) < 1e-10);
+  }
+  player.slip = { ticks: 100, dx: 1, dy: 0 };
+  const normal = structuredClone(state);
+  const banned = structuredClone(state);
+  banned.players[cook.userId].banned = true;
+  cookaloor.tick(normal);
+  cookaloor.tick(banned);
+  assert.ok(Math.abs(normal.players[cook.userId].x - spot.x - 0.25 / 7) < 1e-10);
+  assert.equal(banned.players[cook.userId].x, normal.players[cook.userId].x);
+});
+
 test("Cookaloor movement advances continuously instead of jumping one tile", () => {
   const state = cookaloor.create();
   cookaloor.handle(state, { userId: "u1", username: "Ada", isHost: true }, { type: "seat" });

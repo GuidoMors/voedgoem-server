@@ -192,6 +192,8 @@ Tile codes:
   removed from play and has their role revealed. Their held stack is dropped on
   the nearest empty floor or ordinary counter not occupied by another chef. A ban with held items
   is rejected if no such tile is available. Imposters cannot open or submit a ban.
+  When combined with the banned-chef walking feature, banned chefs walk at 85%
+  of normal speed.
 - Live snapshots disclose only the viewer's role, while all recipes are shared.
   Banned chefs' roles are revealed to everyone, and all roles are revealed
   after the result. Successful bans record the banning chef's name, revealed
