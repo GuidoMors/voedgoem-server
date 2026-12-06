@@ -412,6 +412,16 @@ function mergeStack(existing: Pick<GroundItem, "ingredients" | "tool">, held: Co
   return { hands: { ...emptyHands(), tool: keepTool ? held.tool : null }, combined };
 }
 
+function takeIngredientsOntoPlate(existing: Pick<GroundItem, "ingredients" | "tool">, player: CookPlayer) {
+  if (player.hands.tool !== "plate" || player.hands.ingredients.length || !existing.tool || !existing.ingredients.length) return false;
+  player.hands.ingredients = existing.ingredients;
+  existing.ingredients = [];
+  player.hands.progress = 0;
+  player.hands.progressType = "";
+  applyCombinations(player.hands);
+  return true;
+}
+
 function closestDropTile(state: CookaloorState, player: CookPlayer) {
   const occupied = new Set(state.items.map(item => `${item.x},${item.y}`));
   for (const other of Object.values(state.players)) {
@@ -1200,6 +1210,14 @@ export const cookaloor: GameModule<CookaloorState> = {
           let meal = state.trayMeals.find(entry => entry.x === target.x && entry.y === target.y);
           const existing = meal ?? ground;
           if (existing) {
+            if (takeIngredientsOntoPlate(existing, player)) {
+              if (ground && !meal) {
+                delete ground.processingPlayerId;
+                ground.progress = 0;
+                ground.progressType = "";
+              }
+              return "save";
+            }
             if (!player.hands.ingredients.length && existing.tool && player.hands.tool) return idleOutcome;
             player.hands = mergeStack(existing, player.hands).hands;
             if (ground && !meal) {
@@ -1235,6 +1253,12 @@ export const cookaloor: GameModule<CookaloorState> = {
         const existing = closestItem(state, player) ?? groundAt(state, target.x, target.y);
         let stack: GroundItem;
         if (existing) {
+          if (takeIngredientsOntoPlate(existing, player)) {
+            delete existing.processingPlayerId;
+            existing.progress = 0;
+            existing.progressType = "";
+            return "save";
+          }
           delete existing.processingPlayerId;
           if (held.ingredients.length) {
             existing.progress = 0;

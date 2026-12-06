@@ -1459,17 +1459,17 @@ test("empty pans do not start cooking, and adding only a second tool preserves p
   player.hands.ingredients = ["meat"];
   cookaloor.handle(state, cook, { type: "act" });
   tickFor(state, 2 * 28);
-  player.hands.tool = "plate";
+  player.hands.tool = "dirty_plate";
   cookaloor.handle(state, cook, { type: "act" });
   assert.equal(pan.progress, 2);
   assert.equal(pan.tool, "pan");
-  assert.equal(player.hands.tool, "plate");
+  assert.equal(player.hands.tool, "dirty_plate");
   player.hands.ingredients = ["meat"];
   cookaloor.handle(state, cook, { type: "act" });
   assert.equal(pan.progress, 0);
   assert.deepEqual(pan.ingredients, ["meat", "meat"]);
   assert.deepEqual(player.hands.ingredients, []);
-  assert.equal(player.hands.tool, "plate");
+  assert.equal(player.hands.tool, "dirty_plate");
 });
 
 test("sink washing places the dish down, pauses on movement and carrying, then resumes for four total seconds", () => {
@@ -1629,6 +1629,64 @@ test("submitting ingredients onto an existing plate consumes the plate without l
   assert.equal(state.items.length, 0);
   assert.equal(player.hands.tool, "pan");
   assert.deepEqual(player.hands.ingredients, []);
+});
+
+test("an empty plate takes a tool's ingredients and leaves the tool with processing reset", () => {
+  for (const tile of ["table1", "furnace1", "cuttingboard1", "floor1"]) {
+    const { state, player, station } = stationGame(tile, [], "plate");
+    const item = { id: "food", ...station, ingredients: ["bun", "tomato"], tool: "pan",
+      progress: 10, progressType: "cook", processingPlayerId: "another-chef" };
+    state.items = [item];
+    assert.equal(cookaloor.handle(state, cook, { type: "act" }), "save");
+    assert.deepEqual(player.hands, { ingredients: ["bun", "tomato"], tool: "plate", progress: 0, progressType: "" });
+    assert.deepEqual(item.ingredients, []);
+    assert.equal(item.tool, "pan");
+    assert.equal(item.progress, 0);
+    assert.equal(item.progressType, "");
+    assert.equal(item.processingPlayerId, undefined);
+    assert.equal(state.items[0], item);
+  }
+});
+
+test("plate pickup preserves ordinary stacking for a filled plate or a tool-less pile", () => {
+  const filled = stationGame("table1", ["bun"], "plate");
+  filled.state.items = [{ id: "food", ...filled.station, ingredients: ["tomato"], tool: "pan", progress: 0, progressType: "" }];
+  assert.equal(cookaloor.handle(filled.state, cook, { type: "act" }), "save");
+  assert.deepEqual(filled.state.items[0].ingredients, ["tomato", "bun"]);
+  assert.equal(filled.state.items[0].tool, "pan");
+  assert.equal(filled.player.hands.tool, "plate");
+  assert.deepEqual(filled.player.hands.ingredients, []);
+
+  const toolLess = stationGame("table1", [], "plate");
+  toolLess.state.items = [{ id: "food", ...toolLess.station, ingredients: ["tomato"], tool: null, progress: 0, progressType: "" }];
+  assert.equal(cookaloor.handle(toolLess.state, cook, { type: "act" }), "save");
+  assert.deepEqual(toolLess.state.items[0].ingredients, ["tomato"]);
+  assert.equal(toolLess.state.items[0].tool, "plate");
+  assert.equal(toolLess.player.hands.tool, null);
+});
+
+test("an empty plate collects ingredients from an unfinished Impasta tray", () => {
+  for (const source of ["ground", "meal"]) {
+    const state = impastaGame();
+    const playerId = state.order[0];
+    const player = state.players[playerId];
+    const [tray] = impastaTrayPositions(state);
+    state.items = [];
+    if (source === "ground") {
+      state.items.push({ id: "food", ...tray, ingredients: ["tomato"], tool: "pan", progress: 7, progressType: "cook" });
+    } else {
+      state.trayMeals = [{ id: 1, ownerId: playerId, ...tray, ingredients: ["tomato"], tool: "pan" }];
+    }
+    faceImpastaTile(state, playerId, "servingtray");
+    player.hands = { ingredients: [], tool: "plate", progress: 0, progressType: "" };
+    assert.equal(cookaloor.handle(state, { userId: playerId, username: player.username, isHost: false }, { type: "act" }), "save");
+    assert.deepEqual(player.hands.ingredients, ["tomato"]);
+    assert.equal(player.hands.tool, "plate");
+    const remaining = source === "ground" ? state.items[0] : state.trayMeals[0];
+    assert.deepEqual(remaining.ingredients, []);
+    assert.equal(remaining.tool, "pan");
+    if (source === "ground") assert.equal(state.items[0].progress, 0);
+  }
 });
 
 test("merging a stack preserves its plate, retains the carried pan, and applies all ordered combinations", () => {

@@ -120,6 +120,8 @@ Tile codes:
 - Drop appends all ingredients in order. If both stacks have tools, retain the
   carried tool while placing ingredients; otherwise transfer it. Tool dispensers
   reject drops, and trash deletes ingredients while retaining the carried tool.
+- An empty held plate instead collects all ingredients from another tool, leaving
+  that tool in place and resetting its processing.
 - Combine rules run until stable. Ordered wildcard replacements require the
   named contiguous ingredients and preserve surrounding contents and duplicates.
   A cyclic combination configuration raises an explicit error.
