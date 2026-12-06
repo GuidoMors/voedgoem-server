@@ -1,5 +1,15 @@
 # Current Status
 
+## 2026-12-06 Impasta and favored words release
+
+- Merged server `f65eddc` and frontend `29f8383` to `main`; applied production
+  D1 migrations 0014–0016 and deployed API version
+  `92495b16-0548-4f31-b7c2-0cf16bf04809`.
+- Focused game tests, typecheck and Worker dry-run passed. Six Cookaloor
+  movement/interaction failures in the older full suite were reproduced
+  against the pre-refactor baseline.
+- Production `/api/health` returned OK and both frontend hosts served the new build.
+
 ## 2026-12-04 Plenet merge
 
 - Merged shared globe views and reviewer-controlled true/false questions
