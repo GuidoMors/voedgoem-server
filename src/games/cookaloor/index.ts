@@ -258,7 +258,13 @@ function createPlayer(id: string, username: string, state: CookaloorState, team:
 
 function assignImpastaRecipes(state: CookaloorState) {
   const recipeCount = Math.min(state.order.length, MAX_IMPASTA_RECIPES);
-  const difficulties = Array.from({ length: recipeCount }, (_, index) => Math.min(index + 1, 6));
+  const smallGameDifficulties: Record<number, number[]> = {
+    3: [1, 3, 6],
+    4: [1, 3, 5, 6],
+    5: [1, 2, 4, 5, 6]
+  };
+  const difficulties = smallGameDifficulties[recipeCount] ??
+    Array.from({ length: recipeCount }, (_, index) => Math.min(index + 1, 6));
   const upgrades = shuffled(difficulties.flatMap((difficulty, index) => difficulty < 6 ? [index] : []));
   for (const index of upgrades.slice(0, Math.max(0, state.order.length - MAX_IMPASTA_RECIPES))) {
     difficulties[index] = 6;

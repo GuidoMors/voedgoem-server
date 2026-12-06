@@ -177,7 +177,9 @@ Tile codes:
   last required meal this way also triggers the automatic win.
 - Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8 and 3 for
   9–12. Everyone sees the same recipe list. There is one recipe per chef up to
-  seven; the seven-recipe difficulties are 1, 2, 3, 4, 5, 6 and 6. Each chef
+  seven. For 3, 4 and 5 chefs, the respective difficulties are 1/3/6,
+  1/3/5/6 and 1/2/4/5/6. For 6 chefs they are 1/2/3/4/5/6; for seven,
+  1/2/3/4/5/6/6. Each chef
   above seven randomly upgrades a different non-6 recipe to difficulty 6, so
   all seven are difficulty 6 at twelve chefs. Actual recipes are selected at
   those difficulties; duplicates are allowed when a difficulty pool runs out.

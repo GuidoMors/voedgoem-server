@@ -273,16 +273,23 @@ test("Impasta shares at most seven recipes and scales their actual difficulty up
     assert.equal(Object.values(state.players).filter(player => player.impastaRole === "imposter").length, expectedImposters);
     assert.equal(state.recipes.length, Math.min(players, 7));
     const difficulties = state.recipes.map(recipe => recipe.difficulty);
-    assert.equal(difficulties.filter(value => value === 6).length, Math.max(0, players - 5));
+    assert.equal(difficulties.filter(value => value === 6).length, Math.max(1, players - 5));
     for (const recipe of state.recipes) {
       assert.ok(COOKALOOR_RECIPES.some(definition =>
         definition.name === recipe.name && definition.difficulty === recipe.difficulty &&
         JSON.stringify(definition.ingredients) === JSON.stringify(recipe.ingredients)
       ), "upgraded recipes must actually contain the ingredients of a recipe at that difficulty");
     }
-    if (players <= 7) {
+    const expectedDifficulties: Record<number, number[]> = {
+      3: [1, 3, 6],
+      4: [1, 3, 5, 6],
+      5: [1, 2, 4, 5, 6],
+      6: [1, 2, 3, 4, 5, 6],
+      7: [1, 2, 3, 4, 5, 6, 6]
+    };
+    if (expectedDifficulties[players]) {
       assert.deepEqual([...difficulties].sort((a, b) => a - b),
-        Array.from({ length: players }, (_, index) => Math.min(index + 1, 6)));
+        expectedDifficulties[players]);
     }
     const levelSixRecipes = state.recipes.filter(recipe => recipe.difficulty === 6);
     assert.equal(new Set(levelSixRecipes.map(recipe => recipe.name)).size,
