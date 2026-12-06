@@ -419,20 +419,20 @@ test("Impasta chefs can take the clean plate from an individual serving tray", (
   assert.ok(!state.items.some(item => item.x === tray.x && item.y === tray.y));
 });
 
-test("Impasta trays accept and return meals even with an obsolete bell pending", () => {
+test("Impasta trays accept and return incorrect meals even with an obsolete bell pending", () => {
   const state = impastaGame();
   const playerId = state.order.find(id => state.players[id].impastaRole === "regular")!;
   const player = state.players[playerId];
-  const recipe = state.recipes[0];
+  const ingredients = ["poop"];
   const [trayPosition] = impastaTrayPositions(state);
   state.items = [];
   faceImpastaTile(state, playerId, "servingtray");
-  player.hands = { ingredients: [...recipe.ingredients], tool: "plate", progress: 0, progressType: "" };
+  player.hands = { ingredients: [...ingredients], tool: "plate", progress: 0, progressType: "" };
   cookaloor.handle(state, { userId: playerId, username: player.username, isHost: playerId === cook.userId }, {
     type: "act", direction: player.direction
   });
   assert.equal(state.trayMeals.length, 1);
-  assert.deepEqual(state.trayMeals[0].ingredients, recipe.ingredients);
+  assert.deepEqual(state.trayMeals[0].ingredients, ingredients);
   assert.equal(state.trayMeals[0].x, trayPosition.x);
   assert.equal(state.trayMeals[0].y, trayPosition.y);
   assert.equal(player.hands.tool, null);
@@ -443,13 +443,79 @@ test("Impasta trays accept and return meals even with an obsolete bell pending",
     type: "act", direction: player.direction
   }), "save");
   assert.equal(state.trayMeals.length, 0);
-  assert.deepEqual(player.hands.ingredients, recipe.ingredients);
+  assert.deepEqual(player.hands.ingredients, ingredients);
+});
+
+test("correct Impasta meals lock their tray for every chef and survive reload", () => {
+  const state = impastaGame();
+  const [playerId, otherId] = state.order;
+  const player = state.players[playerId];
+  state.recipes[0].ingredients = ["bun"];
+  for (const recipe of state.recipes.slice(1)) recipe.ingredients = ["tomato", "cucumber"];
+  state.items = [];
+  faceImpastaTile(state, playerId, "servingtray");
+  const actor = { userId: playerId, username: player.username, isHost: false };
+  player.hands = { ingredients: ["bun"], tool: "plate", progress: 0, progressType: "" };
+  assert.equal(cookaloor.handle(state, actor, { type: "act", direction: player.direction }), "save");
+  assert.equal(state.phase, "playing");
+  assert.equal(state.trayMeals[0].completedRecipeId, state.recipes[0].id);
+  assert.equal(cookaloor.snapshot(state, otherId, new Set()).trayMeals[0].completed, true);
+
+  const reloaded = structuredClone(state);
+  cookaloor.migrate(reloaded);
+  assert.equal(cookaloor.snapshot(reloaded, otherId, new Set()).trayMeals[0].completed, true);
+  for (const id of [playerId, otherId]) {
+    faceImpastaTile(reloaded, id, "servingtray");
+    const chef = reloaded.players[id];
+    const chefActor = { userId: id, username: chef.username, isHost: false };
+    const meal = structuredClone(reloaded.trayMeals[0]);
+    chef.hands = { ingredients: [], tool: null, progress: 0, progressType: "" };
+    assert.equal(cookaloor.handle(reloaded, chefActor, { type: "act", direction: chef.direction }), "ignore");
+    assert.equal(chef.hands.tool, null);
+    chef.hands = { ingredients: ["cheese"], tool: "pan", progress: 0, progressType: "" };
+    assert.equal(cookaloor.handle(reloaded, chefActor, { type: "act", direction: chef.direction }), "ignore");
+    assert.deepEqual(chef.hands.ingredients, ["cheese"]);
+    assert.equal(chef.hands.tool, "pan");
+    assert.deepEqual(reloaded.trayMeals[0], meal);
+  }
+});
+
+test("completing an order by stacking onto the starting plate locks the tray", () => {
+  const state = impastaGame();
+  const playerId = state.order[0];
+  const player = state.players[playerId];
+  state.recipes[0].ingredients = ["bun"];
+  for (const recipe of state.recipes.slice(1)) recipe.ingredients = ["tomato", "cucumber"];
+  faceImpastaTile(state, playerId, "servingtray");
+  player.hands = { ingredients: ["bun"], tool: "pan", progress: 0, progressType: "" };
+  assert.equal(cookaloor.handle(state, { userId: playerId, username: player.username, isHost: false }, {
+    type: "act", direction: player.direction
+  }), "save");
+  assert.equal(state.trayMeals[0].completedRecipeId, state.recipes[0].id);
+  assert.equal(state.trayMeals[0].tool, "plate");
+  assert.equal(player.hands.tool, "pan");
+});
+
+test("legacy matching meals claim at most the available number of duplicate recipes", () => {
+  const state = impastaGame();
+  state.recipes[0].ingredients = ["bun"];
+  state.recipes[1].ingredients = ["bun"];
+  for (const recipe of state.recipes.slice(2)) recipe.ingredients = ["tomato"];
+  state.trayMeals = impastaTrayPositions(state).slice(0, 3).map((tray, index) => ({
+    id: index + 1, ownerId: state.order[0], ...tray, ingredients: ["bun"], tool: "plate"
+  }));
+  cookaloor.migrate(state);
+  assert.deepEqual(state.trayMeals.map(meal => meal.completedRecipeId ?? null),
+    [state.recipes[0].id, state.recipes[1].id, null]);
+  assert.deepEqual(cookaloor.snapshot(state, state.order[0], new Set()).trayMeals.map(meal => meal.completed),
+    [true, true, false]);
 });
 
 test("Impasta tray stacking transfers ingredients from a held tool onto the starting plate", () => {
   const state = impastaGame();
   const playerId = state.order[0];
   const player = state.players[playerId];
+  for (const recipe of state.recipes) recipe.ingredients = ["bun", "bun", "bun"];
   const [tray] = impastaTrayPositions(state);
   faceImpastaTile(state, playerId, "servingtray");
   const actor = { userId: playerId, username: player.username, isHost: false };

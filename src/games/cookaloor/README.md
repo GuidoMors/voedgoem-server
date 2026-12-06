@@ -186,6 +186,10 @@ Tile codes:
 - Good Chefs win automatically when the trays contain exactly one correctly
   plated meal for every shared recipe. Missing, extra, incorrectly ordered, or
   unplated meals can be corrected; if time expires first, imposters win.
+- A plated meal matching an unfulfilled order claims it and locks its tray
+  against pickup and further additions. Completion is included in snapshots and
+  persists across reloads; existing matching tray meals are claimed on migration.
+  Duplicate recipes can each be claimed once.
 - Good Chefs can ban one chef each. The server requires the chef to be beside
   the physical kitchen-ban button; opening or canceling the selection does not
   use the ban, which is consumed only when a ban succeeds. A banned chef is

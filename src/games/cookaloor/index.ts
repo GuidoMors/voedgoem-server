@@ -64,6 +64,7 @@ interface ImpastaMeal {
   y: number;
   ingredients: string[];
   tool: string | null;
+  completedRecipeId?: string;
 }
 
 interface CookaloorState {
@@ -288,6 +289,22 @@ function assignImpastaRecipes(state: CookaloorState) {
       team: 1,
       timer: state.impastaDurationSeconds
     });
+  }
+}
+
+function completeImpastaMeals(state: CookaloorState) {
+  const claimed = new Set(state.trayMeals.flatMap(meal => meal.completedRecipeId ? [meal.completedRecipeId] : []));
+  for (const meal of state.trayMeals) {
+    if (meal.completedRecipeId || meal.tool !== "plate") continue;
+    const recipe = state.recipes.find(candidate =>
+      !claimed.has(candidate.id) &&
+      candidate.ingredients.length === meal.ingredients.length &&
+      candidate.ingredients.every((ingredient, index) => ingredient === meal.ingredients[index])
+    );
+    if (recipe) {
+      meal.completedRecipeId = recipe.id;
+      claimed.add(recipe.id);
+    }
   }
 }
 
@@ -820,6 +837,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         x: typeof meal.x === "number" ? meal.x : slots[index % slots.length].x,
         y: typeof meal.y === "number" ? meal.y : slots[index % slots.length].y
       }));
+      completeImpastaMeals(state);
     }
     state.lives ??= { 1: 3, 2: 3 };
     state.elapsedTicks ??= 0;
@@ -988,7 +1006,8 @@ export const cookaloor: GameModule<CookaloorState> = {
       recipes: state.mode === "impasta"
         ? state.recipes.map(({ ownerId: _ownerId, ...recipe }) => recipe)
         : state.recipes,
-      trayMeals: state.trayMeals.map(({ id, x, y, ingredients, tool }) => ({ id, x, y, ingredients, tool })),
+      trayMeals: state.trayMeals.map(({ id, x, y, ingredients, tool, completedRecipeId }) =>
+        ({ id, x, y, ingredients, tool, completed: !!completedRecipeId })),
       impastaDurationSeconds: state.impastaDurationSeconds,
       impastaRemainingSeconds: state.mode !== "impasta" || state.phase === "results"
         ? 0
@@ -1192,6 +1211,8 @@ export const cookaloor: GameModule<CookaloorState> = {
       }
       const interrupted = stopManualProcessing(state, player.id);
       const idleOutcome = interrupted || directionChanged ? "save" : "ignore";
+      if (state.mode === "impasta" && def?.action === "serve" &&
+        state.trayMeals.some(meal => meal.x === target.x && meal.y === target.y && meal.completedRecipeId)) return idleOutcome;
 
       if (player.hands.ingredients.length > 0 || player.hands.tool) {
         if (!inBounds(state, target.x, target.y) || (def?.action === "dispenser" && def.isForTools)) return idleOutcome;
@@ -1219,6 +1240,7 @@ export const cookaloor: GameModule<CookaloorState> = {
             });
             player.hands = emptyHands();
           }
+          completeImpastaMeals(state);
           if (impastaTrayMatchesOrders(state)) finishImpasta(state, "regular");
           return "save";
         }
