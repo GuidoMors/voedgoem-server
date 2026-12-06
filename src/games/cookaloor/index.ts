@@ -1229,7 +1229,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         if (def?.action === "delete") {
           const discarded = groundAt(state, target.x, target.y);
           if (discarded) state.items = state.items.filter(item => item !== discarded);
-          player.hands = { ...emptyHands(), tool: held.tool };
+          player.hands = { ...emptyHands(), tool: held.tool === "plate" ? "dirty_plate" : held.tool };
           return "save";
         }
         const existing = closestItem(state, player) ?? groundAt(state, target.x, target.y);

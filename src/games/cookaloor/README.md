@@ -119,7 +119,8 @@ Tile codes:
   facing-side checks, and raised counter-item position, not an exact-cell lookup.
 - Drop appends all ingredients in order. If both stacks have tools, retain the
   carried tool while placing ingredients; otherwise transfer it. Tool dispensers
-  reject drops, and trash deletes ingredients while retaining the carried tool.
+  reject drops, and trash deletes ingredients while retaining the carried tool;
+  a clean plate becomes a dirty plate, even when empty.
 - Combine rules run until stable. Ordered wildcard replacements require the
   named contiguous ingredients and preserve surrounding contents and duplicates.
   A cyclic combination configuration raises an explicit error.

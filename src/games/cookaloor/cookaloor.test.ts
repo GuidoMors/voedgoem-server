@@ -1620,6 +1620,20 @@ test("ordered wildcard combinations require their inputs, preserve surrounding o
   assert.deepEqual(dirty, { ingredients: ["bun", "poop", "tomato", "tomato"], tool: "dirty_plate" });
 });
 
+test("trash empties stacks and dirties clean plates while preserving other tools", () => {
+  for (const [tool, ingredients, expectedTool] of [
+    ["plate", [], "dirty_plate"],
+    ["plate", ["tomato", "bun"], "dirty_plate"],
+    ["dirty_plate", ["tomato"], "dirty_plate"],
+    ["pan", ["tomato"], "pan"],
+    [null, ["tomato"], null]
+  ] as const) {
+    const { state, player } = stationGame("trash1", [...ingredients], tool);
+    assert.equal(cookaloor.handle(state, cook, { type: "act" }), "save");
+    assert.deepEqual(player.hands, { ingredients: [], tool: expectedTool, progress: 0, progressType: "" });
+  }
+});
+
 test("submitting ingredients onto an existing plate consumes the plate without losing the carried pan", () => {
   const { state, player, station } = stationGame("submitcounter1");
   state.items.push({ id: "submitted-plate", x: station.x, y: station.y, ingredients: [], tool: "plate", progress: 0, progressType: "" });
