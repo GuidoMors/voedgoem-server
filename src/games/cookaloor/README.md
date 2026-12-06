@@ -18,7 +18,7 @@ the live source.
 ## Editing kitchens
 
 Edit [`kitchen-layouts.ts`](./kitchen-layouts.ts), the live source for both
-regular kitchens and the separate Impasta kitchen. Each grid row is on its own
+regular kitchens and the separate Impasta kitchens. Each grid row is on its own
 line; each quoted value is one tile. Changes are picked up when the server
 restarts or is rebuilt; no generation step is needed. The kitchen JSON under
 `prompts/cookaloor/resources/` is the original reference, not the live source.
@@ -27,14 +27,17 @@ Add a regular kitchen to `COOKALOOR_KITCHEN_LAYOUTS` with a unique key and
 numeric `id`, a `name`, `teamsize` and `grid`. The key is its saved map ID, so
 avoid renaming existing keys. Use consistent row widths and enough accessible
 starting locations. Team gates determine whether it appears in versus or
-cooperative; see below. Edit `IMPASTA_LAYOUT` separately for Impasta.
+cooperative; see below. Edit the keyed `IMPASTA_LAYOUT` entries separately for
+Impasta. Keep existing keys stable: `hellskitchen` retains the saved ID
+`impasta-small-kitchen`; other keys use `impasta-` followed by the key.
 
 Tile codes:
 
 - `"   "` is floor; `" 0 "` through `" 9 "` and `" a "` through `" i "`
-  are floor and starting positions for teams 1 and 2, respectively.
+  are floor and starting positions for teams 1 and 2, respectively, in regular
+  kitchens. In Impasta, both ranges are used in order for the same team.
 - `BBB` is black, walkable floor (`floorblack`); items and slipping behave as
-  on regular floor. Impasta's automatic starting positions remain regular floor.
+  on regular floor.
 - `XXX` is a table, `XpX` a table with a clean plate, and `111`, `222`, `333`
   are red, blue and yellow team gates.
 - `fur` is a furnace with a pan, `cut` a cutting board, `sub` a submission
@@ -45,8 +48,9 @@ Tile codes:
 - In the Impasta layout, `bnb` is the ban button, and `t01`
   through `t07` are potential serving trays. Tray markers activate in numeric
   order, one per recipe, and unused markers become tables. Keep at least seven
-  uniquely numbered markers. Impasta starts players on floor tiles rather than
-  using regular starting markers.
+  uniquely numbered markers. Each registered Impasta kitchen must also have
+  at least twelve distinct, accessible starting markers. The generic kitchen
+  builder falls back to regular floor for ad hoc Impasta layouts without markers.
 - Full tile IDs from `tiles.json` are also accepted. Unknown codes and invalid
   tray configurations cause an explicit error rather than silently becoming floor.
 
@@ -165,9 +169,9 @@ Tile codes:
 ## Impasta mode
 
 - Impasta is a separate host-selectable mode with a 3-chef minimum and 12-chef
-  maximum. It uses a dedicated kitchen unavailable in other modes. The host
-  chooses a whole-number duration from 1 to 30 minutes (6 by default). The map removes
-  submission counters and team gates; it includes a red ban button.
+  maximum. The host chooses Hell's Kitchen (default) or Cubicles, and a
+  whole-number duration from 1 to 30 minutes (6 by default). These kitchens
+  include a ban button and are unavailable in other modes; Cubicles has no trash.
 - The map scales to exactly one serving-tray location per shared recipe. Each
   active tray starts with a clean plate, while unused tray locations become
   regular tables. Meals are stored on individual trays, so chefs can collect

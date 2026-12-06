@@ -3,7 +3,7 @@ import { COOKALOOR_INGREDIENTS, COOKALOOR_TILES, COOKALOOR_TOOLS } from "./data.
 import { COOKALOOR_RECIPES } from "./recipes";
 import {
   COOKALOOR_KITCHENS as KITCHENS, createImpastaKitchen, createLegacyImpastaKitchen,
-  IMPASTA_TRAY_SLOTS, LEGACY_IMPASTA_TRAY_SLOTS
+  DEFAULT_IMPASTA_KITCHEN_ID, IMPASTA_LAYOUTS, impastaTraySlots, LEGACY_IMPASTA_TRAY_SLOTS
 } from "./kitchens";
 import { applyCombinations, applyTransition } from "./transitions";
 
@@ -129,12 +129,18 @@ const floorTile = (tile: string) => ["floor1", "floorblack", "floorred", "floorb
 const ingredientNames = Object.keys(INGREDIENTS);
 const toolNames = Object.keys(TOOLS);
 
-const IMPASTA_KITCHEN_ID = "impasta-small-kitchen";
-if (IMPASTA_TRAY_SLOTS.length < MAX_IMPASTA_RECIPES) {
-  throw new Error(`The Impasta kitchen needs at least ${MAX_IMPASTA_RECIPES} tray locations.`);
-}
-const IMPASTA_KITCHENS = Array.from({ length: MAX_IMPASTA_RECIPES + 1 }, (_, trayCount) =>
-  createImpastaKitchen(trayCount)
+const IMPASTA_KITCHENS: Record<string, ReturnType<typeof createImpastaKitchen>[]> = Object.fromEntries(
+  Object.keys(IMPASTA_LAYOUTS).map(id => {
+    if (impastaTraySlots(id).length < MAX_IMPASTA_RECIPES) {
+      throw new Error(`Impasta kitchen ${id} needs at least ${MAX_IMPASTA_RECIPES} tray locations.`);
+    }
+    const starts = IMPASTA_LAYOUTS[id].grid.flat().filter(cell => /^ [0-9a-i] $/.test(cell));
+    if (starts.length !== new Set(starts).size || starts.length < MAX_IMPASTA_PLAYERS) {
+      throw new Error(`Impasta kitchen ${id} needs at least ${MAX_IMPASTA_PLAYERS} distinct starting markers.`);
+    }
+    return [id, Array.from({ length: MAX_IMPASTA_RECIPES + 1 }, (_, trayCount) =>
+      createImpastaKitchen(trayCount, id))];
+  })
 );
 const legacyImpastaKitchens = new Map<number, ReturnType<typeof createLegacyImpastaKitchen>>();
 
@@ -181,15 +187,17 @@ function kitchen(state: CookaloorState) {
       }
       return legacy;
     }
-    return IMPASTA_KITCHENS[trayCount];
+    const kitchens = IMPASTA_KITCHENS[state.kitchenId];
+    if (!kitchens) throw new Error(`Unknown Impasta kitchen: ${state.kitchenId}`);
+    return kitchens[trayCount];
   }
   return KITCHENS[state.kitchenId] ?? KITCHENS["groupbananza"];
 }
 
 function playableKitchens(mode: Mode) {
   if (mode === "impasta") {
-    const kitchen = IMPASTA_KITCHENS[0];
-    return [{ id: IMPASTA_KITCHEN_ID, name: kitchen.name, teamsize: kitchen.teamsize }];
+    return Object.entries(IMPASTA_KITCHENS)
+      .map(([id, kitchens]) => ({ id, name: kitchens[0].name, teamsize: kitchens[0].teamsize }));
   }
   return Object.entries(KITCHENS)
     .filter(([, value]) => {
@@ -813,8 +821,9 @@ export const cookaloor: GameModule<CookaloorState> = {
     state.trayMeals ??= [];
     state.trayMealSequence ??= 0;
     if (state.mode === "impasta") {
-      state.kitchenId = IMPASTA_KITCHEN_ID;
-      const slots = state.recipes.length > MAX_IMPASTA_RECIPES ? LEGACY_IMPASTA_TRAY_SLOTS : IMPASTA_TRAY_SLOTS;
+      if (!IMPASTA_KITCHENS[state.kitchenId]) state.kitchenId = DEFAULT_IMPASTA_KITCHEN_ID;
+      const slots = state.recipes.length > MAX_IMPASTA_RECIPES
+        ? LEGACY_IMPASTA_TRAY_SLOTS : impastaTraySlots(state.kitchenId);
       state.trayMeals = state.trayMeals.map((meal, index) => ({
         ...meal,
         x: typeof meal.x === "number" ? meal.x : slots[index % slots.length].x,
@@ -1051,7 +1060,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         if (state.mode !== "versus") player.team = 1;
       }
       state.kitchenId = state.mode === "versus" ? "classico"
-        : state.mode === "impasta" ? IMPASTA_KITCHEN_ID
+        : state.mode === "impasta" ? DEFAULT_IMPASTA_KITCHEN_ID
           : "groupbananza";
       return "save";
     }

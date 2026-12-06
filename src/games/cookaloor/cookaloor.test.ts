@@ -121,9 +121,9 @@ test("legacy Impasta meals migrate to the ordered tray locations", () => {
   }
   cookaloor.migrate!(state);
   const expected = ["t01", "t02"].map(marker => {
-    const y = IMPASTA_LAYOUT.grid.findIndex(row => row.includes(marker));
+    const y = IMPASTA_LAYOUT.hellskitchen.grid.findIndex(row => row.includes(marker));
     assert.notEqual(y, -1, `${marker} must exist in the Impasta layout`);
-    return { x: IMPASTA_LAYOUT.grid[y].indexOf(marker), y };
+    return { x: IMPASTA_LAYOUT.hellskitchen.grid[y].indexOf(marker), y };
   });
   assert.deepEqual(state.trayMeals.map(({ x, y }) => ({ x, y })), expected);
 });
@@ -350,8 +350,8 @@ test("Impasta uses its Small Kitchen map with exactly one clean-plated tray per 
     const snapshot = cookaloor.snapshot(state, cook.userId, new Set());
     const trayPositions = impastaTrayPositions(state);
     assert.equal(snapshot.kitchenId, "impasta-small-kitchen");
-    assert.equal(snapshot.kitchenName, IMPASTA_LAYOUT.name);
-    assert.equal(snapshot.kitchens.length, 1);
+    assert.equal(snapshot.kitchenName, IMPASTA_LAYOUT.hellskitchen.name);
+    assert.equal(snapshot.kitchens.length, 2);
     assert.equal(snapshot.kitchens[0].id, "impasta-small-kitchen");
     assert.equal(trayPositions.length, Math.min(playerCount, 7));
     assert.equal(snapshot.items.filter(item => item.tool === "plate" &&
@@ -371,13 +371,97 @@ test("Impasta uses its Small Kitchen map with exactly one clean-plated tray per 
       ["submitcounter1", "floorred", "floorblue", "flooryellow", "platedispenser1"].includes(tile)
     ));
     const banButtons = snapshot.grid.flatMap((row, y) => row.flatMap((tile, x) => tile === "banbutton" ? [{ x, y }] : []));
-    const expectedBanButtons = IMPASTA_LAYOUT.grid.flatMap((row, y) => row.flatMap((tile, x) => tile === "bnb" ? [{ x, y }] : []));
+    const expectedBanButtons = IMPASTA_LAYOUT.hellskitchen.grid.flatMap((row, y) => row.flatMap((tile, x) => tile === "bnb" ? [{ x, y }] : []));
     assert.equal(banButtons.length, 1);
     assert.deepEqual(banButtons, expectedBanButtons);
   }
 
   const regular = cookaloor.snapshot(cookaloor.create(), cook.userId, new Set());
   assert.ok(!regular.kitchens.some(kitchen => kitchen.id === "impasta-small-kitchen"));
+});
+
+test("the host can select either Impasta kitchen and chefs start on its numbered positions", () => {
+  for (const [id, layout] of [
+    ["impasta-small-kitchen", IMPASTA_LAYOUT.hellskitchen],
+    ["impasta-cubicles", IMPASTA_LAYOUT.cubicles]
+  ] as const) {
+    const state = cookaloor.create();
+    assert.equal(cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" }), "save");
+    const lobby = cookaloor.snapshot(state, cook.userId, new Set());
+    assert.deepEqual(lobby.kitchens.map(kitchen => kitchen.id), ["impasta-small-kitchen", "impasta-cubicles"]);
+    assert.equal(lobby.kitchenId, "impasta-small-kitchen");
+    assert.equal(cookaloor.handle(state, { userId: "u2", username: "Chef", isHost: false }, { type: "setKitchen", kitchenId: id }), "ignore");
+    assert.deepEqual(cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: "unknown" }),
+      { error: "That kitchen is not available in this mode." });
+    assert.equal(cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: id }), "save");
+    for (let index = 0; index < 12; index++) {
+      cookaloor.handle(state, { userId: `u${index + 1}`, username: `Chef ${index + 1}`, isHost: index === 0 }, { type: "seat" });
+    }
+    assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+    const snapshot = cookaloor.snapshot(state, cook.userId, new Set());
+    assert.equal(snapshot.kitchenId, id);
+    assert.equal(snapshot.kitchenName, layout.name);
+    assert.equal(snapshot.width, layout.grid[0].length);
+    assert.equal(snapshot.height, layout.grid.length);
+    if (id === "impasta-cubicles") assert.ok(!snapshot.grid.flat().includes("trash"));
+    assert.equal(cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: "impasta-cubicles" }), "ignore");
+    assert.equal(cookaloor.handle(state, cook, { type: "setMode", mode: "cooperative" }), "ignore");
+    assert.equal(state.kitchenId, id);
+    assert.ok(layout.grid.every(row => row.length === snapshot.width));
+    const starts = layout.grid.flatMap((row, y) => row.flatMap((cell, x) =>
+      /^ [0-9a-i] $/.test(cell) ? [{ x, y, order: parseInt(cell.trim(), 36) }] : []
+    )).sort((a, b) => a.order - b.order);
+    assert.ok(starts.length >= 12);
+    assert.deepEqual(state.order.map(playerId => ({ x: state.players[playerId].x, y: state.players[playerId].y })),
+      starts.slice(0, 12).map(({ x, y }) => ({ x, y })));
+    const trays = impastaTrayPositions(state);
+    assert.equal(trays.length, state.recipes.length);
+    assert.ok(trays.every(({ x, y }) => state.items.some(item =>
+      item.x === x && item.y === y && item.tool === "plate" && item.ingredients.length === 0)));
+
+    const reachable = new Set<string>();
+    const queue = [{ x: starts[0].x, y: starts[0].y }];
+    for (let index = 0; index < queue.length; index++) {
+      const { x, y } = queue[index];
+      const key = `${x},${y}`;
+      if (reachable.has(key)) continue;
+      reachable.add(key);
+      for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+        if (["floor1", "floorblack"].includes(snapshot.grid[y + dy]?.[x + dx])) queue.push({ x: x + dx, y: y + dy });
+      }
+    }
+    assert.ok(starts.every(({ x, y }) => reachable.has(`${x},${y}`)));
+    const requiredStations = ["banbutton", "cuttingboard1", "furnace1", "sink_bottom_1",
+      "sausagedispenser", "meatdispenser", "tomatodispenser", "cheesedispenser",
+      "bundispenser", "potatodispenser", "cabbagedispenser", "cucumberdispenser"];
+    for (const tile of requiredStations) assert.ok(snapshot.grid.some(row => row.includes(tile)), `${id} needs ${tile}`);
+    for (const { x, y } of [...trays, ...snapshot.grid.flatMap((row, y) =>
+      row.flatMap((tile, x) => requiredStations.includes(tile) ? [{ x, y }] : []))]) {
+      assert.ok([[0, 1], [1, 0], [0, -1], [-1, 0]].some(([dx, dy]) => reachable.has(`${x + dx},${y + dy}`)));
+    }
+    state.countdownEndsAt = Date.now();
+    cookaloor.tick(state);
+    for (const { x, y } of trays) {
+      faceTile(state, x, y);
+      const direction = state.players.u1.direction;
+      cookaloor.handle(state, cook, { type: "act", direction });
+      assert.equal(state.players.u1.hands.tool, "plate");
+      assert.ok(!state.items.some(item => item.x === x && item.y === y), `${id} tray ${x},${y} should be picked up`);
+      cookaloor.handle(state, cook, { type: "act", direction });
+      assert.equal(state.players.u1.hands.tool, null);
+      assert.ok(state.trayMeals.some(meal => meal.x === x && meal.y === y && meal.tool === "plate"));
+    }
+    const reloaded = structuredClone(state);
+    cookaloor.migrate!(reloaded);
+    assert.equal(cookaloor.snapshot(reloaded, cook.userId, new Set()).kitchenId, id);
+    reloaded.trayMeals = [{ id: 1, ownerId: "u1", x: 0, y: 0, ingredients: [], tool: "plate" }];
+    Reflect.deleteProperty(reloaded.trayMeals[0], "x");
+    Reflect.deleteProperty(reloaded.trayMeals[0], "y");
+    cookaloor.migrate!(reloaded);
+    const trayRow = layout.grid.findIndex(row => row.includes("t01"));
+    assert.deepEqual({ x: reloaded.trayMeals[0].x, y: reloaded.trayMeals[0].y },
+      { x: layout.grid[trayRow].indexOf("t01"), y: trayRow });
+  }
 });
 
 test("an existing Impasta round retains its larger tray layout and exposes its recipes without old ownership", () => {

@@ -8,6 +8,12 @@ interface KitchenLayout {
   grid: string[][];
 }
 
+export const DEFAULT_IMPASTA_KITCHEN_ID = "impasta-small-kitchen";
+export const IMPASTA_LAYOUTS: Record<string, KitchenLayout> = Object.fromEntries(
+  Object.entries(IMPASTA_LAYOUT).map(([id, layout]) =>
+    [id === "hellskitchen" ? DEFAULT_IMPASTA_KITCHEN_ID : `impasta-${id}`, layout])
+);
+
 const tileCodes: Record<string, string> = {
   XXX: "table1", XpX: "table1", BBB: "floorblack", "111": "floorred", "222": "floorblue", "333": "flooryellow",
   fur: "furnace1", cut: "cuttingboard1", sub: "submitcounter1", trs: "trash1",
@@ -19,13 +25,18 @@ const tileCodes: Record<string, string> = {
 
 export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
   const starts: { x: number; y: number; team: number }[] = [];
+  const impastaStarts: { x: number; y: number; order: number }[] = [];
   const preplaced: { x: number; y: number; ingredients: string[]; tool: string; progress: number; progressType: string }[] = [];
   const trays: { x: number; y: number; order: number }[] = [];
   const grid = layout.grid.map((row, y) => row.map((cell, x) => {
     const spawn = /^ ([0-9a-z]) $/.exec(cell);
     if (spawn) {
-      if (/^[0-9]$/.test(spawn[1])) starts.push({ x, y, team: 1 });
-      if (/^[a-i]$/.test(spawn[1])) starts.push({ x, y, team: 2 });
+      if (trayCount !== undefined && /^[0-9a-i]$/.test(spawn[1])) {
+        impastaStarts.push({ x, y, order: parseInt(spawn[1], 36) });
+      } else {
+        if (/^[0-9]$/.test(spawn[1])) starts.push({ x, y, team: 1 });
+        if (/^[a-i]$/.test(spawn[1])) starts.push({ x, y, team: 2 });
+      }
       return "floor1";
     }
     if (cell === "   ") return "floor1";
@@ -56,9 +67,14 @@ export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
       preplaced.push({ x, y, ingredients: [], tool: "plate", progress: 0, progressType: "" });
     }
     starts.length = 0;
-    grid.forEach((row, y) => row.forEach((tile, x) => {
-      if (tile === "floor1") starts.push({ x, y, team: 1 });
-    }));
+    if (impastaStarts.length) {
+      impastaStarts.sort((a, b) => a.order - b.order);
+      starts.push(...impastaStarts.map(({ x, y }) => ({ x, y, team: 1 })));
+    } else {
+      grid.forEach((row, y) => row.forEach((tile, x) => {
+        if (tile === "floor1") starts.push({ x, y, team: 1 });
+      }));
+    }
   }
   return { id: layout.id, name: layout.name, teamsize: layout.teamsize, grid, starts, preplaced };
 }
@@ -67,9 +83,13 @@ export const COOKALOOR_KITCHENS = Object.fromEntries(
   Object.entries(COOKALOOR_KITCHEN_LAYOUTS).map(([id, layout]) => [id, buildKitchen(layout)])
 );
 
-export const IMPASTA_TRAY_SLOTS = IMPASTA_LAYOUT.grid.flatMap((row, y) => row.flatMap((cell, x) =>
-  /^t[0-9]{2}$/.test(cell) ? [{ x, y, order: Number(cell.slice(1)) }] : []
-)).sort((a, b) => a.order - b.order);
+export function impastaTraySlots(kitchenId: string) {
+  const layout = IMPASTA_LAYOUTS[kitchenId];
+  if (!layout) throw new Error(`Unknown Impasta kitchen: ${kitchenId}`);
+  return layout.grid.flatMap((row, y) => row.flatMap((cell, x) =>
+    /^t[0-9]{2}$/.test(cell) ? [{ x, y, order: Number(cell.slice(1)) }] : []
+  )).sort((a, b) => a.order - b.order);
+}
 
 // Active rounds created before the seven-recipe limit used these fixed tray positions.
 export const LEGACY_IMPASTA_TRAY_SLOTS = [
@@ -78,15 +98,18 @@ export const LEGACY_IMPASTA_TRAY_SLOTS = [
   ...Array.from({ length: 6 }, (_, index) => ({ x: index + 8, y: 11 }))
 ];
 
-export function createImpastaKitchen(trayCount: number) {
-  return buildKitchen(IMPASTA_LAYOUT, trayCount);
+export function createImpastaKitchen(trayCount: number, kitchenId = DEFAULT_IMPASTA_KITCHEN_ID) {
+  const layout = IMPASTA_LAYOUTS[kitchenId];
+  if (!layout) throw new Error(`Unknown Impasta kitchen: ${kitchenId}`);
+  return buildKitchen(layout, trayCount);
 }
 
 export function createLegacyImpastaKitchen(trayCount: number) {
-  const grid = IMPASTA_LAYOUT.grid.map(row => row.map(cell => /^t[0-9]{2}$/.test(cell) ? "   " : cell));
+  const layout = IMPASTA_LAYOUT.hellskitchen;
+  const grid = layout.grid.map(row => row.map(cell => /^t[0-9]{2}$/.test(cell) ? "   " : cell));
   LEGACY_IMPASTA_TRAY_SLOTS.forEach(({ x, y }, index) => {
     if (grid[y]?.[x] === undefined) throw new Error("The Impasta layout cannot accommodate legacy tray locations.");
     grid[y][x] = `t${String(index + 1).padStart(2, "0")}`;
   });
-  return buildKitchen({ ...IMPASTA_LAYOUT, grid }, trayCount);
+  return buildKitchen({ ...layout, grid }, trayCount);
 }
