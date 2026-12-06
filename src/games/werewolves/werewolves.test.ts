@@ -115,6 +115,56 @@ test("a lynched Fool reveals publicly, receives a separate victory announcement,
   }
 });
 
+test("mayor nominations default eligible players to no, including in an existing game", () => {
+  const state = playing();
+  state.seats = {
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 0 },
+    p2: { id: "p2", username: "Bob", role: "wise-wolf", alive: true, order: 1 }
+  };
+  state.steps = [
+    { id: "nominate", kind: "mayor-nominations", actorMode: "living", phase: "before-first-night", day: 1, prompt: "Who runs?", required: true },
+    { id: "speeches", kind: "mayor-speeches", actorMode: "gm", phase: "before-first-night", day: 1, prompt: "Speeches" }
+  ];
+  const gm = { ...host, userId: "gm", isHost: false };
+  const player = { ...host, userId: "p1", username: "Alice", isHost: false };
+  const snapshot = () => werewolves.snapshot(state, "gm", new Set());
+  const gmStep = () => snapshot().currentStep as { submissions: Record<string, { candidate: boolean }> };
+  assert.equal(gmStep().submissions.p1.candidate, false);
+  assert.equal(gmStep().submissions.p2.candidate, false);
+  assert.deepEqual(werewolves.snapshot(state, "p1", new Set()).action, { candidate: false, userId: "p1" });
+  assert.equal(werewolves.snapshot(state, "spectator", new Set()).action, null);
+  assert.equal(werewolves.snapshot(state, "p2", new Set()).currentStep, null);
+
+  assert.equal(werewolves.handle(state, player, { type: "select_action", value: { candidate: true } }, context), "save");
+  assert.equal(gmStep().submissions.p1.candidate, true);
+  assert.equal(gmStep().submissions.p2.candidate, false);
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { forUserId: "p1", vote: { candidate: false } } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.mayorCandidates, []);
+  assert.equal(state.steps[0].kind, "mayor-speeches");
+  assert.equal(state.stepHistory?.[0].submissions.p1.candidate, false);
+  assert.equal(state.stepHistory?.[0].submissions.p2.candidate, false);
+});
+
+test("an explicit yes is elected when the other mayor nominations remain at no", () => {
+  const state = playing();
+  state.seats = {
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 0 },
+    p2: { id: "p2", username: "Bob", role: "wise-wolf", alive: true, order: 1 }
+  };
+  state.steps = [
+    { id: "nominate", kind: "mayor-nominations", actorMode: "living", phase: "before-first-night", day: 1, prompt: "Who runs?", required: true },
+    { id: "speeches", kind: "mayor-speeches", actorMode: "gm", phase: "before-first-night", day: 1, prompt: "Speeches" },
+    { id: "elect", kind: "mayor-election", actorMode: "living", phase: "before-first-night", day: 1, prompt: "Vote" }
+  ];
+  const gm = { ...host, userId: "gm", isHost: false };
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { forUserId: "p1", vote: { candidate: true } } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.mayorCandidates, ["p1"]);
+  assert.equal(state.mayorId, "p1");
+  assert.equal(state.stepHistory?.[0].submissions.p2.candidate, false);
+});
+
 test("only candidate automatically becomes mayor and skips speeches and election", () => {
   const state = snifferGame(false, false);
   state.seats.p1 = { id: "p1", username: "Alice", role: "seer", alive: true, order: 2 };

@@ -147,24 +147,47 @@ export const COOKALOOR_KITCHEN_LAYOUTS = {
 };
 
 export const IMPASTA_LAYOUT = {
-  id: 4,
-  teamsize: 2,
-  name: "Hell's Kitchen",
-  grid: [
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","XXX","med","sad","XXX","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["XXX","XXX","cad","XXX","XXX","XXX","XXX","XXX","XXX","XXX","   ","   ","XXX","XXX","XXX","XXX","XXX","XXX","XXX","tod","XXX","XXX"],
-    ["XXX","   ","   ","   ","XXX","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","XXX","   ","   ","   ","XXX"],
-    ["cut","   ","   ","   ","   ","   ","   ","   "," 0 "," 1 "," 2 "," 3 "," 4 "," 5 "," 6 ","   ","   ","   ","   ","   ","   ","fur"],
-    ["XXX","   ","   ","   ","   ","   ","   ","bnb","t01","t02","t03","t04","t05","t06","t07","   ","   ","   ","   ","   ","   ","XXX"],
-    ["cut","   ","   ","   ","   ","   ","   ","   "," 7 "," 8 "," 9 "," a "," b "," c "," d ","   ","   ","   ","   ","   ","   ","fur"],
-    ["XXX","   ","   ","   ","XXX","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","XXX","   ","   ","   ","XXX"],
-    ["XXX","XXX","cud","XXX","XXX","XXX","XXX","XXX","XXX","XXX","   ","   ","XXX","XXX","XXX","XXX","XXX","XXX","XXX","chd","XXX","XXX"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","pod","   ","   ","   ","   ","bud","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-    ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","XXX","trs","sib","XXX","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
-  ]
+  hellskitchen: {
+    id: 4,
+    teamsize: 2,
+    name: "Hell's Kitchen",
+    grid: [
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","XXX","med","sad","XXX","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["XXX","XXX","cad","XXX","XXX","XXX","XXX","XXX","XXX","XXX","   ","   ","XXX","XXX","XXX","XXX","XXX","XXX","XXX","tod","XXX","XXX"],
+      ["XXX","   ","   ","   ","XXX","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","XXX","   ","   ","   ","XXX"],
+      ["cut","   ","   ","   ","   ","   ","   ","   "," 0 "," 1 "," 2 "," 3 "," 4 "," 5 "," 6 ","   ","   ","   ","   ","   ","   ","fur"],
+      ["XXX","   ","   ","   ","   ","   ","   ","bnb","t01","t02","t03","t04","t05","t06","t07","   ","   ","   ","   ","   ","   ","XXX"],
+      ["cut","   ","   ","   ","   ","   ","   ","   "," 7 "," 8 "," 9 "," a "," b "," c "," d ","   ","   ","   ","   ","   ","   ","fur"],
+      ["XXX","   ","   ","   ","XXX","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","   ","XXX","   ","   ","   ","XXX"],
+      ["XXX","XXX","cud","XXX","XXX","XXX","XXX","XXX","XXX","XXX","   ","   ","XXX","XXX","XXX","XXX","XXX","XXX","XXX","chd","XXX","XXX"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","pod","   ","   ","   ","   ","bud","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","   ","   ","   ","   ","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+      ["BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB","XXX","XXX","trs","sib","XXX","XXX","BBB","BBB","BBB","BBB","BBB","BBB","BBB","BBB"],
+    ]
+  },
+  cubicles: {
+    id: 4,
+    teamsize: 2,
+    name: "Cubicles",
+    grid: [
+      ["XXX","XXX","sad","med","tod","XXX","XXX","XXX","XXX","bnb","XXX","XXX","XXX","XXX","cut","XXX","XXX","XXX","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","   ","   "," 0 ","t01"," 7 ","   ","   ","   ","   ","   ","   ","   ","XXX"],
+      ["cut","   ","   ","   ","   ","   ","XXX","   "," 1 ","t02"," 8 ","   ","XXX","   ","   ","   ","   ","   ","fur"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   "," 2 ","t03"," 9 ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","XXX","XXX","   ","XXX","XXX","XXX","   "," 3 ","t04"," a ","   ","XXX","XXX","XXX","   ","XXX","XXX","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   "," 4 ","t05"," b ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["fur","   ","   ","   ","   ","   ","XXX","   "," 5 ","t06"," c ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","   ","   "," 6 ","t07"," d ","   ","   ","   ","   ","   ","   ","   ","trs"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX","   ","   ","   ","   ","   ","XXX"],
+      ["XXX","XXX","chd","bud","pod","XXX","XXX","XXX","XXX","sib","XXX","XXX","XXX","XXX","cad","cud","chd","XXX","XXX"],
+
+    ]
+  },
 };
