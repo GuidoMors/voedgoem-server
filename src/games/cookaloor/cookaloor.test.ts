@@ -23,7 +23,7 @@ test("all Cookaloor modes select recipes from the editable recipe list", () => {
       assert.ok(state.recipes.every(recipe => recipe.name.startsWith("Editable: ")));
     }
     const impasta = impastaGame(12);
-    assert.equal(impasta.recipes.length, 7);
+    assert.equal(impasta.recipes.length, 6);
     assert.ok(impasta.recipes.every(recipe => recipe.name.startsWith("Editable: ")));
   } finally {
     COOKALOOR_RECIPES.forEach((recipe, index) => { recipe.name = names[index]; });
@@ -266,27 +266,20 @@ test("cooperative kitchen choices exclude every map with team gates", () => {
   assert.ok(teamGateMaps.every(id => versus.includes(id)));
 });
 
-test("Impasta shares at most seven recipes and scales their actual difficulty up to six", () => {
+test("Impasta shares six recipes, one at each difficulty, for every player count", () => {
   for (let players = 3; players <= 12; players++) {
     const state = impastaGame(players);
     const expectedImposters = players < 6 ? 1 : players < 9 ? 2 : 3;
     assert.equal(Object.values(state.players).filter(player => player.impastaRole === "imposter").length, expectedImposters);
-    assert.equal(state.recipes.length, Math.min(players, 7));
+    assert.equal(state.recipes.length, 6);
     const difficulties = state.recipes.map(recipe => recipe.difficulty);
-    assert.equal(difficulties.filter(value => value === 6).length, Math.max(0, players - 5));
+    assert.deepEqual([...difficulties].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
     for (const recipe of state.recipes) {
       assert.ok(COOKALOOR_RECIPES.some(definition =>
         definition.name === recipe.name && definition.difficulty === recipe.difficulty &&
         JSON.stringify(definition.ingredients) === JSON.stringify(recipe.ingredients)
-      ), "upgraded recipes must actually contain the ingredients of a recipe at that difficulty");
+      ), "recipes must actually contain the ingredients of a recipe at that difficulty");
     }
-    if (players <= 7) {
-      assert.deepEqual([...difficulties].sort((a, b) => a - b),
-        Array.from({ length: players }, (_, index) => Math.min(index + 1, 6)));
-    }
-    const levelSixRecipes = state.recipes.filter(recipe => recipe.difficulty === 6);
-    assert.equal(new Set(levelSixRecipes.map(recipe => recipe.name)).size,
-      Math.min(levelSixRecipes.length, COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === 6).length));
     for (const viewerId of state.order) {
       const snapshot = cookaloor.snapshot(state, viewerId, new Set(state.order));
       assert.deepEqual(snapshot.recipes, state.recipes);
@@ -353,9 +346,9 @@ test("Impasta uses its Small Kitchen map with exactly one clean-plated tray per 
     assert.equal(snapshot.kitchenName, IMPASTA_LAYOUT.name);
     assert.equal(snapshot.kitchens.length, 1);
     assert.equal(snapshot.kitchens[0].id, "impasta-small-kitchen");
-    assert.equal(trayPositions.length, Math.min(playerCount, 7));
+    assert.equal(trayPositions.length, 6);
     assert.equal(snapshot.items.filter(item => item.tool === "plate" &&
-      snapshot.grid[item.y]?.[item.x] === "servingtray").length, Math.min(playerCount, 7));
+      snapshot.grid[item.y]?.[item.x] === "servingtray").length, 6);
     for (const { x, y } of trayPositions) {
       const plate = snapshot.items.find(item => item.x === x && item.y === y);
       assert.deepEqual(plate?.ingredients, []);
@@ -519,8 +512,10 @@ test("a held plate can complete an unplated Impasta tray", () => {
   assert.equal(player.hands.tool, null);
 });
 
-test("placing the final correct Impasta meal immediately wins, including duplicate recipes", () => {
+test("placing the final correct Impasta meal immediately wins, including duplicate recipes", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const state = impastaGame();
+  state.impastaEndsAt = Date.now() + 125_250;
   const playerId = state.order[0];
   const player = state.players[playerId];
   state.recipes[1].ingredients = [...state.recipes[0].ingredients];
@@ -541,8 +536,17 @@ test("placing the final correct Impasta meal immediately wins, including duplica
   }), "save");
   assert.equal(state.phase, "results");
   assert.equal(state.impastaWinner, "regular");
-  assert.equal(cookaloor.snapshot(state, "spectator", new Set()).recipes.length, 3);
+  assert.equal(cookaloor.snapshot(state, "spectator", new Set()).recipes.length, 6);
+  assert.equal(cookaloor.snapshot(state, "spectator", new Set()).impastaResultRemainingSeconds, 126);
+  t.mock.timers.tick(10_000);
+  const saved = structuredClone(state);
+  cookaloor.migrate(saved);
+  assert.equal(cookaloor.snapshot(saved, "spectator", new Set()).impastaResultRemainingSeconds, 126);
   assert.ok(cookaloor.snapshot(state, "spectator", new Set()).players.every(player => player.isImposter !== null));
+  assert.equal(cookaloor.handle(state, cook, { type: "exit" }), "save");
+  assert.equal(state.impastaResultRemainingSeconds, null);
+  assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+  assert.equal(state.impastaResultRemainingSeconds, null);
 });
 
 test("incomplete or incorrect Impasta trays remain playable", async t => {
@@ -600,9 +604,12 @@ test("a wrong final Impasta meal can be replaced to complete a duplicate recipe 
   state.items = [];
   state.trayMeals = [
     { id: 1, ownerId: playerId, ...trays[1], ingredients: ["bun"], tool: "plate" },
-    { id: 2, ownerId: playerId, ...trays[2], ingredients: ["tomato"], tool: "plate" }
+    { id: 2, ownerId: playerId, ...trays[2], ingredients: ["tomato"], tool: "plate" },
+    ...state.recipes.slice(3).map((recipe, index) => ({
+      id: index + 3, ownerId: playerId, ...trays[index + 3], ingredients: [...recipe.ingredients], tool: "plate"
+    }))
   ];
-  state.trayMealSequence = 2;
+  state.trayMealSequence = state.trayMeals.length;
   faceImpastaTile(state, playerId, "servingtray");
   const actor = { userId: playerId, username: player.username, isHost: false };
   player.hands = { ingredients: ["tomato"], tool: "plate", progress: 0, progressType: "" };
@@ -633,7 +640,7 @@ test("a meal placed after the Impasta timer expires cannot win", () => {
     type: "act", direction: player.direction
   }), "save");
   assert.equal(state.impastaWinner, "imposter");
-  assert.equal(state.trayMeals.length, 2);
+  assert.equal(state.trayMeals.length, state.recipes.length - 1);
 });
 
 test("Imposters win when the Impasta round timer expires", () => {
@@ -642,6 +649,11 @@ test("Imposters win when the Impasta round timer expires", () => {
   assert.equal(cookaloor.tick(state), "save");
   assert.equal(state.phase, "results");
   assert.equal(state.impastaWinner, "imposter");
+  assert.equal(cookaloor.snapshot(state, "spectator", new Set()).impastaResultRemainingSeconds, 0);
+  const legacy = structuredClone(state);
+  Reflect.deleteProperty(legacy, "impastaResultRemainingSeconds");
+  cookaloor.migrate(legacy);
+  assert.equal(cookaloor.snapshot(legacy, "spectator", new Set()).impastaResultRemainingSeconds, null);
 });
 
 test("canceling the kitchen-ban selection preserves the Good Chef's one ban", () => {

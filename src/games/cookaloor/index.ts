@@ -94,6 +94,7 @@ interface CookaloorState {
   impastaWinner: ImpastaRole | null;
   impastaDurationSeconds: number;
   impastaEndsAt: number;
+  impastaResultRemainingSeconds: number | null;
   trayMeals: ImpastaMeal[];
   trayMealSequence: number;
   recorded: boolean;
@@ -104,6 +105,7 @@ interface CookaloorState {
 const MAX_PLAYERS = 8;
 const MAX_IMPASTA_PLAYERS = 12;
 const MAX_IMPASTA_RECIPES = 7;
+const IMPASTA_RECIPE_COUNT = 6;
 const MAX_USERS = 20;
 const RECIPE_DURATION = 120;
 const IMPASTA_DEFAULT_DURATION_SECONDS = 6 * 60;
@@ -257,27 +259,10 @@ function createPlayer(id: string, username: string, state: CookaloorState, team:
 }
 
 function assignImpastaRecipes(state: CookaloorState) {
-  const recipeCount = Math.min(state.order.length, MAX_IMPASTA_RECIPES);
-  const difficulties = Array.from({ length: recipeCount }, (_, index) => Math.min(index + 1, 6));
-  const upgrades = shuffled(difficulties.flatMap((difficulty, index) => difficulty < 6 ? [index] : []));
-  for (const index of upgrades.slice(0, Math.max(0, state.order.length - MAX_IMPASTA_RECIPES))) {
-    difficulties[index] = 6;
-  }
-  const shuffledDifficulties = shuffled(difficulties);
-  const recipesByDifficulty = new Map<number, typeof COOKALOOR_RECIPES[number][]>();
-  for (let difficulty = 1; difficulty <= 6; difficulty++) {
-    recipesByDifficulty.set(
-      difficulty,
-      shuffled(COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === difficulty))
-    );
-  }
-
-  for (let index = 0; index < recipeCount; index++) {
-    const difficulty = shuffledDifficulties[index];
-    const pool = recipesByDifficulty.get(difficulty);
-    if (!pool) throw new Error(`No Cookaloor recipe pool is available for difficulty ${difficulty}.`);
-    if (pool.length === 0) pool.push(...shuffled(COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === difficulty)));
-    const definition = pool.pop();
+  const difficulties = shuffled(Array.from({ length: IMPASTA_RECIPE_COUNT }, (_, index) => index + 1));
+  for (let index = 0; index < difficulties.length; index++) {
+    const difficulty = difficulties[index];
+    const definition = shuffled(COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === difficulty)).pop();
     if (!definition) throw new Error(`No Cookaloor recipe is available for difficulty ${difficulty}.`);
     state.recipes.push({
       id: `impasta-${index + 1}`,
@@ -306,8 +291,11 @@ function impastaTrayMatchesOrders(state: CookaloorState) {
   return unmatched.length === 0;
 }
 
-function finishImpasta(state: CookaloorState, winner: ImpastaRole) {
+function finishImpasta(state: CookaloorState, winner: ImpastaRole, now = Date.now()) {
   state.impastaWinner = winner;
+  state.impastaResultRemainingSeconds = state.impastaEndsAt > 0
+    ? Math.max(0, Math.ceil((state.impastaEndsAt - now) / 1000))
+    : null;
   state.phase = "results";
   state.recorded = false;
 }
@@ -315,6 +303,7 @@ function finishImpasta(state: CookaloorState, winner: ImpastaRole) {
 function clearImpastaRound(state: CookaloorState) {
   state.impastaWinner = null;
   state.impastaEndsAt = 0;
+  state.impastaResultRemainingSeconds = null;
   state.trayMeals = [];
   state.trayMealSequence = 0;
   for (const player of Object.values(state.players)) {
@@ -329,11 +318,11 @@ function clearImpastaRound(state: CookaloorState) {
 function resolveImpastaDeadlines(state: CookaloorState, now = Date.now()) {
   if (state.mode !== "impasta" || state.phase !== "playing" || startCountdownSeconds(state) > 0) return false;
   if (state.impastaEndsAt > 0 && now >= state.impastaEndsAt) {
-    finishImpasta(state, "imposter");
+    finishImpasta(state, "imposter", now);
     return true;
   }
   if (impastaTrayMatchesOrders(state)) {
-    finishImpasta(state, "regular");
+    finishImpasta(state, "regular", now);
     return true;
   }
   return false;
@@ -706,6 +695,7 @@ function startGame(state: CookaloorState) {
   state.trayMeals = [];
   state.trayMealSequence = 0;
   state.impastaWinner = null;
+  state.impastaResultRemainingSeconds = null;
   state.difficulty = 1;
   state.scores = { 1: 0, 2: 0 };
   state.completed = { 1: 0, 2: 0 };
@@ -718,6 +708,7 @@ function startGame(state: CookaloorState) {
   state.itemSequence = 0;
   state.submissions = [];
   state.plateReturnIndex = 0;
+  if (state.mode === "impasta") assignImpastaRecipes(state);
   const selectedKitchen = kitchen(state);
   selectedKitchen.preplaced?.forEach(item => state.items.push({
     id: `pre-${item.x}-${item.y}`,
@@ -749,7 +740,6 @@ function startGame(state: CookaloorState) {
   if (state.mode === "impasta") {
     const imposters = new Set(shuffled(state.order).slice(0, impastaImposterCount(state.order.length)));
     for (const id of state.order) state.players[id].impastaRole = imposters.has(id) ? "imposter" : "regular";
-    assignImpastaRecipes(state);
     return;
   }
   const startCount = state.mode === "cooperative" ? 3 : 2;
@@ -794,6 +784,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     impastaWinner: null,
     impastaDurationSeconds: IMPASTA_DEFAULT_DURATION_SECONDS,
     impastaEndsAt: 0,
+    impastaResultRemainingSeconds: null,
     trayMeals: [],
     trayMealSequence: 0,
     recorded: false,
@@ -810,6 +801,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     state.impastaWinner ??= null;
     state.impastaDurationSeconds ??= IMPASTA_DEFAULT_DURATION_SECONDS;
     state.impastaEndsAt ??= 0;
+    state.impastaResultRemainingSeconds ??= null;
     state.trayMeals ??= [];
     state.trayMealSequence ??= 0;
     if (state.mode === "impasta") {
@@ -990,6 +982,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         : state.recipes,
       trayMeals: state.trayMeals.map(({ id, x, y, ingredients, tool }) => ({ id, x, y, ingredients, tool })),
       impastaDurationSeconds: state.impastaDurationSeconds,
+      impastaResultRemainingSeconds: state.impastaResultRemainingSeconds,
       impastaRemainingSeconds: state.mode !== "impasta" || state.phase === "results"
         ? 0
         : state.countdownEndsAt > now
