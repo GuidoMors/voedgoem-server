@@ -10,6 +10,10 @@ After a finished match, **Return to lobby** preserves the village seating order 
 
 During mayor nominations, exactly one candidate is elected mayor immediately and the speeches and election steps are skipped. With zero or multiple candidates, the normal mayor election flow remains in place.
 
+Every eligible player defaults to **No** in mayor nominations. Players and the
+GM can change those choices before confirmation; untouched defaults count as
+No and are included in the confirmed step history.
+
 Werewolves GM recording controls show each player's options as a row of buttons beside their name, including individual Werewolf choices. Players use the same option buttons on their own devices. Their recorded selection is highlighted; unanswered questions have no selected option. Clicking another option changes it immediately. Multi-target and potion actions are recorded once all required selections are complete. The GM still confirms the step separately. Town names remain text inputs, and secret role icons in target buttons remain GM-only.
 
 A live summary beside **Confirm step and continue** shows the recorded choices or step being confirmed, including the agreed Werewolf target, passes, votes, potion targets, and private results. Missing votes or pack disagreements are shown rather than implying an outcome is ready.

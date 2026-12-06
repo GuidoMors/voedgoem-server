@@ -638,7 +638,7 @@ export class Lobby extends DurableObject<Env> {
     const result = state ? this.module().takeResult?.(state.data) : null;
     if (state && result) {
       const humans = humanResultPlayers(result.players);
-      if (humans.length) {
+      if (humans.length || result.cookaloorHighScore) {
         const matchSequence = (state.matchSequence ?? 0) + 1;
         state.matchSequence = matchSequence;
         const resultId = `${state.game}:${this.ctx.id.toString()}:${matchSequence}`;
@@ -649,6 +649,7 @@ export class Lobby extends DurableObject<Env> {
             resultId,
             game: state.game,
             players: humans,
+            cookaloorHighScore: result.cookaloorHighScore,
             attempts: 0,
             nextAttemptAt: now
           });

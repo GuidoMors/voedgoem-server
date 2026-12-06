@@ -640,6 +640,15 @@ function actorsForStep(state: WerewolvesState, current: Step): string[] {
   }
 }
 
+function submissionsForStep(state: WerewolvesState, current: Step): Record<string, ActionValue> {
+  const submissions = state.submissions[current.id] ?? {};
+  if (current.kind !== "mayor-nominations") return submissions;
+  return {
+    ...Object.fromEntries(actorsForStep(state, current).map(id => [id, { candidate: false, userId: id }])),
+    ...submissions
+  };
+}
+
 function activeRoleActionsAllowed(state: WerewolvesState, actorId: string, current: Step) {
   if (current.kind === "throatcutter-result") return current.actorId === actorId && isAlive(state, actorId);
   if (current.kind === "feeling-watched") return current.actorId === actorId && isAlive(state, actorId);
@@ -927,7 +936,7 @@ function confirmRequirements(state: WerewolvesState, current: Step): string | nu
     return null;
   }
   if (current.actorMode === "mayor" && actorsForStep(state, current).length === 0) return "The absent mayor cannot act; the GM must override this step.";
-  const submissions = state.submissions[current.id] ?? {};
+  const submissions = submissionsForStep(state, current);
   if (current.kind === "wolf-target") {
     const wolves = actorsForStep(state, current);
     if (!wolves.length) return null;
@@ -1784,7 +1793,7 @@ export const werewolves: GameModule<WerewolvesState> = {
           }
         }
         const chosen = getSubmission(state, current);
-        const saved = state.submissions[current.id] ?? {};
+        const saved = submissionsForStep(state, current);
         if (chosen && (current.kind === "wolf-target" || current.kind === "fool-win" || current.kind === "silence-target" || targetsRetiredFool(state, chosen))) {
           const error = validateValue(state, current, chosen, current.actorId ?? current.voterId ?? actor.userId);
           if (error) return { error };
@@ -1978,7 +1987,7 @@ export const werewolves: GameModule<WerewolvesState> = {
     const ownSubmission = current
       ? current.actorMode !== "living" && current.actorMode !== "wolves" && individualActor === viewerId
         ? getSubmission(state, current) ?? null
-        : state.submissions[current.id]?.[viewerId] ?? null
+        : submissionsForStep(state, current)[viewerId] ?? null
       : null;
     const wolvesTargets = current?.kind === "wolf-target" && viewerIsWolf
       ? currentWolfSubmissions(state, current)
@@ -2043,7 +2052,7 @@ export const werewolves: GameModule<WerewolvesState> = {
       : item.data;
     const gmSteps = isGM ? state.steps.map(item => ({
       ...item,
-      submissions: state.submissions[item.id] ?? {},
+      submissions: submissionsForStep(state, item),
       override: state.overrides[item.id] ?? null,
       wiseWolfWarning: item.kind === "wolf-target" && (
         !!state.overrides[item.id] && wiseWolfWarning(state, String(state.overrides[item.id].targetId ?? ""))

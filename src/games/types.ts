@@ -57,7 +57,14 @@ export interface GameModule<S> {
   snapshot(state: S, viewerId: string, connected: Set<string>): Record<string, unknown>;
 }
 
+export interface CookaloorHighScore {
+  kitchenId: string;
+  score: number;
+  players: { id: string; username: string }[];
+}
+
 export interface GameResult {
+  cookaloorHighScore?: CookaloorHighScore;
   // flag, score and extra are game-specific (see stats.ts for what each game stores in them).
   players: {
     userId: string;

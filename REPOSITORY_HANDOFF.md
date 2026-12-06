@@ -1,5 +1,15 @@
 # Repository Handoff
 
+## Session close: Werewolves and Cookaloor
+
+- Updated mayor nomination defaults and Cookaloor Impasta gameplay, kitchens,
+  plate interactions and cooperative map high scores.
+- Set Cloudflare observability head sampling to 10%. Apply D1 migration 0017
+  before deploying the high-score changes.
+- Focused game and result tests, server typechecks, SQLite checks and a Wrangler
+  dry-run passed during development. No deployment or remote migration was
+  performed during this close.
+
 This document records the server baseline for future implementation prompts.
 It complements `PROJECT_CONTEXT.md`, `ARCHITECTURE.md` and `REQUIREMENTS.md`.
 

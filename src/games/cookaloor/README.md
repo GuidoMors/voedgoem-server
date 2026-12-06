@@ -18,7 +18,7 @@ the live source.
 ## Editing kitchens
 
 Edit [`kitchen-layouts.ts`](./kitchen-layouts.ts), the live source for both
-regular kitchens and the separate Impasta kitchen. Each grid row is on its own
+regular kitchens and the separate Impasta kitchens. Each grid row is on its own
 line; each quoted value is one tile. Changes are picked up when the server
 restarts or is rebuilt; no generation step is needed. The kitchen JSON under
 `prompts/cookaloor/resources/` is the original reference, not the live source.
@@ -27,14 +27,17 @@ Add a regular kitchen to `COOKALOOR_KITCHEN_LAYOUTS` with a unique key and
 numeric `id`, a `name`, `teamsize` and `grid`. The key is its saved map ID, so
 avoid renaming existing keys. Use consistent row widths and enough accessible
 starting locations. Team gates determine whether it appears in versus or
-cooperative; see below. Edit `IMPASTA_LAYOUT` separately for Impasta.
+cooperative; see below. Edit the keyed `IMPASTA_LAYOUT` entries separately for
+Impasta. Keep existing keys stable: `hellskitchen` retains the saved ID
+`impasta-small-kitchen`; other keys use `impasta-` followed by the key.
 
 Tile codes:
 
 - `"   "` is floor; `" 0 "` through `" 9 "` and `" a "` through `" i "`
-  are floor and starting positions for teams 1 and 2, respectively.
+  are floor and starting positions for teams 1 and 2, respectively, in regular
+  kitchens. In Impasta, both ranges are used in order for the same team.
 - `BBB` is black, walkable floor (`floorblack`); items and slipping behave as
-  on regular floor. Impasta's automatic starting positions remain regular floor.
+  on regular floor.
 - `XXX` is a table, `XpX` a table with a clean plate, and `111`, `222`, `333`
   are red, blue and yellow team gates.
 - `fur` is a furnace with a pan, `cut` a cutting board, `sub` a submission
@@ -45,8 +48,9 @@ Tile codes:
 - In the Impasta layout, `bnb` is the ban button, and `t01`
   through `t07` are potential serving trays. Tray markers activate in numeric
   order, one per recipe, and unused markers become tables. Keep at least seven
-  uniquely numbered markers. Impasta starts players on floor tiles rather than
-  using regular starting markers.
+  uniquely numbered markers. Each registered Impasta kitchen must also have
+  at least twelve distinct, accessible starting markers. The generic kitchen
+  builder falls back to regular floor for ad hoc Impasta layouts without markers.
 - Full tile IDs from `tiles.json` are also accepted. Unknown codes and invalid
   tray configurations cause an explicit error rather than silently becoming floor.
 
@@ -119,7 +123,10 @@ Tile codes:
   facing-side checks, and raised counter-item position, not an exact-cell lookup.
 - Drop appends all ingredients in order. If both stacks have tools, retain the
   carried tool while placing ingredients; otherwise transfer it. Tool dispensers
-  reject drops, and trash deletes ingredients while retaining the carried tool.
+  reject drops, and trash deletes ingredients while retaining the carried tool;
+  a clean plate becomes a dirty plate, even when empty.
+- An empty held plate instead collects all ingredients from another tool, leaving
+  that tool in place and resetting its processing. Completed Impasta trays remain locked.
 - Combine rules run until stable. Ordered wildcard replacements require the
   named contiguous ingredients and preserve surrounding contents and duplicates.
   A cyclic combination configuration raises an explicit error.
@@ -128,14 +135,22 @@ Tile codes:
 
 ## Slipping
 
-- In both modes, moving through a floor stack's circular footprint (one third
+- In all modes, moving through a floor stack's circular footprint (one third
   of a tile in diameter, centered on its artwork) with the player's existing
   collision footprint rolls a 50% slip chance once per entry. Counter stacks
   are unaffected; leaving and re-entering can roll again.
-- A slip prevents controlled movement for 28 simulation ticks (one second).
+- A slip prevents controlled movement for 56 simulation ticks (two seconds).
   The player slides up to a quarter tile in their travel direction, subject to
   normal collisions, then resumes any still-held movement. Snapshots expose the
   remaining ticks for all viewers, and existing players migrate without a slip.
+
+## Cooperative high scores
+
+- Each cooperative kitchen has a global high score, recorded when a round ends
+  normally and shown with the starting human team in the lobby Game tab.
+  Bot-assisted rounds, aborted rounds and older in-progress rounds without a
+  starting roster are ineligible. Ties retain the earlier record.
+  Apply migration `0017_cookaloor_highscores.sql` before deploying this server.
 
 ## Dish supply and returns
 
@@ -165,9 +180,9 @@ Tile codes:
 ## Impasta mode
 
 - Impasta is a separate host-selectable mode with a 3-chef minimum and 12-chef
-  maximum. It uses a dedicated kitchen unavailable in other modes. The host
-  chooses a whole-number duration from 1 to 30 minutes (6 by default). The map removes
-  submission counters and team gates; it includes a red ban button.
+  maximum. The host chooses Hell's Kitchen (default) or Cubicles, and a
+  whole-number duration from 1 to 30 minutes (6 by default). These kitchens
+  include a ban button and are unavailable in other modes; Cubicles has no trash.
 - The map scales to exactly one serving-tray location per shared recipe. Each
   active tray starts with a clean plate, while unused tray locations become
   regular tables. Meals are stored on individual trays, so chefs can collect
@@ -176,20 +191,26 @@ Tile codes:
   rules, retaining the carried tool if the tray already has one. Completing the
   last required meal this way also triggers the automatic win.
 - Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8 and 3 for
-  9–12. Everyone sees the same recipe list. There is one recipe per chef up to
-  seven; the seven-recipe difficulties are 1, 2, 3, 4, 5, 6 and 6. Each chef
-  above seven randomly upgrades a different non-6 recipe to difficulty 6, so
-  all seven are difficulty 6 at twelve chefs. Actual recipes are selected at
-  those difficulties; duplicates are allowed when a difficulty pool runs out.
-- The round timer starts after the normal countdown. All orders remain required,
+  9–12. Everyone sees the same six recipes, one randomly selected at each
+  difficulty from 1 to 6, regardless of chef count. Existing rounds retain
+  their original orders and tray layouts.
+- The round timer starts after the normal countdown. At the result, the server
+  records the remaining whole seconds (rounded up), or zero on timeout; older
+  results without this value report it as unavailable. All orders remain required,
   even if a chef is banned. Banning every imposter does not end the round.
 - Good Chefs win automatically when the trays contain exactly one correctly
   plated meal for every shared recipe. Missing, extra, incorrectly ordered, or
   unplated meals can be corrected; if time expires first, imposters win.
+- A plated meal matching an unfulfilled order claims it and locks its tray
+  against pickup and further additions. Snapshots identify the claimed recipe and
+  include completion status; both are shared with all viewers and completion
+  persists across reloads; existing matching tray meals are claimed on migration.
+  Duplicate recipes can each be claimed once.
 - Good Chefs can ban one chef each. The server requires the chef to be beside
   the physical kitchen-ban button; opening or canceling the selection does not
-  use the ban, which is consumed only when a ban succeeds. A banned chef is
-  removed from play and has their role revealed. Their held stack is dropped on
+  use the ban, which is consumed only when a ban succeeds. A banned chef can
+  continue walking at 85% of normal speed but cannot pick up or use items or stations; their role is
+  revealed. Their held stack is dropped on
   the nearest empty floor or ordinary counter not occupied by another chef. A ban with held items
   is rejected if no such tile is available. Imposters cannot open or submit a ban.
 - Live snapshots disclose only the viewer's role, while all recipes are shared.

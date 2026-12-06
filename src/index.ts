@@ -253,6 +253,12 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === "/api/chat/hub/ws" && method === "GET") return connectToHubChat(request, env, user);
 
   if (method === "GET" && path === "/api/games") return json({ games: Object.values(GAMES) });
+  if (method === "GET" && path === "/api/cookaloor/highscores") {
+    const { results } = await env.DB.prepare(
+      `SELECT "kitchenId", "score", "players" FROM "cookaloorHighScores"`
+    ).all<{ kitchenId: string; score: number; players: string }>();
+    return json({ scores: results.map(row => ({ ...row, players: JSON.parse(row.players) })) });
+  }
   if (method === "GET" && path === "/api/pass-time/clocks") {
     await env.DB.batch(STARTER_CLOCKS.map(clock =>
       env.DB.prepare(`INSERT OR IGNORE INTO "passTimeClocks" ("id", "clock", "deleted") VALUES (?1, ?2, 0)`)
