@@ -128,11 +128,11 @@ Tile codes:
 
 ## Slipping
 
-- In both modes, moving through a floor stack's circular footprint (one third
+- In all modes, moving through a floor stack's circular footprint (one third
   of a tile in diameter, centered on its artwork) with the player's existing
   collision footprint rolls a 50% slip chance once per entry. Counter stacks
   are unaffected; leaving and re-entering can roll again.
-- A slip prevents controlled movement for 28 simulation ticks (one second).
+- A slip prevents controlled movement for 56 simulation ticks (two seconds).
   The player slides up to a quarter tile in their travel direction, subject to
   normal collisions, then resumes any still-held movement. Snapshots expose the
   remaining ticks for all viewers, and existing players migrate without a slip.
@@ -188,8 +188,9 @@ Tile codes:
   unplated meals can be corrected; if time expires first, imposters win.
 - Good Chefs can ban one chef each. The server requires the chef to be beside
   the physical kitchen-ban button; opening or canceling the selection does not
-  use the ban, which is consumed only when a ban succeeds. A banned chef is
-  removed from play and has their role revealed. Their held stack is dropped on
+  use the ban, which is consumed only when a ban succeeds. A banned chef can
+  continue walking but cannot pick up or use items or stations; their role is
+  revealed. Their held stack is dropped on
   the nearest empty floor or ordinary counter not occupied by another chef. A ban with held items
   is rejected if no such tile is available. Imposters cannot open or submit a ban.
 - Live snapshots disclose only the viewer's role, while all recipes are shared.

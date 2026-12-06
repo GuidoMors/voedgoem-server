@@ -119,7 +119,7 @@ const START_COUNTDOWN_STEP_MS = 1500;
 const START_COUNTDOWN_SECONDS = 3 * START_COUNTDOWN_STEP_MS / 1000;
 const SUBMISSION_EFFECT_MS = 1700;
 const SLIP_RADIUS = 1 / 6;
-const SLIP_DURATION_TICKS = MOVEMENT_UPDATES_PER_SECOND;
+const SLIP_DURATION_TICKS = 2 * MOVEMENT_UPDATES_PER_SECOND;
 const SLIP_SLIDE_TICKS = 7;
 const SLIP_SLIDE_DISTANCE = 0.25;
 const FLOOR_ITEM_CENTER_Y = 0.5 + 1 / 3 - 4 / TILE_SIZE;
@@ -415,7 +415,7 @@ function mergeStack(existing: Pick<GroundItem, "ingredients" | "tool">, held: Co
 function closestDropTile(state: CookaloorState, player: CookPlayer) {
   const occupied = new Set(state.items.map(item => `${item.x},${item.y}`));
   for (const other of Object.values(state.players)) {
-    if (other.id !== player.id && !other.banned) {
+    if (other.id !== player.id) {
       occupied.add(`${Math.floor(other.x + 0.5)},${Math.floor(other.y + 0.5)}`);
     }
   }
@@ -838,6 +838,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       player.bannedBy ??= null;
       player.banUsed ??= false;
       player.banMenuOpen ??= false;
+      if (player.banned) player.banMenuOpen = false;
       // Older rounds spent the ban when opening the selection.
       if (state.mode === "impasta" && state.phase === "playing" && player.banMenuOpen && !player.banned) {
         player.banUsed = false;
@@ -868,7 +869,7 @@ export const cookaloor: GameModule<CookaloorState> = {
   botMove(state, botId) {
     const player = state.players[botId];
     if (!player || state.phase !== "playing" || startCountdownSeconds(state) > 0) return null;
-    if (Math.random() < 0.5) return { type: "act", direction: player.direction };
+    if (!player.banned && Math.random() < 0.5) return { type: "act", direction: player.direction };
     const directions: Direction[] = ["up", "down", "left", "right"];
     return { type: "move", direction: directions[Math.floor(Math.random() * directions.length)] };
   },
@@ -1111,7 +1112,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     if (type === "move") {
       if (state.phase !== "playing" || startCountdownSeconds(state) > 0) return "ignore";
       const player = state.players[actor.userId];
-      if (!player || player.banned) return "ignore";
+      if (!player) return "ignore";
       const direction = message.direction as Direction;
       const movement = message.movement as CookPlayer["movement"] | undefined;
       if (movement) {
@@ -1168,8 +1169,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       stopManualProcessing(state, targetId);
       target.banned = true;
       target.bannedBy = player.username;
-      target.movement = { up: false, down: false, left: false, right: false };
-      target.slip = null;
+      target.banMenuOpen = false;
       target.hands = emptyHands();
       player.banUsed = true;
       player.banMenuOpen = false;

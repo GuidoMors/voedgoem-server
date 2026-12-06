@@ -81,7 +81,7 @@ test("BBB creates walkable black floor with normal floor item behavior", () => {
     state.rngSeed = 1;
     cookaloor.handle(state, cook, { type: "move", direction: "right" });
     cookaloor.tick(state);
-    assert.equal(player.slip?.ticks, 28, "items on black floor can cause slips");
+    assert.equal(player.slip?.ticks, 56, "items on black floor can cause slips");
 
     player.slip = null;
     player.x = 2 - 1.25;
@@ -791,7 +791,7 @@ test("banning an imposter reveals the role but does not end Impasta or waive rec
 });
 
 test("banned chefs drop their entire stack on the nearest unoccupied floor or counter", () => {
-  for (const blocked of [false, true]) {
+  for (const blocked of ["none", "active", "banned"] as const) {
     const state = impastaGame();
     const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
     const targetId = state.order.find(id => id !== regularId)!;
@@ -804,8 +804,9 @@ test("banned chefs drop their entire stack on the nearest unoccupied floor or co
     Object.assign(target, { x: 5.25, y: 1 });
     const held = { ingredients: ["tomato", "bun"], tool: "plate", progress: 17, progressType: "cutting" };
     target.hands = { ...held, ingredients: [...held.ingredients] };
-    if (blocked) {
+    if (blocked !== "none") {
       Object.assign(state.players[otherId], { x: 5, y: 1 });
+      state.players[otherId].banned = blocked === "banned";
       state.items.push({ id: "occupied", x: 6, y: 1, ingredients: ["cheese"], tool: null, progress: 0, progressType: "" });
     } else {
       Object.assign(state.players[otherId], { x: 20, y: 10 });
@@ -815,13 +816,76 @@ test("banned chefs drop their entire stack on the nearest unoccupied floor or co
     }), "save");
     const dropped = state.items.find(item => item.tool === "plate");
     assert.ok(dropped);
-    assert.deepEqual({ x: dropped.x, y: dropped.y }, blocked ? { x: 5, y: 0 } : { x: 5, y: 1 });
+    assert.deepEqual({ x: dropped.x, y: dropped.y }, blocked !== "none" ? { x: 5, y: 0 } : { x: 5, y: 1 });
     assert.deepEqual({ ingredients: dropped.ingredients, tool: dropped.tool, progress: dropped.progress, progressType: dropped.progressType }, held);
     assert.equal(target.banned, true);
     assert.deepEqual(target.hands.ingredients, []);
     assert.equal(target.hands.tool, null);
-    if (blocked) assert.deepEqual(state.items.find(item => item.id === "occupied")?.ingredients, ["cheese"]);
+    if (blocked !== "none") assert.deepEqual(state.items.find(item => item.id === "occupied")?.ingredients, ["cheese"]);
   }
+});
+
+test("banned chefs keep walking but cannot pick up items or use stations", () => {
+  const state = impastaGame();
+  const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const targetId = state.order.find(id => id !== regularId)!;
+  const otherId = state.order.find(id => id !== regularId && id !== targetId)!;
+  const regular = state.players[regularId];
+  const target = state.players[targetId];
+  const regularActor = { userId: regularId, username: regular.username, isHost: false };
+  const targetActor = { userId: targetId, username: target.username, isHost: false };
+  faceImpastaTile(state, regularId, "banbutton");
+  assert.equal(cookaloor.handle(state, regularActor, { type: "act" }), "save");
+  const grid = cookaloor.snapshot(state, targetId, new Set()).grid;
+  const spot = grid.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y }))).find(({ tile, x, y }) =>
+    tile === "floor1" && grid[y]?.[x + 1] === "floor1" && grid[y + 1]?.[x] === "floor1" &&
+    grid[y + 1]?.[x + 1] === "floor1" && Math.hypot(x - regular.x, y - regular.y) > 2
+  );
+  assert.ok(spot);
+  Object.assign(target, { x: spot.x, y: spot.y });
+  Object.assign(state.players[otherId], { x: spot.x + 5, y: spot.y });
+  target.hands = { ingredients: ["tomato"], tool: "plate", progress: 0, progressType: "" };
+  state.items = [];
+  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "right" }), "save");
+  target.banMenuOpen = true;
+  target.slip = { ticks: 20, dx: 1, dy: 0 };
+  assert.equal(cookaloor.handle(state, regularActor, { type: "ban", targetId }), "save");
+  assert.equal(target.banMenuOpen, false);
+  assert.equal(target.movement.right, true, "held movement continues after the ban");
+  assert.deepEqual(target.slip, { ticks: 20, dx: 1, dy: 0 }, "a ban does not interrupt an existing slip");
+  assert.deepEqual(target.hands.ingredients, []);
+  assert.equal(target.hands.tool, null);
+  assert.deepEqual(state.items[0].ingredients, ["tomato"]);
+  assert.equal(state.items[0].tool, "plate");
+  state.rngSeed = 0x80000001;
+  target.slip = null;
+  const initialX = target.x;
+  tickFor(state, 2);
+  assert.ok(target.x > initialX, "the banned chef can continue walking");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "left" }), "save");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "stop" }), "save");
+  const items = structuredClone(state.items);
+  Object.assign(target, { x: items[0].x - 1.25, y: items[0].y, direction: "right" });
+  const allowed = structuredClone(state);
+  allowed.players[targetId].banned = false;
+  assert.equal(cookaloor.handle(allowed, targetActor, { type: "act", direction: "right" }), "save");
+  assert.deepEqual(allowed.players[targetId].hands.ingredients, ["tomato"]);
+  assert.equal(cookaloor.handle(state, targetActor, { type: "act", direction: "right" }), "ignore");
+  faceImpastaTile(state, targetId, "banbutton");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "act", direction: target.direction }), "ignore");
+  faceImpastaTile(state, targetId, "servingtray");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "act", direction: target.direction }), "ignore");
+  assert.deepEqual(state.items, items);
+  assert.deepEqual(target.hands.ingredients, []);
+  assert.equal(target.hands.tool, null);
+  assert.equal(target.banMenuOpen, false);
+  for (let index = 0; index < 10; index++) {
+    assert.equal(cookaloor.botMove!(state, targetId)?.type, "move");
+  }
+  const legacy = structuredClone(state);
+  legacy.players[targetId].banMenuOpen = true;
+  cookaloor.migrate(legacy);
+  assert.equal(legacy.players[targetId].banMenuOpen, false);
 });
 
 test("a ban preserves held items when no free drop tile exists, but empty-handed bans still work", () => {
@@ -1012,21 +1076,21 @@ function slippingGame(mode: "cooperative" | "versus" = "cooperative") {
   return { state, player, spot };
 }
 
-test("floor items can cause a one-second slip and collision-checked slide in both modes", async t => {
+test("floor items can cause a two-second slip and collision-checked slide in both modes", async t => {
   for (const mode of ["cooperative", "versus"] as const) {
     await t.test(mode, () => {
       const { state, player } = slippingGame(mode);
       state.rngSeed = 1;
       cookaloor.handle(state, cook, { type: "move", direction: "right" });
       cookaloor.tick(state);
-      assert.equal(player.slip?.ticks, 28);
-      assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).players[0].slipTicks, 28);
+      assert.equal(player.slip?.ticks, 56);
+      assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).players[0].slipTicks, 56);
       const start = player.x;
       cookaloor.handle(state, cook, { type: "move", direction: "left" });
       tickFor(state, 7);
       assert.ok(Math.abs(player.x - start - 0.25) < 1e-8);
       const slid = player.x;
-      tickFor(state, 20);
+      tickFor(state, 48);
       assert.equal(player.x, slid);
       assert.equal(player.slip?.ticks, 1);
       cookaloor.tick(state);
@@ -1051,7 +1115,7 @@ test("slip chance is rolled once per entry, not every tick, and rerolls on re-en
   tickFor(state, 4);
   cookaloor.handle(state, cook, { type: "move", direction: "left" });
   cookaloor.tick(state);
-  assert.equal(player.slip?.ticks, 28);
+  assert.equal(player.slip?.ticks, 56);
 });
 
 test("walking over an item with the edge of the player footprint can trigger a slip", () => {
@@ -1060,7 +1124,7 @@ test("walking over an item with the edge of the player footprint can trigger a s
   state.rngSeed = 1;
   cookaloor.handle(state, cook, { type: "move", direction: "right" });
   cookaloor.tick(state);
-  assert.equal(player.slip?.ticks, 28);
+  assert.equal(player.slip?.ticks, 56);
 });
 
 test("evenly distributed random states produce a 50% floor-slip rate", () => {
@@ -1082,6 +1146,7 @@ test("evenly distributed random states produce a 50% floor-slip rate", () => {
 
 test("repeated complete crossings each get a fresh slip roll", () => {
   const { state, player, spot } = slippingGame();
+  state.recipes = [];
   state.rngSeed = 123456789;
   let slips = 0;
   for (let pass = 0; pass < 100; pass++) {
@@ -1089,9 +1154,9 @@ test("repeated complete crossings each get a fresh slip roll", () => {
     cookaloor.handle(state, cook, { type: "move", direction: right ? "right" : "left" });
     const previousSeed = state.rngSeed;
     let passSlips = 0;
-    for (let tick = 0; tick < 60 && (right ? player.x < spot.x + 0.65 : player.x > spot.x - 0.65); tick++) {
+    for (let tick = 0; tick < 100 && (right ? player.x < spot.x + 0.65 : player.x > spot.x - 0.65); tick++) {
       cookaloor.tick(state);
-      if (player.slip?.ticks === 28) passSlips++;
+      if (player.slip?.ticks === 56) passSlips++;
     }
     assert.ok(right ? player.x >= spot.x + 0.65 : player.x <= spot.x - 0.65, "the cook completed the crossing");
     assert.notEqual(state.rngSeed, previousSeed, "every crossing rolled");
@@ -1133,7 +1198,7 @@ test("slip slides respect walls and legacy players migrate with no slip", () => 
 
   player.x = 5.2;
   player.y = 6;
-  player.slip = { ticks: 28, dx: 1, dy: 0 };
+  player.slip = { ticks: 56, dx: 1, dy: 0 };
   tickFor(state, 7);
   assert.ok(player.x < 5.3, "sliding must not cross the blocking wall");
 });
