@@ -33,6 +33,8 @@ Tile codes:
 
 - `"   "` is floor; `" 0 "` through `" 9 "` and `" a "` through `" i "`
   are floor and starting positions for teams 1 and 2, respectively.
+- `BBB` is black, walkable floor (`floorblack`); items and slipping behave as
+  on regular floor. Impasta's automatic starting positions remain regular floor.
 - `XXX` is a table, `XpX` a table with a clean plate, and `111`, `222`, `333`
   are red, blue and yellow team gates.
 - `fur` is a furnace with a pan, `cut` a cutting board, `sub` a submission
@@ -40,7 +42,7 @@ Tile codes:
 - `sil`, `sir`, `sit`, `sib` are sinks facing left, right, top and bottom.
 - `pod`, `chd`, `cad`, `bud`, `med`, `cud`, `tod`, `sad` dispense potato,
   cheese, cabbage, bun, meat, cucumber, tomato and sausage, respectively.
-- In the Impasta layout, `bnb` is the ban button, `bel` the bell, and `t01`
+- In the Impasta layout, `bnb` is the ban button, and `t01`
   through `t07` are potential serving trays. Tray markers activate in numeric
   order, one per recipe, and unused markers become tables. Keep at least seven
   uniquely numbered markers. Impasta starts players on floor tiles rather than
@@ -165,11 +167,14 @@ Tile codes:
 - Impasta is a separate host-selectable mode with a 3-chef minimum and 12-chef
   maximum. It uses a dedicated kitchen unavailable in other modes. The host
   chooses a whole-number duration from 1 to 30 minutes (6 by default). The map removes
-  submission counters and team gates; it includes a red ban button and bell.
+  submission counters and team gates; it includes a red ban button.
 - The map scales to exactly one serving-tray location per shared recipe. Each
   active tray starts with a clean plate, while unused tray locations become
   regular tables. Meals are stored on individual trays, so chefs can collect
-  the clean plate first and return each plated order to its own tray.
+  the clean plate first and return each plated order to its own tray. Ingredients
+  can also be transferred directly onto an occupied tray using normal stacking
+  rules, retaining the carried tool if the tray already has one. Completing the
+  last required meal this way also triggers the automatic win.
 - Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8 and 3 for
   9–12. Everyone sees the same recipe list. There is one recipe per chef up to
   seven; the seven-recipe difficulties are 1, 2, 3, 4, 5, 6 and 6. Each chef
@@ -178,21 +183,21 @@ Tile codes:
   those difficulties; duplicates are allowed when a difficulty pool runs out.
 - The round timer starts after the normal countdown. All orders remain required,
   even if a chef is banned. Banning every imposter does not end the round.
-- Complete meals must be plated and placed on the serving trays before the bell
-  is rung. While the bell is pending, no meal can be placed or removed. Any
-  Good Chef may cancel it by interacting with the bell again during its
-  10-second window; an imposter may ring it but cannot cancel it.
-- If the bell remains uncancelled for 10 seconds, the tray wins for Good
-  Chefs only when it contains exactly one correctly plated meal for every
-  shared recipe. Missing, extra, incorrectly ordered, or unplated meals win the
-  round for imposters. If time expires first, imposters win.
-- Good Chefs can use the kitchen-ban button once each. The server requires
-  the chef to be beside that physical tile; opening the target selection spends
-  that one activation, even if canceled. A banned chef is removed from play and
-  has their role revealed. Imposters cannot open or submit a ban.
+- Good Chefs win automatically when the trays contain exactly one correctly
+  plated meal for every shared recipe. Missing, extra, incorrectly ordered, or
+  unplated meals can be corrected; if time expires first, imposters win.
+- Good Chefs can ban one chef each. The server requires the chef to be beside
+  the physical kitchen-ban button; opening or canceling the selection does not
+  use the ban, which is consumed only when a ban succeeds. A banned chef is
+  removed from play and has their role revealed. Their held stack is dropped on
+  the nearest empty floor or ordinary counter not occupied by another chef. A ban with held items
+  is rejected if no such tile is available. Imposters cannot open or submit a ban.
 - Live snapshots disclose only the viewer's role, while all recipes are shared.
   Banned chefs' roles are revealed to everyone, and all roles are revealed
-  after the result. Older active rounds with more than seven recipes retain
+  after the result. Successful bans record the banning chef's name, revealed
+  only in results; older rounds without this record report an unknown chef.
+  The name is retained even if the banning chef leaves, and cleared between
+  rounds. Older active rounds with more than seven recipes retain
   their historical tray positions; old over-capacity lobbies must reduce to 12
   chefs to start.
 

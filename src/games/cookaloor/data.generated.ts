@@ -256,6 +256,18 @@ export const COOKALOOR_TILES = {
     "progress": 0,
     "progressType": ""
   },
+  "floorblack": {
+    "name": "floorblack",
+    "img": "",
+    "charges": 0,
+    "dispenserRate": 0,
+    "isBlocking": false,
+    "action": "",
+    "dispenserItem": "",
+    "isForTools": false,
+    "progress": 0,
+    "progressType": ""
+  },
   "sink_top_1": {
     "name": "sink_top_1",
     "img": "static/Cookaloor/images/tiles/sink_top_1.jpg",
@@ -371,18 +383,6 @@ export const COOKALOOR_TILES = {
     "dispenserRate": 0,
     "isBlocking": true,
     "action": "serve",
-    "dispenserItem": "",
-    "isForTools": false,
-    "progress": 0,
-    "progressType": ""
-  },
-  "bell": {
-    "name": "bell",
-    "img": "static/Cookaloor/images/tiles/bell.png",
-    "charges": 0,
-    "dispenserRate": 0,
-    "isBlocking": true,
-    "action": "bell",
     "dispenserItem": "",
     "isForTools": false,
     "progress": 0,

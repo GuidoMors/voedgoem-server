@@ -12,6 +12,7 @@
 	"table1":{"name": "table1", "img":"static/Cookaloor/images/tiles/table_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":true, "action":"", "dispenserItem":"", "isForTools": false, "progress":0, "progressType":"manual"},
 	"submitcounter1":{"name": "submitcounter1", "img":"static/Cookaloor/images/tiles/submitcounter_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":true, "action":"submit", "dispenserItem":"", "isForTools": false, "progress":0, "progressType":"manual"},
 	"floor1":{"name": "floor1", "img":"static/Cookaloor/images/tiles/floor_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"", "dispenserItem":"", "isForTools": false, "progress":0, "progressType":""},
+	"floorblack":{"name": "floorblack", "img":"", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"", "dispenserItem":"", "isForTools": false, "progress":0, "progressType":""},
 	"sink_top_1":{"name": "sink_top_1", "img":"static/Cookaloor/images/tiles/sink_top_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":true, "action":"clean", "dispenserItem":"",  "isForTools": true,"progress":3, "progressType":"manual"},
 	"sink_bottom_1":{"name": "sink_bottom_1", "img":"static/Cookaloor/images/tiles/sink_bottom_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":true, "action":"clean", "dispenserItem":"", "isForTools": true, "progress":3, "progressType":"manual"},
 	"sink_left_1":{"name": "sink_left_1", "img":"static/Cookaloor/images/tiles/sink_left_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":true, "action":"clean", "dispenserItem":"", "isForTools": true, "progress":3, "progressType":"manual"},
@@ -22,6 +23,5 @@
 	"floorblue":{"name": "floorblue", "img":"static/Cookaloor/images/tiles/floor_blue_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"",  "isForTools": false,"progress":2, "progressType":""},	
 	"flooryellow":{"name": "flooryellow", "img":"static/Cookaloor/images/tiles/floor_yellow_1.jpg", "charges":0,"dispenserRate": 0, "isBlocking":false, "action":"teamdoor", "dispenserItem":"", "isForTools": false, "progress":3, "progressType":""},
 	"servingtray":{"name":"servingtray","img":"static/Cookaloor/images/tiles/serving_tray.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"serve","dispenserItem":"","isForTools":false,"progress":0,"progressType":""},
-	"bell":{"name":"bell","img":"static/Cookaloor/images/tiles/bell.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"bell","dispenserItem":"","isForTools":false,"progress":0,"progressType":""},
 	"banbutton":{"name":"banbutton","img":"static/Cookaloor/images/tiles/button.png","charges":0,"dispenserRate":0,"isBlocking":true,"action":"ban","dispenserItem":"","isForTools":false,"progress":0,"progressType":""}
 }

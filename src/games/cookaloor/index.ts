@@ -23,6 +23,7 @@ interface CookPlayer {
   team: 1 | 2;
   impastaRole: ImpastaRole | null;
   banned: boolean;
+  bannedBy: string | null;
   banUsed: boolean;
   banMenuOpen: boolean;
   x: number;
@@ -93,8 +94,6 @@ interface CookaloorState {
   impastaWinner: ImpastaRole | null;
   impastaDurationSeconds: number;
   impastaEndsAt: number;
-  bellEndsAt: number;
-  bellRungBy: string | null;
   trayMeals: ImpastaMeal[];
   trayMealSequence: number;
   recorded: boolean;
@@ -108,7 +107,6 @@ const MAX_IMPASTA_RECIPES = 7;
 const MAX_USERS = 20;
 const RECIPE_DURATION = 120;
 const IMPASTA_DEFAULT_DURATION_SECONDS = 6 * 60;
-const IMPASTA_BELL_WINDOW_MS = 10_000;
 const INFINITY_CHARGE = -1;
 const MOVEMENT_UPDATES_PER_SECOND = 28;
 const TILE_SIZE = 64;
@@ -127,7 +125,7 @@ const SLIP_SLIDE_DISTANCE = 0.25;
 const FLOOR_ITEM_CENTER_Y = 0.5 + 1 / 3 - 4 / TILE_SIZE;
 
 const tileName = (tile: string) => TILES[tile]?.name ?? tile;
-const floorTile = (tile: string) => ["floor1", "floorred", "floorblue", "flooryellow"].includes(tile);
+const floorTile = (tile: string) => ["floor1", "floorblack", "floorred", "floorblue", "flooryellow"].includes(tile);
 const ingredientNames = Object.keys(INGREDIENTS);
 const toolNames = Object.keys(TOOLS);
 
@@ -245,6 +243,7 @@ function createPlayer(id: string, username: string, state: CookaloorState, team:
     team,
     impastaRole: null,
     banned: false,
+    bannedBy: null,
     banUsed: false,
     banMenuOpen: false,
     x: position.x,
@@ -293,7 +292,7 @@ function assignImpastaRecipes(state: CookaloorState) {
 }
 
 function impastaTrayMatchesOrders(state: CookaloorState) {
-  if (state.trayMeals.length !== state.recipes.length) return false;
+  if (state.recipes.length === 0 || state.trayMeals.length !== state.recipes.length) return false;
   const unmatched = [...state.recipes];
   for (const meal of state.trayMeals) {
     if (meal.tool !== "plate") return false;
@@ -310,21 +309,18 @@ function impastaTrayMatchesOrders(state: CookaloorState) {
 function finishImpasta(state: CookaloorState, winner: ImpastaRole) {
   state.impastaWinner = winner;
   state.phase = "results";
-  state.bellEndsAt = 0;
-  state.bellRungBy = null;
   state.recorded = false;
 }
 
 function clearImpastaRound(state: CookaloorState) {
   state.impastaWinner = null;
   state.impastaEndsAt = 0;
-  state.bellEndsAt = 0;
-  state.bellRungBy = null;
   state.trayMeals = [];
   state.trayMealSequence = 0;
   for (const player of Object.values(state.players)) {
     player.impastaRole = null;
     player.banned = false;
+    player.bannedBy = null;
     player.banUsed = false;
     player.banMenuOpen = false;
   }
@@ -336,8 +332,8 @@ function resolveImpastaDeadlines(state: CookaloorState, now = Date.now()) {
     finishImpasta(state, "imposter");
     return true;
   }
-  if (state.bellEndsAt > 0 && now >= state.bellEndsAt) {
-    finishImpasta(state, impastaTrayMatchesOrders(state) ? "regular" : "imposter");
+  if (impastaTrayMatchesOrders(state)) {
+    finishImpasta(state, "regular");
     return true;
   }
   return false;
@@ -406,6 +402,34 @@ function addGroundItem(state: CookaloorState, x: number, y: number, contents: Co
   const item: GroundItem = { id, x, y, ...contents, ingredients: [...contents.ingredients] };
   state.items.push(item);
   return item;
+}
+
+function mergeStack(existing: Pick<GroundItem, "ingredients" | "tool">, held: CookPlayer["hands"]) {
+  existing.ingredients.push(...held.ingredients);
+  const keepTool = !!existing.tool && !!held.tool;
+  if (!existing.tool) existing.tool = held.tool;
+  const combined = applyCombinations(existing);
+  return { hands: { ...emptyHands(), tool: keepTool ? held.tool : null }, combined };
+}
+
+function closestDropTile(state: CookaloorState, player: CookPlayer) {
+  const occupied = new Set(state.items.map(item => `${item.x},${item.y}`));
+  for (const other of Object.values(state.players)) {
+    if (other.id !== player.id && !other.banned) {
+      occupied.add(`${Math.floor(other.x + 0.5)},${Math.floor(other.y + 0.5)}`);
+    }
+  }
+  let closest: { x: number; y: number } | undefined;
+  let distance = Infinity;
+  kitchen(state).grid.forEach((row, y) => row.forEach((tile, x) => {
+    if ((!floorTile(tile) && tile !== "table1") || occupied.has(`${x},${y}`)) return;
+    const candidate = (x - player.x) ** 2 + (y - player.y) ** 2;
+    if (candidate < distance) {
+      closest = { x, y };
+      distance = candidate;
+    }
+  }));
+  return closest;
 }
 
 function movementDirection(movement: CookPlayer["movement"]): Direction | null {
@@ -679,8 +703,6 @@ function startGame(state: CookaloorState) {
   state.impastaEndsAt = state.mode === "impasta"
     ? state.countdownEndsAt + state.impastaDurationSeconds * 1000
     : 0;
-  state.bellEndsAt = 0;
-  state.bellRungBy = null;
   state.trayMeals = [];
   state.trayMealSequence = 0;
   state.impastaWinner = null;
@@ -772,8 +794,6 @@ export const cookaloor: GameModule<CookaloorState> = {
     impastaWinner: null,
     impastaDurationSeconds: IMPASTA_DEFAULT_DURATION_SECONDS,
     impastaEndsAt: 0,
-    bellEndsAt: 0,
-    bellRungBy: null,
     trayMeals: [],
     trayMealSequence: 0,
     recorded: false,
@@ -790,8 +810,6 @@ export const cookaloor: GameModule<CookaloorState> = {
     state.impastaWinner ??= null;
     state.impastaDurationSeconds ??= IMPASTA_DEFAULT_DURATION_SECONDS;
     state.impastaEndsAt ??= 0;
-    state.bellEndsAt ??= 0;
-    state.bellRungBy ??= null;
     state.trayMeals ??= [];
     state.trayMealSequence ??= 0;
     if (state.mode === "impasta") {
@@ -817,8 +835,13 @@ export const cookaloor: GameModule<CookaloorState> = {
       player.slipCheckedItems ??= [];
       player.impastaRole ??= null;
       player.banned ??= false;
+      player.bannedBy ??= null;
       player.banUsed ??= false;
       player.banMenuOpen ??= false;
+      // Older rounds spent the ban when opening the selection.
+      if (state.mode === "impasta" && state.phase === "playing" && player.banMenuOpen && !player.banned) {
+        player.banUsed = false;
+      }
     }
   },
   connect(state, userId) {
@@ -939,6 +962,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         username: player.username,
         team: player.team,
         banned: player.banned,
+        bannedBy: state.mode === "impasta" && state.phase === "results" ? player.bannedBy : null,
         isImposter: state.mode === "impasta" &&
           (viewerId === player.id || player.banned || state.phase === "results")
           ? player.impastaRole === "imposter"
@@ -971,8 +995,6 @@ export const cookaloor: GameModule<CookaloorState> = {
         : state.countdownEndsAt > now
           ? state.impastaDurationSeconds
           : Math.max(0, Math.ceil((state.impastaEndsAt - now) / 1000)),
-      bellRemainingSeconds: Math.max(0, Math.ceil((state.bellEndsAt - now) / 1000)),
-      bellRungBy: state.bellRungBy ? state.players[state.bellRungBy]?.username ?? null : null,
       yourRole: state.mode === "impasta" ? state.players[viewerId]?.impastaRole ?? null : null,
       canBan: state.mode === "impasta" &&
         state.phase === "playing" &&
@@ -996,7 +1018,7 @@ export const cookaloor: GameModule<CookaloorState> = {
   handle(state, actor, message) {
     if (typeof message.type !== "string") return "ignore";
     const type = message.type;
-    if (state.mode === "impasta") resolveImpastaDeadlines(state);
+    if (resolveImpastaDeadlines(state)) return "save";
     if (type === "seat") {
       if (state.phase !== "lobby" || state.players[actor.userId]) return "ignore";
       if (state.seats.length >= maxPlayersForMode(state.mode)) return { error: "The player slots are full." };
@@ -1131,18 +1153,25 @@ export const cookaloor: GameModule<CookaloorState> = {
       const player = state.players[actor.userId];
       const targetId = typeof message.targetId === "string" ? message.targetId : "";
       const target = state.players[targetId];
-      if (!player || player.impastaRole !== "regular" || player.banned || !player.banMenuOpen) return "ignore";
+      if (!player || player.impastaRole !== "regular" || player.banned || player.banUsed || !player.banMenuOpen) return "ignore";
       if (!target || targetId === actor.userId || target.banned) return { error: "Choose another chef who is still in the kitchen." };
       const position = targetCoords(player);
       if (getTile(state, position.x, position.y) !== "banbutton") {
         player.banMenuOpen = false;
         return { error: "Stand by the kitchen ban button before choosing a chef." };
       }
+      if (target.hands.ingredients.length > 0 || target.hands.tool) {
+        const drop = closestDropTile(state, target);
+        if (!drop) return { error: "There is no empty floor or counter tile for that chef's items." };
+        addGroundItem(state, drop.x, drop.y, target.hands);
+      }
       stopManualProcessing(state, targetId);
       target.banned = true;
+      target.bannedBy = player.username;
       target.movement = { up: false, down: false, left: false, right: false };
       target.slip = null;
       target.hands = emptyHands();
+      player.banUsed = true;
       player.banMenuOpen = false;
       return "save";
     }
@@ -1156,25 +1185,10 @@ export const cookaloor: GameModule<CookaloorState> = {
       const target = targetCoords(player);
       const tile = getTile(state, target.x, target.y);
       const def = TILES[tile];
-      if (state.mode === "impasta" && def?.action === "bell") {
-        if (state.bellEndsAt > Date.now()) {
-          if (player.impastaRole !== "regular") return "ignore";
-          state.bellEndsAt = 0;
-          state.bellRungBy = null;
-        } else {
-          state.bellEndsAt = Date.now() + IMPASTA_BELL_WINDOW_MS;
-          state.bellRungBy = actor.userId;
-        }
-        return "save";
-      }
       if (state.mode === "impasta" && def?.action === "ban") {
         if (player.impastaRole !== "regular" || player.banUsed || player.id.startsWith("bot-")) return "ignore";
-        player.banUsed = true;
         player.banMenuOpen = true;
         return "save";
-      }
-      if (state.mode === "impasta" && def?.action === "serve" && state.bellEndsAt > Date.now()) {
-        return directionChanged ? "save" : "ignore";
       }
       const interrupted = stopManualProcessing(state, player.id);
       const idleOutcome = interrupted || directionChanged ? "save" : "ignore";
@@ -1182,18 +1196,30 @@ export const cookaloor: GameModule<CookaloorState> = {
       if (player.hands.ingredients.length > 0 || player.hands.tool) {
         if (!inBounds(state, target.x, target.y) || (def?.action === "dispenser" && def.isForTools)) return idleOutcome;
         if (state.mode === "impasta" && def?.action === "serve") {
-          if (state.bellEndsAt > Date.now()) return idleOutcome;
-          if (groundAt(state, target.x, target.y) ||
-            state.trayMeals.some(meal => meal.x === target.x && meal.y === target.y)) return idleOutcome;
-          state.trayMeals.push({
-            id: ++state.trayMealSequence,
-            ownerId: actor.userId,
-            x: target.x,
-            y: target.y,
-            ingredients: [...player.hands.ingredients],
-            tool: player.hands.tool
-          });
-          player.hands = emptyHands();
+          const ground = groundAt(state, target.x, target.y);
+          let meal = state.trayMeals.find(entry => entry.x === target.x && entry.y === target.y);
+          const existing = meal ?? ground;
+          if (existing) {
+            if (!player.hands.ingredients.length && existing.tool && player.hands.tool) return idleOutcome;
+            player.hands = mergeStack(existing, player.hands).hands;
+            if (ground && !meal) {
+              meal = { id: ++state.trayMealSequence, ownerId: actor.userId, x: target.x, y: target.y,
+                ingredients: ground.ingredients, tool: ground.tool };
+              state.items = state.items.filter(item => item !== ground);
+              state.trayMeals.push(meal);
+            }
+          } else {
+            state.trayMeals.push({
+              id: ++state.trayMealSequence,
+              ownerId: actor.userId,
+              x: target.x,
+              y: target.y,
+              ingredients: [...player.hands.ingredients],
+              tool: player.hands.tool
+            });
+            player.hands = emptyHands();
+          }
+          if (impastaTrayMatchesOrders(state)) finishImpasta(state, "regular");
           return "save";
         }
         const held = {
@@ -1214,11 +1240,9 @@ export const cookaloor: GameModule<CookaloorState> = {
             existing.progress = 0;
             existing.progressType = "";
           }
-          existing.ingredients.push(...held.ingredients);
-          const keepTool = !!existing.tool && !!held.tool;
-          if (!existing.tool) existing.tool = held.tool;
-          player.hands = { ...emptyHands(), tool: keepTool ? held.tool : null };
-          if (applyCombinations(existing)) {
+          const merged = mergeStack(existing, held);
+          player.hands = merged.hands;
+          if (merged.combined) {
             existing.progress = 0;
             existing.progressType = "";
           }
@@ -1232,7 +1256,7 @@ export const cookaloor: GameModule<CookaloorState> = {
         return "save";
       }
 
-      if (state.mode === "impasta" && def?.action === "serve" && state.bellEndsAt <= Date.now()) {
+      if (state.mode === "impasta" && def?.action === "serve") {
         const trayIndex = state.trayMeals.findIndex(meal => meal.x === target.x && meal.y === target.y);
         if (trayIndex >= 0) {
           const [meal] = state.trayMeals.splice(trayIndex, 1);
