@@ -403,6 +403,34 @@ test("an existing Impasta round retains its larger tray layout and exposes its r
   assert.deepEqual({ x: state.trayMeals[7].x, y: state.trayMeals[7].y }, { x: 8, y: 5 });
 });
 
+test("Impasta snapshots identify correctly plated recipes without counting duplicate orders twice", () => {
+  const state = impastaGame(7);
+  state.recipes[0].ingredients = ["bun"];
+  state.recipes[1].ingredients = ["bun"];
+  for (const recipe of state.recipes.slice(2)) recipe.ingredients = ["tomato", "cucumber"];
+  const contents = [
+    { ingredients: ["bun"], tool: "plate" },
+    { ingredients: ["bun"], tool: "plate" },
+    { ingredients: ["bun"], tool: "plate" },
+    { ingredients: ["cucumber", "tomato"], tool: "plate" },
+    { ingredients: ["tomato"], tool: "plate" },
+    { ingredients: ["tomato", "cucumber"], tool: "pan" }
+  ];
+  state.trayMeals = impastaTrayPositions(state).slice(0, contents.length).map((tray, index) => ({
+    id: index + 1, ownerId: state.order[0], ...tray, ...contents[index]
+  }));
+  for (const viewer of [state.order[0], state.order[1], "spectator"]) {
+    assert.deepEqual(cookaloor.snapshot(state, viewer, new Set()).trayMeals.map(meal => meal.completedRecipeId),
+      [state.recipes[0].id, state.recipes[1].id, null, null, null, null]);
+  }
+  state.trayMeals.shift();
+  assert.deepEqual(cookaloor.snapshot(state, state.order[0], new Set()).trayMeals.map(meal => meal.completedRecipeId),
+    [state.recipes[0].id, state.recipes[1].id, null, null, null]);
+  state.trayMeals.shift();
+  assert.deepEqual(cookaloor.snapshot(state, state.order[0], new Set()).trayMeals.map(meal => meal.completedRecipeId),
+    [state.recipes[0].id, null, null, null]);
+});
+
 test("Impasta chefs can take the clean plate from an individual serving tray", () => {
   const state = impastaGame();
   const playerId = state.order[0];

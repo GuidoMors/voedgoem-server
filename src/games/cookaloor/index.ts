@@ -291,15 +291,25 @@ function assignImpastaRecipes(state: CookaloorState) {
   }
 }
 
+function recipeMatchesImpastaMeal(recipe: CookRecipe, meal: ImpastaMeal) {
+  return meal.tool === "plate" && recipe.ingredients.length === meal.ingredients.length &&
+    recipe.ingredients.every((ingredient, index) => ingredient === meal.ingredients[index]);
+}
+
+function impastaMealRecipeIds(state: CookaloorState) {
+  const unmatched = [...state.recipes];
+  return state.trayMeals.map(meal => {
+    const index = unmatched.findIndex(recipe => recipeMatchesImpastaMeal(recipe, meal));
+    return index < 0 ? null : unmatched.splice(index, 1)[0].id;
+  });
+}
+
 function impastaTrayMatchesOrders(state: CookaloorState) {
   if (state.recipes.length === 0 || state.trayMeals.length !== state.recipes.length) return false;
   const unmatched = [...state.recipes];
   for (const meal of state.trayMeals) {
     if (meal.tool !== "plate") return false;
-    const matchIndex = unmatched.findIndex(recipe =>
-      recipe.ingredients.length === meal.ingredients.length &&
-      recipe.ingredients.every((ingredient, index) => ingredient === meal.ingredients[index])
-    );
+    const matchIndex = unmatched.findIndex(recipe => recipeMatchesImpastaMeal(recipe, meal));
     if (matchIndex === -1) return false;
     unmatched.splice(matchIndex, 1);
   }
@@ -947,6 +957,7 @@ export const cookaloor: GameModule<CookaloorState> = {
   snapshot(state, viewerId, connected) {
     const selected = kitchen(state);
     const now = Date.now();
+    const completedRecipeIds = state.mode === "impasta" ? impastaMealRecipeIds(state) : [];
     return {
       phase: state.phase,
       mode: state.mode,
@@ -988,7 +999,8 @@ export const cookaloor: GameModule<CookaloorState> = {
       recipes: state.mode === "impasta"
         ? state.recipes.map(({ ownerId: _ownerId, ...recipe }) => recipe)
         : state.recipes,
-      trayMeals: state.trayMeals.map(({ id, x, y, ingredients, tool }) => ({ id, x, y, ingredients, tool })),
+      trayMeals: state.trayMeals.map(({ id, x, y, ingredients, tool }, index) =>
+        ({ id, x, y, ingredients, tool, completedRecipeId: completedRecipeIds[index] ?? null })),
       impastaDurationSeconds: state.impastaDurationSeconds,
       impastaRemainingSeconds: state.mode !== "impasta" || state.phase === "results"
         ? 0
