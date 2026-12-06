@@ -113,7 +113,7 @@ When a game module returns results from `takeResult()`, the lobby persists non-b
 
 ## Configuration and local development
 
-- `wrangler.jsonc`: Worker entry point, compatibility settings, D1 binding, Durable Object class, CORS origin, cron, observability.
+- `wrangler.jsonc`: Worker entry point, compatibility settings, D1 binding, Durable Object class, CORS origin, cron, observability. Logs use 10% head-based sampling across the server, so some errors may not be retained.
 - `package.json`: local dev, word generation, typecheck, dry-run build, deploy, migrations, admin provisioning.
 - `migrations/`: D1 migration history.
 

@@ -26,5 +26,5 @@
     "CORS_ORIGINS": "https://voedgoem.guidomors.workers.dev,https://voedgoem.app"
   },
   "triggers": { "crons": ["0 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "head_sampling_rate": 0.1 }
 }
