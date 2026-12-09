@@ -54,6 +54,7 @@ function mockDb() {
     },
     batch: async (statements: Statement[]) => statements.map(statement => {
       const { sql, values } = statement;
+      assert.ok(values.length <= 100, "D1 statements must stay within the bound parameter limit");
       if (sql.includes('INSERT OR IGNORE INTO "favoredWordVotes"')) {
         const [category, wordKey, userId] = values as string[];
         const groupKey = key(category, wordKey);
@@ -127,6 +128,19 @@ test("favored word votes are unique per user and approve the word at three", asy
     votedBy: ["player-1"],
     approved: true
   });
+});
+
+test("vote status loading supports many spectator answers without exceeding D1 parameter limits", async () => {
+  const db = mockDb();
+  const targets = Array.from({ length: 85 }, (_, index) => ({
+    category: "animals", word: `word${index}`, wordKey: `word${index}`
+  }));
+  await addFavoredWordVote(db, targets[0], "p0");
+  await addFavoredWordVote(db, targets[84], "p24");
+  const statuses = await loadFavoredWordVoteStatuses(db, targets, Array.from({ length: 25 }, (_, index) => `p${index}`));
+  assert.equal(statuses.size, 85);
+  assert.deepEqual(statuses.get(favoredWordKey("animals", "word0"))?.votedBy, ["p0"]);
+  assert.deepEqual(statuses.get(favoredWordKey("animals", "word84"))?.votedBy, ["p24"]);
 });
 
 test("admins add, ban and restore category words without losing votes or letting votes undo a ban", async () => {

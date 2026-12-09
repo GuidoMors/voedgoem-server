@@ -1,9 +1,26 @@
-import { FAVORED_QUESTION_CATEGORIES } from "./games/favored-questions.generated";
+import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "./games/favored-questions.generated";
 
 export interface FavoredQuestionEdit {
   category: string;
   preSentence: string;
   question: string;
+}
+
+export function favoredQuestionAnswers(
+  questions: Record<string, FavoredQuestionCategory>,
+  answers: Record<string, string | null>,
+  answerNames: Record<string, string>,
+  players: { id: string; username: string }[]
+) {
+  const names = new Map(players.map(player => [player.id, player.username]));
+  for (const [id, username] of Object.entries(answerNames)) {
+    if (!names.has(id)) names.set(id, username);
+  }
+  return [...names].flatMap(([id, username]) => {
+    const question = questions[id];
+    const word = answers[id];
+    return question && typeof word === "string" ? [{ id, username, question, word }] : [];
+  });
 }
 
 export function validateFavoredQuestionEdit(body: Record<string, unknown>):

@@ -11,12 +11,28 @@ import {
   isDisplaySocket,
   isParticipatingSocket,
   canManageBots,
+  gameActionError,
   canKickLobbyMember,
   botSnapshotsForAdmin,
   removeBotMembership,
   lobbySummaryFields,
   humanResultPlayers
 } from "./lobby-helpers";
+
+test("Drawing errors identify the affected player or controlled bot", () => {
+  assert.deepEqual(gameActionError("droewgoem", "stroke", "player", "Drawing limit reached."), {
+    type: "error", message: "Drawing limit reached.", action: "stroke", actorId: "player"
+  });
+  assert.deepEqual(gameActionError("droewgoem", "stroke", "bot-1", "Bot: Invalid stroke."), {
+    type: "error", message: "Bot: Invalid stroke.", action: "stroke", actorId: "bot-1"
+  });
+  assert.deepEqual(gameActionError("droewgoem", "guess", "player", "Invalid guess."), {
+    type: "error", message: "Invalid guess."
+  });
+  assert.deepEqual(gameActionError("other", "stroke", "player", "Invalid action."), {
+    type: "error", message: "Invalid action."
+  });
+});
 
 test("password protection remains unauthenticated until password succeeds", () => {
   assert.equal(isLobbyAuthenticated({ passwordHash: "stored", passwordAttempts: 0 }), false);

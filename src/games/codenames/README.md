@@ -9,8 +9,8 @@ Word categories are maintained in the shared
 Each category remains a separate source pool. A word listed in multiple
 categories keeps each association, while a board never contains duplicate words.
 
-Each seated player receives one category question before the match and may
-submit one answer or skip it. Submitted answers are forced onto that match's
+Each player and spectator receives a private category question for the lifetime
+of the lobby and may submit one answer before the match. Submitted answers are forced onto that match's
 board anonymously; the results snapshot then reveals the answer, source
 category, question and recommending player. Seated players may each vote once
 per category/word. Three distinct thumbs-up add the word to the persistent

@@ -12,6 +12,32 @@ export interface Actor {
 // Who is currently connected to the lobby (user id -> username).
 export interface Context {
   connected: Map<string, string>;
+  drawing?: DrawingContext;
+}
+
+export interface DrawingAction {
+  id: string;
+  color: string;
+  width: number;
+  points: [number, number][];
+  tool?: "fill";
+}
+
+export interface DrawingEvent {
+  boardId: string;
+  actorId: string;
+  mode: "rounds" | "telephone";
+  revision: number;
+  undoCount: number;
+  hasDrawing: boolean;
+  stroke?: DrawingAction;
+}
+
+export interface DrawingContext {
+  apply(boardId: string, stroke: DrawingAction): { revision: number; undoCount: number; hasDrawing: boolean };
+  undo(boardId: string): { revision: number; undoCount: number; hasDrawing: boolean } | null;
+  clear(boardId: string): number;
+  emit(event: DrawingEvent): void;
 }
 
 // A game plugs into the generic Lobby Durable Object, which owns sockets, the host and broadcasting.
@@ -34,6 +60,8 @@ export interface GameModule<S> {
   migrate?(state: S): void;
   // Loads authoritative game content before a match starts.
   prepare?(state: S, actor: Actor, message: Record<string, unknown>, env: Env): Promise<void>;
+  // Loads and persists per-user state before an authenticated connection is activated.
+  prepareConnection?(state: S, userId: string, env: Env): Promise<boolean>;
   // Called when a user's authenticated connection is activated.
   connect?(state: S, userId: string): boolean;
   handle(state: S, actor: Actor, message: Record<string, unknown>, context: Context): Outcome;

@@ -78,7 +78,7 @@ function draft() {
   return state;
 }
 
-test("questions are private, optional and cleared on reset", () => {
+test("questions are private and retained while answers are cleared on reset", () => {
   const state = draft();
   const question = thirtyone.snapshot(state, "a", viewers).myQuestion as { category: string; answered: boolean };
   assert.ok(question.category);
@@ -89,9 +89,40 @@ test("questions are private, optional and cleared on reset", () => {
   assert.equal(thirtyone.handle(state, actor("b"), { type: "question_answer", word: null }, context), "save");
   assert.equal(state.answers.b, null);
   assert.equal(thirtyone.handle(state, actor("spectator"), { type: "question_answer", word: "intrusion" }, context), "ignore");
+  const questions = { ...state.questions };
   assert.equal(thirtyone.handle(state, actor("a", true), { type: "abort" }, context), "save");
-  assert.deepEqual(state.questions, {});
+  assert.deepEqual(state.questions, questions);
   assert.deepEqual(state.answers, {});
+});
+
+test("spectators keep their question across seating and contribute answers", async () => {
+  const { env } = database();
+  const state = draft();
+  assert.equal(await thirtyone.prepareConnection!(state, "spectator", env), true);
+  const question = state.questions.spectator;
+  assert.ok(thirtyone.snapshot(state, "spectator", viewers).myQuestion);
+  assert.equal(thirtyone.handle(state, actor("spectator"), { type: "question_answer", word: "spectator word" }, context), "save");
+  assert.equal(thirtyone.handle(state, actor("a", true), { type: "abort" }, context), "save");
+  assert.deepEqual(state.questions.spectator, question);
+  assert.equal(await thirtyone.prepareConnection!(state, "spectator", env), false);
+  const restored = JSON.parse(JSON.stringify(state)) as typeof state;
+  thirtyone.migrate!(restored);
+  assert.equal(await thirtyone.prepareConnection!(restored, "spectator", env), false);
+  assert.deepEqual(restored.questions.spectator, question);
+  assert.equal(thirtyone.handle(state, actor("spectator"), { type: "seat", team: "red", role: "player" }, context), "save");
+  assert.equal(thirtyone.handle(state, actor("spectator"), { type: "question_answer", word: "spectator word" }, context), "save");
+  assert.equal(thirtyone.kick!(state, "spectator"), true);
+  assert.deepEqual(state.questions.spectator, question);
+  assert.equal((thirtyone.snapshot(state, "spectator", viewers).myQuestion as { answer: string }).answer, "spectator word");
+  for (const [id, team, role] of [
+    ["a", "red", "captain"], ["b", "red", "player"], ["c", "blue", "captain"], ["d", "blue", "player"]
+  ]) thirtyone.handle(state, actor(id), { type: "seat", team, role }, context);
+  thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31, graceSeconds: 3 }, context);
+  await thirtyone.prepare!(state, actor("a", true), { type: "begin" }, env);
+  assert.equal(thirtyone.handle(state, actor("a", true), { type: "begin" }, context), "save");
+  assert.ok(state.easyWords.includes("spectator word"));
+  assert.ok(state.recommendations.some(item => item.id === "spectator" && item.username === "spectator"));
+  assert.equal(thirtyone.snapshot(state, "spectator", viewers).myQuestion, null);
 });
 
 test("seating and drafting load edited questions and assign one to each player", async () => {

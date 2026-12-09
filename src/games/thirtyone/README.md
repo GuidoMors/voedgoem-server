@@ -10,7 +10,7 @@ sources rather than the generated file.
 
 - The game uses six-word cards (four easy words followed by two hard words) and 31-second describing turns, with a configurable grace period and target score.
 - The host can scramble all connected players into one captain per team and balanced player teams, or scramble only the two captains while preserving other team assignments.
-- Seated players get a private category question in the lobby or draft. Answers are optional and editable until the game starts. Current-game answers and previously approved Favored Words enter the easy pool; only current answers get ten times the normal draw weight. Each card contains unique words.
+- Players and spectators get a private category question for the lifetime of the lobby, visible in the lobby or draft. Answers are optional and editable until the game starts. Current-game answers and previously approved Favored Words enter the easy pool; only current answers get ten times the normal draw weight. Each card contains unique words.
 - Red takes the first turn; the captain/player draft may be randomized. A describer opens the card to start the clock, may end the clock early, or can pass an unopened card to a teammate.
 - A captain from the opposing team scores the words after the timer and grace period. A connected teammate can substitute if that captain is unavailable.
 - During play, the host can assign a connected spectator to either team as a player.

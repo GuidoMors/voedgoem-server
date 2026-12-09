@@ -4,13 +4,16 @@ import { verifyPassword } from "./auth";
 import type { Env } from "./env";
 import { DISPLAY_VIEWER } from "./viewer";
 import { MODULES } from "./games/registry";
-import type { Actor } from "./games/types";
+import type { Actor, DrawingEvent } from "./games/types";
+import { canViewDrawing, drawingReferences, reconcileDrawingMetadata, type DroewgoemState } from "./games/droewgoem/index";
+import { DrawingTileStore } from "./games/droewgoem/tile-store";
 import { flushPendingGameResults, type PendingGameResult } from "./game-results";
 import {
   acceptLobbyPassword,
   botSnapshotsForAdmin,
   canKickLobbyMember,
   canManageBots,
+  gameActionError,
   humanResultPlayers,
   isDisplaySocket,
   isLobbyAuthenticated,
@@ -84,6 +87,8 @@ export class Lobby extends DurableObject<Env> {
   private lastChatByUser = new Map<string, number>();
   private lastVolatileBroadcast = 0;
   private volatileTimer: ReturnType<typeof setTimeout> | null = null;
+  private drawingStore: DrawingTileStore | null = null;
+  private sealedDrawings = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -134,6 +139,12 @@ export class Lobby extends DurableObject<Env> {
       }
       if (this.state?.game === "saboteur") this.state.game = "dworf";
       if (this.state) MODULES[this.state.game]?.migrate?.(this.state.data);
+      if (this.state?.game === "droewgoem") {
+        const game = this.state.data as DroewgoemState;
+        const drawings = this.drawings();
+        reconcileDrawingMetadata(game, id => drawings.info(id));
+        this.cleanupDrawings();
+      }
     }
     await this.loadChat();
     this.scheduleTick();
@@ -384,6 +395,23 @@ export class Lobby extends DurableObject<Env> {
       return;
     }
 
+    const state = this.state!;
+    const game = this.module();
+    let prepared = false;
+    if (game.prepareConnection) {
+      try {
+        prepared = await game.prepareConnection(state.data, who.userId, this.runtimeEnv);
+      } catch (error) {
+        console.error(`Could not prepare ${state.game} lobby connection.`, error);
+        try {
+          ws.send(JSON.stringify({ type: "error", message: "Could not load your lobby question. Please reconnect." }));
+          ws.close(1011, "Could not prepare lobby connection");
+        } catch { /* socket is going away */ }
+        return;
+      }
+      if (this.state !== state || ws.readyState !== WebSocket.READY_STATE_OPEN) return;
+    }
+
     const alreadyActivated = this.authenticatedSocketsForUser(who.userId).length > 0;
     if (alreadyActivated) {
       this.lifecycleCounters.duplicateConnectionsIgnored++;
@@ -397,7 +425,7 @@ export class Lobby extends DurableObject<Env> {
       return;
     }
 
-    const connectionChanged = this.module().connect?.(this.state!.data, who.userId) ?? false;
+    const connectionChanged = (game.connect?.(state.data, who.userId) ?? false) || prepared;
     who.connectionActivated = true;
     this.lifecycleCounters.connectionsActivated++;
     logLobbyEvent(this.ctx.id.toString(), "connection_activated", { userId: who.userId });
@@ -459,6 +487,10 @@ export class Lobby extends DurableObject<Env> {
       await this.activateConnection(ws);
       return;
     }
+    if (message.type === "drawing:load" || message.type === "drawing:chunk" || message.type === "drawing:cancel") {
+      if (state?.game === "droewgoem") this.handleDrawingRequest(ws, who, who.isDisplay ? DISPLAY_VIEWER : who.userId, message);
+      return;
+    }
     if (isDisplaySocket(who)) return;
     if (message.type === "avatar:update") {
       if (!state || !who) return;
@@ -480,7 +512,25 @@ export class Lobby extends DurableObject<Env> {
 
     const game = this.module();
     const hostId = state.hostId;
-    const context = () => ({ connected: this.connectedUserIds() });
+    const drawingEvents: DrawingEvent[] = [];
+    const context = () => ({
+      connected: this.connectedUserIds(),
+      ...(state.game === "droewgoem" ? { drawing: {
+        apply: (boardId: string, stroke: Parameters<DrawingTileStore["apply"]>[1]) => this.drawings().apply(boardId, stroke),
+        undo: (boardId: string) => this.drawings().undo(boardId),
+        clear: (boardId: string) => this.drawings().clear(boardId),
+        emit: (event: DrawingEvent) => drawingEvents.push(event)
+      } } : {})
+    });
+    const handleAction = (actor: Actor, action: Record<string, unknown>) => {
+      try {
+        return game.handle(state.data, actor, action, context());
+      } catch (error) {
+        if (state.game !== "droewgoem" || !["stroke", "undo", "clear"].includes(String(action.type))) throw error;
+        console.error("Could not save drawing action.", error);
+        return { error: "Could not save the drawing. Please reconnect." };
+      }
+    };
     const prepareAction = async (actor: Actor, action: Record<string, unknown>) => {
       try {
         await game.prepare?.(state.data, actor, action, this.runtimeEnv);
@@ -576,15 +626,23 @@ export class Lobby extends DurableObject<Env> {
           if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return;
           const actor = { userId: bot.id, username: bot.username, isHost: false, isAdmin: false };
           const action = inner as Record<string, unknown>;
-          if (!await prepareAction(actor, action)) return;
-          const outcome = game.handle(state.data, actor, action, context());
-          if (outcome === "ignore") return;
-          if (typeof outcome === "object") {
-            try { ws.send(JSON.stringify({ type: "error", message: `${bot.username}: ${outcome.error}` })); } catch { /* socket is going away */ }
+          if (action.type === "drawing:load" || action.type === "drawing:chunk" || action.type === "drawing:cancel") {
+            if (state.game === "droewgoem") this.handleDrawingRequest(ws, who, bot.id, action);
             return;
           }
+          if (!await prepareAction(actor, action)) return;
+          const outcome = handleAction(actor, action);
+          if (outcome === "ignore") return;
+          if (typeof outcome === "object") {
+            const error = gameActionError(state.game, action.type, actor.userId, `${bot.username}: ${outcome.error}`);
+            try { ws.send(JSON.stringify(error)); } catch { /* socket is going away */ }
+            if (error.action === "stroke") this.broadcastThrottled();
+            return;
+          }
+          for (const event of drawingEvents) this.broadcastDrawing(event);
           if (outcome === "volatile") {
-            this.broadcastThrottled();
+            if (drawingEvents.length) this.scheduleTick();
+            else this.broadcastThrottled();
             return;
           }
         }
@@ -595,14 +653,18 @@ export class Lobby extends DurableObject<Env> {
 
     const actor = { userId: who.userId, username: who.username, isHost: who.userId === hostId, isAdmin: !!who.isAdmin };
     if (!await prepareAction(actor, message)) return;
-    const outcome = game.handle(state.data, actor, message, context());
+    const outcome = handleAction(actor, message);
     if (outcome === "ignore") return;
     if (typeof outcome === "object") {
-      try { ws.send(JSON.stringify({ type: "error", message: outcome.error })); } catch { /* socket is going away */ }
+      const error = gameActionError(state.game, message.type, actor.userId, outcome.error);
+      try { ws.send(JSON.stringify(error)); } catch { /* socket is going away */ }
+      if (error.action === "stroke") this.broadcastThrottled();
       return;
     }
+    for (const event of drawingEvents) this.broadcastDrawing(event);
     if (outcome === "volatile") {
-      this.broadcastThrottled();
+      if (drawingEvents.length) this.scheduleTick();
+      else this.broadcastThrottled();
       return;
     }
     if (state.game === "cookaloor" && message.type === "start" && outcome === "save") {
@@ -657,6 +719,7 @@ export class Lobby extends DurableObject<Env> {
       }
     }
     await this.save();
+    this.cleanupDrawings();
     await this.flushResultOutbox();
     await this.scheduleResultRetry();
     this.broadcast();
@@ -711,6 +774,82 @@ export class Lobby extends DurableObject<Env> {
         this.volatileTimer = null;
         this.broadcast();
       }, wait);
+    }
+  }
+
+  private drawings() {
+    if (!this.drawingStore) this.drawingStore = new DrawingTileStore(this.ctx.storage.sql, run => this.ctx.storage.transactionSync(run));
+    return this.drawingStore;
+  }
+
+  private cleanupDrawings() {
+    if (this.state?.game !== "droewgoem") return;
+    const store = this.drawings();
+    const { active, archived } = drawingReferences(this.state.data as DroewgoemState);
+    for (const id of archived) {
+      if (!this.sealedDrawings.has(id)) {
+        store.seal(id);
+        this.sealedDrawings.add(id);
+      }
+    }
+    for (const id of store.boardIds()) {
+      if (!active.has(id) && !archived.has(id)) {
+        store.delete(id);
+        this.sealedDrawings.delete(id);
+      }
+    }
+  }
+
+  private broadcastDrawing(event: DrawingEvent) {
+    const bot = this.state?.bots?.some(item => item.id === event.actorId);
+    const data = JSON.stringify({ type: "drawing:event", ...event });
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.READY_STATE_OPEN) continue;
+      const who = ws.deserializeAttachment() as Attachment | null;
+      if (!who || !isAuthenticated(who)) continue;
+      if (event.mode === "telephone" && (who.isDisplay || (who.userId !== event.actorId && !(bot && who.isAdmin)))) continue;
+      try { ws.send(data); } catch { /* socket is going away */ }
+    }
+  }
+
+  private handleDrawingRequest(ws: WebSocket, who: Attachment, viewerId: string, message: Record<string, unknown>) {
+    const state = this.state;
+    const boardId = message.boardId;
+    const requestId = message.requestId;
+    if (!state || typeof boardId !== "string" || typeof requestId !== "string" ||
+        !/^[a-zA-Z0-9-]{1,48}$/.test(requestId)) return;
+    try {
+      const store = this.drawings();
+      if (message.type === "drawing:cancel") {
+        store.cancelSnapshot(requestId, who.userId);
+        return;
+      }
+      if (!canViewDrawing(state.data as DroewgoemState, viewerId, boardId)) {
+        ws.send(JSON.stringify({ type: "drawing:failure", boardId, requestId, message: "This drawing is no longer available." }));
+        return;
+      }
+      if (message.type === "drawing:load") {
+        const revision = store.beginSnapshot(boardId, who.userId, requestId, Date.now());
+        ws.send(JSON.stringify({ type: revision === null ? "drawing:busy" : "drawing:begin", boardId, requestId, revision }));
+        return;
+      }
+      if (typeof message.after !== "number" || !Number.isInteger(message.after) || message.after < -1 || message.after >= 400) return;
+      const chunk = store.snapshotChunk(requestId, who.userId, message.after, Date.now());
+      if (!chunk || chunk.board !== boardId) {
+        ws.send(JSON.stringify({ type: "drawing:expired", boardId, requestId }));
+        return;
+      }
+      const tiles = chunk.tiles.map(tile => {
+        if (typeof tile.tile !== "number" || !(tile.pixels instanceof ArrayBuffer)) throw new Error("Invalid drawing tile.");
+        const bytes = new Uint8Array(tile.pixels);
+        let binary = "";
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        return { index: tile.tile, pixels: btoa(binary) };
+      });
+      ws.send(JSON.stringify({ type: "drawing:chunk", boardId, requestId, revision: chunk.revision, tiles, done: chunk.done }));
+    } catch (error) {
+      console.error("Could not load drawing snapshot.", error);
+      try { ws.send(JSON.stringify({ type: "drawing:failure", boardId, requestId, message: "Could not load the drawing. Please reconnect." })); } catch { /* socket is going away */ }
     }
   }
 

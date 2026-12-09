@@ -1,6 +1,6 @@
 import type { GameModule } from "../types";
 import type { Env } from "../../env";
-import { listFavoredQuestionCategories } from "../../favored-questions";
+import { favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
 import {
   addFavoredWordVote,
   favoredWordKey,
@@ -96,6 +96,7 @@ export interface CodenamesState {
   questionCatalogLoaded: boolean;
   questions: Record<string, FavoredQuestionCategory>;
   answers: Record<string, string | null>;
+  answerNames: Record<string, string>;
   favoredWords: FavoredWord[];
   voteStatuses: Record<string, FavoredWordVoteStatus>;
   recommendations: Recommendation[];
@@ -196,10 +197,8 @@ function resetToLobby(state: CodenamesState) {
   state.endReason = null;
   state.assassinBy = null;
   state.recorded = false;
-  state.questionCatalog = [];
-  state.questionCatalogLoaded = false;
-  state.questions = {};
   state.answers = {};
+  state.answerNames = {};
   state.favoredWords = [];
   state.voteStatuses = {};
   state.recommendations = [];
@@ -216,42 +215,35 @@ function assignQuestion(state: CodenamesState, userId: string) {
 }
 
 function answerTargets(state: CodenamesState) {
-  return Object.values(state.seats).flatMap(seat => {
-    const answer = state.answers[seat.id];
-    const question = state.questions[seat.id];
-    if (typeof answer !== "string" || !question) return [];
-    return [{
+  return favoredQuestionAnswers(state.questions, state.answers, state.answerNames, Object.values(state.seats))
+    .map(({ question, word }) => ({
       category: question.category,
-      word: answer,
-      wordKey: normalizeFavoredWord(answer)
-    }];
-  });
+      word,
+      wordKey: normalizeFavoredWord(word)
+    }));
 }
 
 function startGame(state: CodenamesState) {
-  state.recommendations = Object.values(state.seats)
-    .sort((a, b) => a.order - b.order)
-    .flatMap(seat => {
-      const answer = state.answers[seat.id];
-      const question = state.questions[seat.id];
-      if (typeof answer !== "string" || !question) return [];
-      const word = answer.trim().replace(/\s+/g, " ");
-      const wordKey = normalizeFavoredWord(word);
-      const status = state.voteStatuses[favoredWordKey(question.category, wordKey)];
-      return [{
-        id: seat.id,
-        userId: seat.id,
-        username: seat.username,
-        category: question.category,
-        preSentence: question.preSentence,
-        question: question.question,
-        word,
-        wordKey,
-        voteCount: status?.voteCount ?? 0,
-        votedBy: status?.votedBy ?? [],
-        approved: status?.approved ?? false
-      }];
-    });
+  state.recommendations = favoredQuestionAnswers(
+    state.questions, state.answers, state.answerNames, Object.values(state.seats).sort((a, b) => a.order - b.order)
+  ).map(({ id, username, question, word: answer }) => {
+    const word = answer.trim().replace(/\s+/g, " ");
+    const wordKey = normalizeFavoredWord(word);
+    const status = state.voteStatuses[favoredWordKey(question.category, wordKey)];
+    return {
+      id,
+      userId: id,
+      username,
+      category: question.category,
+      preSentence: question.preSentence,
+      question: question.question,
+      word,
+      wordKey,
+      voteCount: status?.voteCount ?? 0,
+      votedBy: status?.votedBy ?? [],
+      approved: status?.approved ?? false
+    };
+  });
   const requiredWordsByKey = new Map<string, string>();
   for (const recommendation of state.recommendations) {
     if (!requiredWordsByKey.has(recommendation.wordKey)) {
@@ -356,7 +348,7 @@ export const codenames: GameModule<CodenamesState> = {
   create: () => ({
     phase: "lobby", round: 0, nextOrder: 0, seats: {}, wordCount: DEFAULT_WORD_COUNT, hintLimit: DEFAULT_HINT_LIMIT, hints: [], hintsUsed: {}, draftTurn: "red", board: [], startTeam: "red", turn: "red",
     clue: null, history: [], winner: null, endReason: null,
-    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {},
+    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {}, answerNames: {},
     favoredWords: [], voteStatuses: {}, recommendations: [], pendingVotes: {},
     turnEndsAt: null, timeBank: { red: 0, blue: 0 }, turnsStarted: { red: 0, blue: 0 }
   }),
@@ -367,6 +359,17 @@ export const codenames: GameModule<CodenamesState> = {
       if (state[key] === undefined) (state as any)[key] = fresh[key];
     }
     if (state.phase === "playing" && !state.turnEndsAt) startTurnTimer(state);
+  },
+
+  async prepareConnection(state, userId, env) {
+    if (state.questions[userId]) return false;
+    if (!state.questionCatalogLoaded) {
+      state.questionCatalog = await listFavoredQuestionCategories(env.DB);
+      state.questionCatalogLoaded = true;
+    }
+    if (state.questions[userId]) return false;
+    assignQuestion(state, userId);
+    return true;
   },
 
   async prepare(state, actor, message, env) {
@@ -453,10 +456,6 @@ export const codenames: GameModule<CodenamesState> = {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "operative"))) return "ignore";
         delete state.seats[target.id];
-        if (state.phase === "lobby" || state.phase === "draft") {
-          delete state.questions[target.id];
-          delete state.answers[target.id];
-        }
         return "save";
       }
       case "scramble": {
@@ -505,15 +504,17 @@ export const codenames: GameModule<CodenamesState> = {
         return "save";
       }
       case "question_answer": {
-        if ((state.phase !== "lobby" && state.phase !== "draft") || !seat || !state.questions[seat.id]) return "ignore";
+        if ((state.phase !== "lobby" && state.phase !== "draft") || !state.questions[actor.userId]) return "ignore";
         if (message.word === null) {
-          state.answers[seat.id] = null;
+          state.answers[actor.userId] = null;
+          state.answerNames[actor.userId] = actor.username;
           return "save";
         }
         if (typeof message.word !== "string") return { error: "Enter one word or skip the question." };
         const word = message.word.trim().replace(/\s+/g, " ");
         if (!word || word.length > 60) return { error: "Your answer must be 1-60 characters, or you can skip." };
-        state.answers[seat.id] = word;
+        state.answers[actor.userId] = word;
+        state.answerNames[actor.userId] = actor.username;
         return "save";
       }
       case "draft": {
@@ -648,10 +649,6 @@ export const codenames: GameModule<CodenamesState> = {
     const seat = state.seats[userId];
     if (!seat) return false;
     delete state.seats[userId];
-    if (state.phase === "lobby" || state.phase === "draft") {
-      delete state.questions[userId];
-      delete state.answers[userId];
-    }
     if (seat.role === "spymaster" && state.draftTurn === seat.team) {
       const remaining = Object.values(state.seats).find(item => item.team === seat.team && item.role === "spymaster");
       if (!remaining) state.draftTurn = seat.team === "red" ? "blue" : "red";
@@ -677,7 +674,7 @@ export const codenames: GameModule<CodenamesState> = {
   snapshot(state, viewerId, connected) {
     const viewer = state.seats[viewerId];
     const seeKey = state.phase === "results" || viewer?.role === "spymaster";
-    const myQuestion = (state.phase === "lobby" || state.phase === "draft") && viewer
+    const myQuestion = (state.phase === "lobby" || state.phase === "draft")
       ? state.questions[viewerId] && {
         ...state.questions[viewerId],
         answer: state.answers[viewerId] ?? "",

@@ -1,5 +1,12 @@
 # Repository Handoff
 
+## Branch integration: Droewgoem and shared game updates
+
+- Integrated Droewgoem and its drawing storage and game rules, together with
+  shared Favored Question and word updates and Codenames and 31 Seconds changes.
+- No new validation, deployment or remote migration was performed during
+  this branch integration.
+
 ## Session close: Werewolves and Cookaloor
 
 - Updated mayor nomination defaults and Cookaloor Impasta gameplay, kitchens,

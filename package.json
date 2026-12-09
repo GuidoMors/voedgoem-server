@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "kin:verify": "node scripts/verify-kin-generated.mjs",
-    "predev": "node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
+    "predev": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "words": "node scripts/build-words.mjs",
     "pretypecheck": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "typecheck": "tsc --noEmit",

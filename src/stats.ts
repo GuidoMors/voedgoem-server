@@ -20,6 +20,14 @@ const games: StatDef = { key: "games", label: "Games played", format: "number", 
 const winRate: StatDef = { key: "winRate", label: "Win rate", format: "percent", sql: rate("1", "1") };
 
 export const GAME_STATS: Record<string, StatDef[]> = {
+  droewgoem: [
+    { key: "games", label: "Rounds games", format: "number", sql: `SUM(CASE WHEN "role" = 'rounds' THEN 1 ELSE 0 END)` },
+    { key: "wins", label: "Rounds wins", format: "number", sql: `SUM(CASE WHEN "role" = 'rounds' THEN "won" ELSE 0 END)` },
+    { key: "podiums", label: "Podium finishes", format: "number", sql: `SUM(CASE WHEN "role" = 'rounds' THEN "flag" ELSE 0 END)` },
+    { key: "avgScore", label: "Average Rounds score", format: "number", sql: `ROUND(AVG(CASE WHEN "role" = 'rounds' THEN "score" END))` },
+    { key: "correctWords", label: "Correct words", format: "number", sql: `SUM(CASE WHEN "role" = 'rounds' THEN "extra" ELSE 0 END)` },
+    { key: "telephoneGames", label: "Telephone games", format: "number", sql: `SUM(CASE WHEN "role" = 'telephone' THEN 1 ELSE 0 END)` }
+  ],
   cookaloor: [
     games,
     winRate,

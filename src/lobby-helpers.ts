@@ -7,6 +7,11 @@ export interface LobbyAttachmentState {
 export const isLobbyAuthenticated = (who: LobbyAttachmentState) =>
   who.isAuthenticated ?? !who.passwordHash;
 
+export function gameActionError(game: string, action: unknown, actorId: string, message: string) {
+  const drawingError = game === "droewgoem" && action === "stroke";
+  return { type: "error", message, ...(drawingError ? { action: "stroke", actorId } : {}) };
+}
+
 export function passwordFailure(attempts: number) {
   const nextAttempts = attempts + 1;
   return { close: nextAttempts >= 5, attempts: nextAttempts };

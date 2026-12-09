@@ -552,6 +552,38 @@ test("Woerdgoem asks each seated player privately, adds answers to cards, and re
   });
 });
 
+test("spectators keep their question across seating and contribute answers", async () => {
+  const db = { prepare: () => ({ all: async () => ({ results: [] }) }) } as unknown as D1Database;
+  const env = { DB: db } as Env;
+  const state = codenames.create();
+  const spectator = { userId: "spectator", username: "Spectator", isHost: false, isAdmin: false };
+  const host = { userId: "a", username: "A", isHost: true, isAdmin: false };
+  const context = { connected: new Map([["spectator", "Spectator"]]) };
+  assert.equal(await codenames.prepareConnection!(state, spectator.userId, env), true);
+  const question = state.questions.spectator;
+  assert.ok(codenames.snapshot(state, "spectator", new Set()).myQuestion);
+  assert.equal(codenames.handle(state, spectator, { type: "question_answer", word: "spectator word" }, context), "save");
+  assert.equal(codenames.handle(state, spectator, { type: "seat", team: "red", role: "operative" }, context), "save");
+  assert.equal(codenames.kick!(state, spectator.userId), true);
+  assert.deepEqual(state.questions.spectator, question);
+  assert.equal(await codenames.prepareConnection!(state, spectator.userId, env), false);
+  assert.equal((codenames.snapshot(state, "spectator", new Set()).myQuestion as { answer: string }).answer, "spectator word");
+  state.seats = {
+    a: { id: "a", username: "A", team: "red", role: "spymaster", order: 0 },
+    b: { id: "b", username: "B", team: "red", role: "operative", order: 1 },
+    c: { id: "c", username: "C", team: "blue", role: "spymaster", order: 2 },
+    d: { id: "d", username: "D", team: "blue", role: "operative", order: 3 }
+  };
+  state.phase = "draft";
+  assert.equal(codenames.handle(state, host, { type: "begin" }, context), "save");
+  assert.ok(state.board.some(card => card.word === "spectator word"));
+  assert.ok(state.recommendations.some(item => item.id === "spectator" && item.username === "Spectator"));
+  assert.equal(codenames.snapshot(state, "spectator", new Set()).myQuestion, null);
+  assert.equal(codenames.handle(state, host, { type: "abort" }, context), "save");
+  assert.deepEqual(state.questions.spectator, question);
+  assert.deepEqual(state.answers, {});
+});
+
 test("Woerdgoem recommendation votes are unique and mark words favored at three", async () => {
   const votes = new Set<string>();
   const favored = new Set<string>();

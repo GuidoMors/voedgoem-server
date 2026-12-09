@@ -1,5 +1,5 @@
 import type { GameModule } from "../types";
-import { listFavoredQuestionCategories } from "../../favored-questions";
+import { favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
 import { addFavoredWordVote, favoredWordKey, listFavoredWords, loadFavoredWordVoteStatuses, normalizeFavoredWord, type FavoredWordVoteStatus } from "../../favored-word-votes";
 import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../favored-questions.generated";
 import { EASY_WORDS, HARD_WORDS } from "./words.generated";
@@ -63,6 +63,7 @@ export interface ThirtyOneState {
   questionCatalogLoaded: boolean;
   questions: Record<string, FavoredQuestionCategory>;
   answers: Record<string, string | null>;
+  answerNames: Record<string, string>;
   easyWords: string[];
   recommendations: Recommendation[];
   voteStatuses: Record<string, FavoredWordVoteStatus>;
@@ -171,10 +172,8 @@ function resetToLobby(state: ThirtyOneState) {
   state.judgeAt = 0;
   state.history = [];
   state.winner = null;
-  state.questionCatalog = [];
-  state.questionCatalogLoaded = false;
-  state.questions = {};
   state.answers = {};
+  state.answerNames = {};
   state.easyWords = [];
   state.recommendations = [];
   state.voteStatuses = {};
@@ -188,23 +187,17 @@ function assignQuestion(state: ThirtyOneState, userId: string) {
 }
 
 function answerTargets(state: ThirtyOneState) {
-  return Object.values(state.seats).flatMap(seat => {
-    const word = state.answers[seat.id];
-    const question = state.questions[seat.id];
-    return typeof word === "string" && question
-      ? [{ category: question.category, word, wordKey: normalizeFavoredWord(word) }]
-      : [];
-  });
+  return favoredQuestionAnswers(state.questions, state.answers, state.answerNames, Object.values(state.seats))
+    .map(({ question, word }) => ({ category: question.category, word, wordKey: normalizeFavoredWord(word) }));
 }
 
 function startGame(state: ThirtyOneState) {
-  state.recommendations = Object.values(state.seats).sort((a, b) => a.order - b.order).flatMap(seat => {
-    const word = state.answers[seat.id];
-    const question = state.questions[seat.id];
-    if (typeof word !== "string" || !question) return [];
+  state.recommendations = favoredQuestionAnswers(
+    state.questions, state.answers, state.answerNames, Object.values(state.seats).sort((a, b) => a.order - b.order)
+  ).map(({ id, username, question, word }) => {
     const wordKey = normalizeFavoredWord(word);
     const status = state.voteStatuses[favoredWordKey(question.category, wordKey)];
-    return [{ id: seat.id, username: seat.username, category: question.category, word, wordKey, voteCount: status?.voteCount ?? 0, votedBy: status?.votedBy ?? [], approved: status?.approved ?? false }];
+    return { id, username, category: question.category, word, wordKey, voteCount: status?.voteCount ?? 0, votedBy: status?.votedBy ?? [], approved: status?.approved ?? false };
   });
   const easy = new Map((state.easyWords.length ? state.easyWords : EASY_WORDS).map(word => [normalizeFavoredWord(word), word]));
   for (const recommendation of state.recommendations) easy.set(recommendation.wordKey, recommendation.word);
@@ -256,7 +249,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
     phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: DEFAULT_POINTS_TO_WIN, graceSeconds: DEFAULT_GRACE_SECONDS, draftTurn: "red",
     scores: { red: 0, blue: 0 }, turn: "red", turnPhase: "ready", describerId: null, easyDeck: [], hardDeck: [], card: [], marks: [], endsAt: 0, judgeAt: 0,
     rotation: { red: 0, blue: 0 }, history: [], winner: null,
-    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {},
+    questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {}, answerNames: {},
     easyWords: [], recommendations: [], voteStatuses: {}, pendingVotes: {}
   }),
 
@@ -272,6 +265,17 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       state.endsAt = 0;
       state.judgeAt = 0;
     }
+  },
+
+  async prepareConnection(state, userId, env) {
+    if (state.questions[userId]) return false;
+    if (!state.questionCatalogLoaded) {
+      state.questionCatalog = await listFavoredQuestionCategories(env.DB);
+      state.questionCatalogLoaded = true;
+    }
+    if (state.questions[userId]) return false;
+    assignQuestion(state, userId);
+    return true;
   },
 
   async prepare(state, actor, message, env) {
@@ -342,8 +346,6 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         const target = typeof message.userId === "string" ? state.seats[message.userId] : undefined;
         if ((!actor.isHost && !actor.isAdmin) || !target || (state.phase !== "lobby" && !(state.phase === "draft" && target.role === "player"))) return "ignore";
         delete state.seats[target.id];
-        delete state.questions[target.id];
-        delete state.answers[target.id];
         return "save";
       }
       case "scramble": {
@@ -409,15 +411,17 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         return "save";
       }
       case "question_answer": {
-        if ((state.phase !== "lobby" && state.phase !== "draft") || !seat || !state.questions[seat.id]) return "ignore";
+        if ((state.phase !== "lobby" && state.phase !== "draft") || !state.questions[actor.userId]) return "ignore";
         if (message.word === null) {
-          state.answers[seat.id] = null;
+          state.answers[actor.userId] = null;
+          state.answerNames[actor.userId] = actor.username;
           return "save";
         }
         if (typeof message.word !== "string") return { error: "Enter one word or skip the question." };
         const word = message.word.trim().replace(/\s+/g, " ");
         if (!word || word.length > 60) return { error: "Your answer must be 1-60 characters, or you can skip." };
-        state.answers[seat.id] = word;
+        state.answers[actor.userId] = word;
+        state.answerNames[actor.userId] = actor.username;
         return "save";
       }
       case "recommendation_vote": {
@@ -522,10 +526,6 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   kick(state, userId) {
     if (!state.seats[userId]) return false;
     delete state.seats[userId];
-    if (state.phase === "lobby" || state.phase === "draft") {
-      delete state.questions[userId];
-      delete state.answers[userId];
-    }
     return true;
   },
 
@@ -562,7 +562,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       turnSeconds: TURN_SECONDS,
       wordsPerCard: WORDS_PER_CARD,
       draftTurn: state.draftTurn,
-      myQuestion: (state.phase === "lobby" || state.phase === "draft") && state.seats[viewerId] && question
+      myQuestion: (state.phase === "lobby" || state.phase === "draft") && question
         ? { ...question, answer: state.answers[viewerId] ?? "", answered: Object.prototype.hasOwnProperty.call(state.answers, viewerId) }
         : null,
       recommendations: scoring ? state.recommendations.filter(item => state.card.some(word => normalizeFavoredWord(word) === item.wordKey)).map(item => ({

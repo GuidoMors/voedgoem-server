@@ -83,6 +83,24 @@ export async function loadFavoredWordVoteStatuses(
   ]));
   if (uniqueTargets.length === 0) return statuses;
 
+  if (uniqueTargets.length > 40 || participantIds.length > 20) {
+    const voterGroups = participantIds.length
+      ? Array.from({ length: Math.ceil(participantIds.length / 20) }, (_, index) => participantIds.slice(index * 20, index * 20 + 20))
+      : [[]];
+    for (let index = 0; index < uniqueTargets.length; index += 40) {
+      for (const voters of voterGroups) {
+        const partial = await loadFavoredWordVoteStatuses(db, uniqueTargets.slice(index, index + 40), voters);
+        for (const [key, status] of partial) {
+          const current = statuses.get(key)!;
+          current.voteCount = status.voteCount;
+          current.approved = status.approved;
+          current.votedBy = [...new Set([...current.votedBy, ...status.votedBy])];
+        }
+      }
+    }
+    return statuses;
+  }
+
   const predicates = uniqueTargets.map((_, index) =>
     `("category" = ?${index * 2 + 1} AND "wordKey" = ?${index * 2 + 2})`
   );
