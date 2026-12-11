@@ -1,5 +1,12 @@
 # Repository Handoff
 
+## Session close: Droewgoem and shared game updates
+
+- Merged server `7188178` and frontend `91d579b` to `main`.
+- Focused Droewgoem and favored-word voting tests, server typecheck,
+  Worker dry-run and frontend build passed during development.
+- No deployment or remote migration was performed.
+
 ## Branch integration: Droewgoem and shared game updates
 
 - Integrated Droewgoem and its drawing storage and game rules, together with
