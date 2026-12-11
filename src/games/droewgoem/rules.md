@@ -22,30 +22,37 @@ Agreed:
    asked one optional Favored Question, as in Woerdgoem and 31 Seconds. Each
    account keeps the same question throughout the lobby's lifetime. Answers
    from spectators are included too; the prompt is hidden during play.
-4. A choice set contains three answers. For a multi-answer prompt, the player
-   makes a separate choice from each set. They have 30 seconds total to choose
-   the full prompt; remaining choices are selected automatically on expiry.
-5. Choices are drawn from current players' answers and eligible shared Favored
-   Words. Include at least one current-game answer in each set when available.
-   If there are insufficient distinct choices, use categorized library entries
-   tagged `ALL` as a fallback; exclude entries tagged specifically for
-   Woerdgoem or 31 Seconds. Exclude banned answers, including newly submitted
-   answers and fallback words. Prefer words not previously drawn in this game,
-   but allow repeats when needed. Never select the same normalized answer
-   twice in one prompt.
-6. If all current-game answers have already been selected in the same prompt,
-   prioritize distinct answers over the current-answer guarantee. If fewer
-   than three eligible distinct choices remain even after fallback, stop
-   selection with an actionable error and let the admin return to the lobby.
+4. A choice set contains three answers. For a multi-answer prompt, all sets
+   appear together in sentence order, with the category connector between
+   sets. Each set uses a different category. Players can select in any order
+   and change choices until all sets have a selection, when the prompt is
+   completed automatically. They have 30 seconds total; remaining choices
+   are selected automatically on expiry.
+5. Prioritize fresh answers submitted for this game, including spectator
+   answers and answers previously banned from the shared pool. Across players
+   and turns, choose categories with fresh answers not yet offered and show up
+   to three of those answers per category. Once offered, an answer is no longer
+   prioritized, even if it was not selected. If there are more fresh answers
+   than available slots, show as many as fit.
+6. Fill each category's remaining slots from saved, non-banned Favored Words,
+   then non-banned `ALL`-tagged words, then non-banned words from the other
+   game tags in that category. Choose random categories when no unused fresh
+   category is available for a row. Prefer words not previously drawn, but
+   allow repeats when needed. Each multi-answer prompt uses distinct categories
+   and cannot select the same normalized answer twice; conflicting choices are
+   disabled. If three distinct choices or enough categories are unavailable,
+   stop selection with an actionable error and let the admin return to the lobby.
 7. Admins configure the mode and game settings in the lobby. Show an estimated
    maximum timed-play duration based on those settings, excluding untimed
    activities such as a host-led reveal.
 8. Admins may enable Blind mode, which hides a drawing from its drawer while
    they work. Other Rounds viewers and the next Telephone guesser can see it.
    Finished Telephone drawings remain hidden from their drawer until the reveal.
+9. Returning to the lobby after a completed or aborted game keeps active players
+   seated and spectators unseated. Players removed during the game stay spectators.
 
-Choice sets guarantee one available current-game answer, then fill randomly
-from the eligible pool, preferring answers not yet drawn; the result is shuffled.
+The three choices within a set are shuffled. A fresh answer's inclusion in the
+game does not remove a ban or add it back to the shared Favored Words pool.
 
 ## Rounds
 
@@ -84,12 +91,16 @@ Agreed:
   including incorrect guesses containing an answer. Correct guesses do not
   reveal the answer in chat; instead show a message that the player correctly
   guessed a word, or the sentence when they have guessed every answer.
+  When a wrong guess is one letter missing, extra or substituted compared to
+  one of that player's unguessed answers, only that player sees "You are on
+  letter off!" in the guess chat. Comparison uses the same case and whitespace
+  normalization as correct guesses.
 - The drawer and players who have guessed every answer can use a private
   victory chat. Their messages are automatically sent there, while they can
   still see the regular chat. Players who finish can see earlier victory
   messages from the same drawing turn. Victory chat is cleared for the next
   turn; unfinished players and spectators cannot see it.
-- The drawing timer defaults to 60 seconds and is admin-configurable from
+- The drawing timer defaults to 80 seconds and is admin-configurable from
   15–300 seconds. End the turn early when everyone has guessed every answer;
   otherwise it ends at the deadline.
 - After the configured final round, show the scores on a podium. Tied players
@@ -105,8 +116,9 @@ Agreed:
 - Players and spectators may send rate-limited emoji reactions to the current
   drawer. Only the assigned drawer can draw.
 
-Reactions are 👍, 👏, 😄 and ❤️, limited to one every two seconds per
-viewer. Tied players are listed individually with the same place number.
+Reactions use the 30 offered emotes, limited to one every two seconds per
+viewer. They rise beside the sender's row and fade over four seconds.
+Tied players are listed individually with the same place number.
 
 ## Telephone
 
@@ -165,7 +177,8 @@ Agreed:
   be withdrawn. Counts are cumulative across games and unique per player,
   normalized answer and category, matching the existing shared system. Bots
   and spectators cannot vote.
-- Banned answers remain ineligible even if submitted again or receiving votes.
+- A fresh answer can be offered even if it was banned, but votes do not restore
+  banned words to the shared Favored Words pool.
 
 ## Statistics
 

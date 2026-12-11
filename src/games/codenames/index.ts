@@ -134,7 +134,7 @@ function shuffle<T>(items: T[]): T[] {
   return items;
 }
 
-function pickWordsByCategory(count: number, favoredWords: FavoredWord[], requiredWords: string[]): string[] {
+export function pickWordsByCategory(count: number, favoredWords: FavoredWord[], requiredWords: string[]): string[] {
   const pools = new Map<string, string[]>(Object.entries(WORD_CATEGORIES)
     .map(([category, words]) => [category, [...words]] as [string, string[]]));
   for (const { category, word } of favoredWords) {
@@ -159,7 +159,13 @@ function pickWordsByCategory(count: number, favoredWords: FavoredWord[], require
     let progressed = false;
     for (const categoryWords of categories) {
       if (selected.length >= targetCount) break;
-      const words = categoryWords.filter(word => !selectedKeys.has(normalizeFavoredWord(word)));
+      const seen = new Set(selectedKeys);
+      const words = categoryWords.filter(word => {
+        const key = normalizeFavoredWord(word);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       if (words.length === 0) continue;
 
       const remaining = targetCount - selected.length;
@@ -544,9 +550,10 @@ export const codenames: GameModule<CodenamesState> = {
         const pending = state.pendingVotes[pendingKey];
         if (!pending || pending.actorId !== actor.userId || pending.recommendationId !== recommendationId) return "ignore";
         for (const recommendation of state.recommendations) {
-          if (recommendation.category !== pending.category || recommendation.wordKey !== pending.wordKey) continue;
-          recommendation.voteCount = pending.voteCount;
+          if (recommendation.wordKey !== pending.wordKey) continue;
           recommendation.approved = pending.approved;
+          if (recommendation.category !== pending.category) continue;
+          recommendation.voteCount = pending.voteCount;
           if (!recommendation.votedBy.includes(actor.userId)) recommendation.votedBy.push(actor.userId);
         }
         delete state.pendingVotes[pendingKey];

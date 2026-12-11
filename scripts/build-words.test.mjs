@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { WORD_CATEGORIES, WORDS } from "../src/games/codenames/words.generated.ts";
 import { EASY_WORDS, HARD_WORDS } from "../src/games/thirtyone/words.generated.ts";
 import { FAVORED_QUESTION_CATEGORIES } from "../src/games/favored-questions.generated.ts";
+import { BUILTIN_WORDS } from "../src/games/word-catalog.generated.ts";
 
 const categoryDir = fileURLToPath(new URL("../prompts/favored-words/word-categories/", import.meta.url));
 const categories = readdirSync(categoryDir)
@@ -20,6 +21,12 @@ function normalized(word) {
 function normalizedThirtyOneOutput(word) {
   return normalized(word).replace(/^31 seconds$/, "31seconds");
 }
+
+test("the built-in word catalog preserves source words and categories for favored-word matching", () => {
+  assert.deepEqual(BUILTIN_WORDS, categories.flatMap(category =>
+    category.words.map(entry => ({ category: category.category, word: entry.word.trim().replace(/\s+/g, " ") }))
+  ));
+});
 
 test("Woerdgoem's generated pool keeps only tagged words in their source categories", () => {
   const expectedCategories = {};

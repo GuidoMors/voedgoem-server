@@ -74,8 +74,13 @@ Admins can also grant or revoke the Hoster role from the Admin dashboard. Hoster
 
 Admins can add shared Favored Words by category and move them to or restore
 them from a banned list. Banning preserves votes and prevents those votes from
-automatically re-adding the word. Word pool changes apply to newly started
-Woerdgoem and 31 Seconds games; player answers in an active game remain separate.
+automatically re-adding the word. When three votes approve an existing built-in
+word, its existing category and spelling are used; an already favored word is
+not added again under another category. If a built-in word has several
+categories, the submitted category is preferred when it matches, otherwise the
+first source category is used. Votes remain specific to the submitted category.
+Word pool changes apply to newly started Woerdgoem, 31 Seconds and Droewgoem
+games; player answers in an active game remain separate.
 
 ## Deployment
 

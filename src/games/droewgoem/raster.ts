@@ -1,9 +1,15 @@
-export const DRAWING_WIDTH = 800;
-export const DRAWING_HEIGHT = 500;
+export const DRAWING_WIDTH = 1600;
+export const DRAWING_HEIGHT = 1000;
+export const DRAWING_COORDINATE_MAX = 2000;
+export const MAX_BRUSH_WIDTH = 80;
 export const TILE_SIZE = 32;
 export const TILE_COLUMNS = Math.ceil(DRAWING_WIDTH / TILE_SIZE);
 export const TILE_ROWS = Math.ceil(DRAWING_HEIGHT / TILE_SIZE);
 const TILE_PIXELS = TILE_SIZE * TILE_SIZE;
+
+export function isDrawingTileCursor(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= -1 && value < TILE_COLUMNS * TILE_ROWS;
+}
 
 export interface RasterStroke {
   color: string;
@@ -54,8 +60,8 @@ export class DrawingRaster {
     if (!stroke.points.length) return;
     const color = Number.parseInt(stroke.color.slice(1), 16);
     const pixel = (point: [number, number]): [number, number] => [
-      Math.min(DRAWING_WIDTH - 1, Math.floor(point[0] * DRAWING_WIDTH / 1000)),
-      Math.min(DRAWING_HEIGHT - 1, Math.floor(point[1] * DRAWING_HEIGHT / 1000))
+      Math.min(DRAWING_WIDTH - 1, Math.floor(point[0] * DRAWING_WIDTH / DRAWING_COORDINATE_MAX)),
+      Math.min(DRAWING_HEIGHT - 1, Math.floor(point[1] * DRAWING_HEIGHT / DRAWING_COORDINATE_MAX))
     ];
     let [x, y] = pixel(stroke.points[0]);
     if (stroke.tool === "fill") {

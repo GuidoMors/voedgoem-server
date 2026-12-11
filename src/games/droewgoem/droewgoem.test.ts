@@ -15,8 +15,8 @@ function game(mode: "rounds" | "telephone", ids = ["a", "b", "c"], blindMode = f
   for (const id of ids) assert.equal(handle(state, id, { type: "seat" }), "save");
   state.mode = mode;
   if (blindMode) assert.equal(handle(state, "a", { type: "settings", blindMode: true }, true), "save");
-  state.pool = ["apple", "banana", "cat", "dog", "elephant", "frog"].map(word =>
-    ({ category: "animals", preSentence: "with", word, current: false }));
+  state.pool = ["apple", "banana", "cat", "dog", "elephant", "frog", "giraffe", "horse", "iguana"].map((word, index) =>
+    ({ category: `category-${index % 3}`, preSentence: "with", word, current: false }));
   assert.equal(handle(state, "a", { type: "start" }, true), "save");
   return state;
 }
@@ -26,6 +26,28 @@ function selectAll(state: DroewgoemState, ids: string[]) {
     while (state.selections[id].choices.length) assert.equal(handle(state, id, { type: "choose", index: 0 }), "save");
   }
 }
+
+test("Telephone reveal identifies the original prompt author and advances one entry at a time", () => {
+  const state = game("telephone", ["a", "b"]);
+  const connectedIds = new Set(connected.keys());
+  selectAll(state, ["a", "b"]);
+  for (let stage = 0; stage < 2; stage++) {
+    for (const id of ["a", "b"]) assert.equal(handle(state, id, { type: "finished", done: true }), "save");
+  }
+  const initial = droewgoem.snapshot(state, "b", connectedIds).reveal;
+  assert.equal(initial?.ownerId, "a");
+  assert.equal(initial?.entries.length, 0);
+  assert.equal(handle(state, "b", { type: "reveal_next" }), "ignore");
+  assert.equal(handle(state, "a", { type: "reveal_next" }, true), "save");
+  const first = droewgoem.snapshot(state, "b", connectedIds).reveal;
+  assert.equal(first?.ownerId, "a");
+  assert.deepEqual(first?.entries.map(entry => entry.playerId), ["a"]);
+  assert.equal(handle(state, "a", { type: "reveal_next" }, true), "save");
+  const second = droewgoem.snapshot(state, "b", connectedIds).reveal;
+  assert.deepEqual(second?.entries.map(entry => entry.playerId), ["a", "b"]);
+  assert.equal(handle(state, "a", { type: "reveal_next" }, true), "save");
+  assert.equal(droewgoem.snapshot(state, "b", connectedIds).reveal?.ownerId, "b");
+});
 
 test("Blind mode is an admin-only lobby setting and migrates older games to off", () => {
   const state = droewgoem.create();
@@ -108,10 +130,46 @@ test("Rounds reactions accept every offered emote and retain validation and rate
     assert.equal(handle(state, "d", { type: "reaction", emoji: options[0] }), "save");
     assert.deepEqual(handle(state, "d", { type: "reaction", emoji: options[1] }),
       { error: "Please wait before sending another reaction." });
-    assert.equal(state.reactions.length, 10);
+    assert.equal(state.reactions.length, 2);
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("Reactions overlap for four seconds, retain their age and expire in snapshots", () => {
+  const originalNow = Date.now;
+  let now = 100_000;
+  Date.now = () => now;
+  try {
+    const state = game("rounds", ["a", "b"]);
+    selectAll(state, ["a"]);
+    assert.equal(handle(state, "b", { type: "reaction", emoji: "👍" }), "save");
+    now += 1_999;
+    assert.deepEqual(handle(state, "b", { type: "reaction", emoji: "👏" }),
+      { error: "Please wait before sending another reaction." });
+    now++;
+    assert.equal(handle(state, "b", { type: "reaction", emoji: "👏" }), "save");
+    let reactions = droewgoem.snapshot(state, "a", new Set(connected.keys())).reactions;
+    assert.deepEqual(reactions.map(item => item.at), [100_000, 102_000]);
+    now += 2_000;
+    reactions = droewgoem.snapshot(state, "a", new Set(connected.keys())).reactions;
+    assert.deepEqual(reactions.map(item => item.emoji), ["👏"]);
+    now += 2_000;
+    assert.deepEqual(droewgoem.snapshot(state, "a", new Set(connected.keys())).reactions, []);
+  } finally { Date.now = originalNow; }
+});
+
+test("A busy lobby keeps all unexpired reactions and drops legacy undated ones", () => {
+  const state = game("rounds", ["a", "b"]);
+  selectAll(state, ["a"]);
+  state.reactions.push({ id: -1, username: "Old", emoji: "👍" });
+  const people = new Map(Array.from({ length: 15 }, (_, i) => [`spectator-${i}`, `Spectator ${i}`]));
+  for (const id of people.keys()) {
+    assert.equal(droewgoem.handle(state, actor(id), { type: "reaction", emoji: "👍" }, { connected: people }), "save");
+  }
+  const reactions = droewgoem.snapshot(state, "a", new Set(people.keys())).reactions;
+  assert.equal(reactions.length, 15);
+  assert.ok(reactions.every(reaction => reaction.at !== undefined));
 });
 
 test("Lobby settings support validated individual updates without overwriting other settings", () => {
@@ -167,12 +225,52 @@ test("spectators retain their private question and contribute answers after unse
   assert.deepEqual(state.answers, {});
 });
 
+test("Droewgoem retains active players and spectators when returning to the lobby", () => {
+  for (const mode of ["rounds", "telephone"] as const) {
+    for (const [phase, action] of [["results", "exit"], ["playing", "abort"]] as const) {
+      const state = game(mode, ["a", "b", "c"]);
+      state.players[0].score = 7;
+      state.players[0].correct = 3;
+      assert.equal(droewgoem.kick!(state, "b"), true);
+      state.phase = phase;
+      const questions = structuredClone(state.questions);
+      const connectedIds = new Set(["a", "b", "d"]);
+      assert.equal(handle(state, "a", { type: action }, true), "save");
+      assert.equal(state.phase, "lobby");
+      assert.deepEqual(state.players, [
+        { id: "a", username: "A", active: true, score: 0, correct: 0 },
+        { id: "c", username: "C", active: true, score: 0, correct: 0 }
+      ]);
+      assert.deepEqual(state.questions, questions);
+      assert.deepEqual(state.answers, {});
+      assert.deepEqual(state.selections, {});
+      const players = droewgoem.participants(state);
+      assert.deepEqual([...players], ["a", "c"]);
+      assert.deepEqual([...connectedIds].filter(id => !players.has(id)), ["b", "d"]);
+      const snapshot = droewgoem.snapshot(state, "a", connectedIds);
+      assert.equal((snapshot.players as { id: string; connected: boolean }[]).find(player => player.id === "c")?.connected, false);
+      state.pool = ["apple", "banana", "cat"].map(word =>
+        ({ category: "animals", preSentence: "with", word, current: false }));
+      assert.equal(handle(state, "a", { type: "start" }, true), "save");
+      assert.equal(state.phase, "playing");
+    }
+  }
+});
+
+test("Rounds defaults to an 80-second drawing turn", () => {
+  const state = game("rounds");
+  assert.equal(state.drawSeconds, 80);
+  selectAll(state, ["a"]);
+  assert.equal(state.deadline - state.startedAt, 80_000);
+});
+
 test("Rounds hides answers, scores each distinct word and admits late players", () => {
   const originalNow = Date.now;
   let now = 100_000;
   Date.now = () => now;
   try {
     const state = game("rounds");
+    state.drawSeconds = 60;
     selectAll(state, ["a"]);
     assert.equal(state.step, "draw");
     const word = state.selections.a.selected[0].word;
@@ -192,6 +290,42 @@ test("Rounds hides answers, scores each distinct word and admits late players", 
     assert.equal(handle(state, "d", { type: "guess", text: word }), "save");
     assert.equal(state.players.at(-1)?.score, 15);
   } finally { Date.now = originalNow; }
+});
+
+test("One-letter-off guesses produce a private hint only for unguessed answers", () => {
+  const state = game("rounds");
+  selectAll(state, ["a"]);
+  state.selections.a.selected = ["apple", "banana", "red fox"].map(word =>
+    ({ category: "test", preSentence: "with", word, current: false }));
+  const messages = (id: string, current = state) =>
+    droewgoem.snapshot(current, id, new Set(connected.keys())).messages;
+  const hints = (id: string, current = state) => messages(id, current).filter(message => message.channel === "hint");
+
+  for (const guess of [" APPLeS ", "appl", "applf", "bAnanAq", "red fo"]) {
+    const before = hints("b").length;
+    assert.equal(handle(state, "b", { type: "guess", text: guess }), "save");
+    assert.equal(hints("b").length, before + 1);
+    assert.equal(hints("b").at(-1)?.text, "You are on letter off!");
+  }
+  assert.equal(hints("a").length, 0);
+  assert.equal(hints("c").length, 0);
+  assert.equal(hints("d").length, 0);
+  assert.equal(hints("b", structuredClone(state)).length, 5);
+  assert.ok(messages("c").some(message => message.text === "appl"));
+  assert.ok(messages("c").every(message => !("hintRecipientId" in message) && !("hintId" in message)));
+
+  for (const guess of ["ap", "applesauce", "red-fox"]) {
+    assert.equal(handle(state, "b", { type: "guess", text: guess }), "save");
+    assert.equal(hints("b").length, 5);
+  }
+  assert.equal(handle(state, "b", { type: "guess", text: "apple" }), "save");
+  assert.equal(handle(state, "b", { type: "guess", text: "appl" }), "save");
+  assert.equal(hints("b").length, 5);
+  assert.equal(handle(state, "c", { type: "guess", text: "appl" }), "save");
+  assert.equal(hints("b").length, 5);
+  assert.equal(hints("c").length, 1);
+  assert.equal(handle(state, "a", { type: "guess", text: "banan" }), "save");
+  assert.equal(hints("a").length, 0);
 });
 
 test("Victory chat is restricted to the drawer and players who completed the current sentence", () => {
@@ -337,6 +471,10 @@ test("Drawing rejects invalid or unauthorized strokes and persists a bounded in-
   const stroke = { id: "one", color: "#111111", width: 5, points: [[10, 10], [50, 50]] };
   assert.equal(handle(state, "b", { type: "stroke", stroke }), "ignore");
   assert.deepEqual(handle(state, "a", { type: "stroke", stroke: { ...stroke, color: "red" } }), { error: "Invalid drawing stroke." });
+  assert.deepEqual(handle(state, "a", { type: "stroke", stroke: { ...stroke, width: 81 } }), { error: "Invalid drawing stroke." });
+  assert.deepEqual(handle(state, "a", { type: "stroke", stroke: { ...stroke, points: [[2001, 0]] } }), { error: "Invalid drawing stroke." });
+  assert.equal(handle(state, "a", { type: "stroke", stroke: { ...stroke, id: "edge", width: 80, points: [[2000, 2000]] } }), "volatile");
+  assert.equal(handle(state, "a", { type: "undo" }), "save");
   assert.equal(handle(state, "a", { type: "stroke", stroke }), "volatile");
   assert.ok(state.persistAt > 0);
   assert.equal(handle(state, "a", { type: "stroke", stroke: { ...stroke, points: [[50, 50], [60, 60]] } }), "volatile");
@@ -423,6 +561,7 @@ test("Result votes use distinct humans and promote an answer on the third vote",
   const state = game("rounds");
   state.phase = "results";
   state.recommendations = [{ id: "a", username: "A", category: "animals", question: "Animal?", word: "Red Fox" }];
+  state.recommendations.push({ id: "b", username: "B", category: "other", question: "Other?", word: "RED FOX" });
   const voters = new Set<string>();
   let approved = false;
   type Statement = { sql: string; values: unknown[] };
@@ -456,6 +595,8 @@ test("Result votes use distinct humans and promote an answer on the third vote",
   const snapshot = droewgoem.snapshot(state, "c", new Set(connected.keys()));
   const recommendation = (snapshot.recommendations as { voteCount: number; approved: boolean; hasVoted: boolean }[])[0];
   assert.deepEqual(recommendation, { ...state.recommendations[0], voteCount: 3, approved: true, hasVoted: true });
+  const other = (snapshot.recommendations as { voteCount: number; approved: boolean; hasVoted: boolean }[])[1];
+  assert.deepEqual(other, { ...state.recommendations[1], voteCount: 0, approved: true, hasVoted: false });
   await droewgoem.prepare?.(state, actor("bot-1"), action, env);
   assert.equal(voters.size, 3);
 });
@@ -464,7 +605,7 @@ test("Choice sets favor new answers without repeating a selected word", () => {
   const state = droewgoem.create();
   for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
   state.pool = ["personal", "apple", "banana", "cat", "dog"].map((word, index) =>
-    ({ category: "animals", preSentence: "with", word, current: index === 0 }));
+    ({ category: index === 0 ? "animals" : "other", preSentence: "with", word, current: index === 0 }));
   handle(state, "a", { type: "start" }, true);
   state.round = 2;
   const choiceIndex = state.selections.a.choices.findIndex(choice => choice.word === "personal");
@@ -475,7 +616,159 @@ test("Choice sets favor new answers without repeating a selected word", () => {
   assert.equal(droewgoem.snapshot(state, "b", new Set(connected.keys())).selection, null);
 });
 
-test("Game preparation excludes banned answers and preserves shared categories", async () => {
+test("Rounds and Telephone exclude selected categories from favored and fallback choices", () => {
+  for (const mode of ["rounds", "telephone"] as const) {
+    const state = droewgoem.create();
+    for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+    state.mode = mode;
+    state.pool = [
+      { category: "animals", word: "cat", preSentence: "with", current: true },
+      { category: "animals", word: "dog", preSentence: "with", current: true },
+      { category: "places", word: "castle", preSentence: "at", current: false }
+    ];
+    state.fallback = [
+      ["animals", "fox"], ["places", "tower"], ["places", "bridge"], ["places", "cat"],
+      ["colors", "blue"], ["colors", "red"], ["colors", "green"]
+    ].map(([category, word]) => ({ category, word, preSentence: "with", current: false }));
+    assert.equal(handle(state, "a", { type: "start" }, true), "save");
+    if (mode === "rounds") state.round = 3;
+    const first = state.selections.a.choices.findIndex(choice => choice.category === "animals");
+    assert.notEqual(first, -1);
+    assert.equal(handle(state, "a", { type: "choose", index: first }), "save");
+    assert.equal(state.selections.a.choices.length, 3);
+    assert.ok(state.selections.a.choices.every(choice => choice.category !== "animals"));
+    if (mode === "rounds") assert.ok(state.selections.a.choices.every(choice => choice.word !== state.selections.a.selected[0].word));
+    const secondCategory = state.selections.a.choices[0].category;
+    const second = state.selections.a.choices.findIndex(choice => choice.word !== state.selections.a.selected[0].word);
+    assert.notEqual(second, -1);
+    assert.equal(handle(state, "a", { type: "choose", index: second }), "save");
+    assert.equal(state.selections.a.choices.length, 3);
+    assert.ok(state.selections.a.choices.every(choice => choice.category !== "animals" && choice.category !== secondCategory));
+    const third = state.selections.a.choices.findIndex(choice =>
+      state.selections.a.selected.every(selected => selected.word !== choice.word));
+    assert.notEqual(third, -1);
+    assert.equal(handle(state, "a", { type: "choose", index: third }), "save");
+    assert.equal(new Set(state.selections.a.selected.map(choice => choice.category)).size, 3);
+  }
+});
+
+test("A category shortage reports an error instead of repeating a category", () => {
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  state.mode = "telephone";
+  state.pool = ["cat", "dog", "fox", "bird"].map(word =>
+    ({ category: "animals", word, preSentence: "with", current: false }));
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  assert.equal(state.step, "error");
+  assert.match(state.error ?? "", /distinct words or categories/);
+});
+
+test("Stale same-category choices are rejected and do not trap the selection timer", () => {
+  const state = game("rounds", ["a", "b"]);
+  state.round = 2;
+  assert.equal(handle(state, "a", { type: "choose", index: 0 }), "save");
+  const selection = state.selections.a;
+  selection.choices = [selection.selected[0]];
+  assert.deepEqual(handle(state, "a", { type: "choose", index: 0 }), { error: "Choose one of the available words." });
+  assert.equal(selection.selected.length, 1);
+  const originalNow = Date.now;
+  Date.now = () => state.deadline;
+  try {
+    assert.equal(droewgoem.tick?.(state), "save");
+    assert.equal(state.step, "error");
+  } finally { Date.now = originalNow; }
+});
+
+test("Simultaneous choices preserve row order, allow changes and complete automatically", () => {
+  const state = game("telephone", ["a", "b"]);
+  const selection = state.selections.a;
+  assert.ok(selection.groups);
+  assert.equal(selection.groups.length, 3);
+  assert.equal(new Set(selection.groups.map(group => group[0].category)).size, 3);
+  for (const group of selection.groups) {
+    assert.equal(group.length, 3);
+    assert.ok(group.every(choice => choice.category === group[0].category));
+  }
+  const connectedIds = new Set(connected.keys());
+  const initial = droewgoem.snapshot(state, "a", connectedIds).selection;
+  assert.equal(initial?.groups?.length, 3);
+  assert.equal(initial?.groups?.[1].prefix, selection.groups[1][0].preSentence);
+  assert.equal(droewgoem.snapshot(state, "d", connectedIds).selection, null);
+  assert.deepEqual(handle(state, "a", { type: "choose", group: 4, index: 0 }),
+    { error: "Choose one of the available words." });
+  assert.equal(handle(state, "a", { type: "choose", group: 2, index: 0 }), "save");
+  assert.equal(handle(state, "a", { type: "choose", group: 2, index: 1 }), "save");
+  assert.equal(handle(state, "a", { type: "choose", group: 0, index: 0 }), "save");
+  assert.equal(state.step, "select");
+  assert.equal(handle(state, "a", { type: "choose", group: 1, index: 0 }), "save");
+  assert.deepEqual(selection.selected, [selection.groups[0][0], selection.groups[1][0], selection.groups[2][1]]);
+  assert.deepEqual(handle(state, "a", { type: "choose", group: 2, index: 2 }),
+    { error: "Choose one of the available words." });
+  selectAll(state, ["b"]);
+  assert.equal(state.step, "draw");
+  assert.equal(state.chains[0].prompt,
+    `${selection.groups[0][0].word} ${selection.groups[1][0].preSentence} ${selection.groups[1][0].word} ${selection.groups[2][1].preSentence} ${selection.groups[2][1].word}`);
+});
+
+test("Rounds presents both word rows together from round two", () => {
+  const originalNow = Date.now;
+  let now = 100_000;
+  Date.now = () => now;
+  try {
+    const state = game("rounds", ["a", "b"]);
+    for (const id of ["a", "b"]) {
+      selectAll(state, [id]);
+      now = state.deadline;
+      assert.equal(droewgoem.tick?.(state), "save");
+    }
+    assert.equal(state.round, 2);
+    assert.equal(state.selections.a.groups?.length, 2);
+    assert.equal(handle(state, "a", { type: "choose", group: 1, index: 0 }), "save");
+    assert.equal(handle(state, "a", { type: "choose", group: 0, index: 1 }), "save");
+    assert.equal(state.step, "draw");
+    assert.equal(droewgoem.snapshot(state, "a", new Set(connected.keys())).prompt,
+      `${state.selections.a.groups?.[0][1].word} ${state.selections.a.groups?.[1][0].preSentence} ${state.selections.a.groups?.[1][0].word}`);
+  } finally { Date.now = originalNow; }
+});
+
+test("Simultaneous rows prevent selecting the same normalized word twice", () => {
+  const state = game("telephone", ["a", "b"]);
+  const selection = state.selections.a;
+  assert.ok(selection.groups);
+  selection.groups[0][0].word = " Shared Word ";
+  selection.groups[1][0].word = "shared   word";
+  assert.equal(handle(state, "a", { type: "choose", group: 0, index: 0 }), "save");
+  const view = droewgoem.snapshot(state, "a", new Set(connected.keys())).selection;
+  assert.equal(view?.groups?.[1].choices[0].disabled, true);
+  assert.deepEqual(handle(state, "a", { type: "choose", group: 1, index: 0 }),
+    { error: "Choose one of the available words." });
+  assert.equal(handle(state, "a", { type: "choose", group: 1, index: 1 }), "save");
+  assert.equal(handle(state, "a", { type: "choose", group: 0, index: 1 }), "save");
+  assert.equal(droewgoem.snapshot(state, "a", new Set(connected.keys())).selection?.groups?.[1].choices[0].disabled, false);
+});
+
+test("Automatic Telephone selections use a different category for each answer", () => {
+  let state = game("telephone", ["a", "b"]);
+  for (const group of state.selections.a.groups ?? []) {
+    group.forEach((choice, index) => { choice.word = `shared-${index}`; });
+  }
+  assert.equal(handle(state, "a", { type: "choose", group: 2, index: 1 }), "save");
+  const chosen = state.selections.a.groups?.[2][1].word;
+  state = structuredClone(state);
+  const originalNow = Date.now;
+  Date.now = () => state.deadline;
+  try {
+    assert.equal(droewgoem.tick?.(state), "save");
+    assert.equal(state.step, "draw");
+    assert.equal(state.selections.a.selected[2].word, chosen);
+    for (const selection of Object.values(state.selections)) {
+      assert.equal(new Set(selection.selected.map(choice => choice.category)).size, 3);
+      assert.equal(new Set(selection.selected.map(choice => choice.word)).size, 3);
+    }
+  } finally { Date.now = originalNow; }
+});
+
+test("Game preparation includes fresh banned answers but excludes banned stored words", async () => {
   const state = droewgoem.create();
   for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
   state.catalog = [{ category: "animals", preSentence: "next to a", question: "Animal?" }];
@@ -494,6 +787,103 @@ test("Game preparation excludes banned answers and preserves shared categories",
     batch: async (statements: unknown[]) => statements.map(() => ({ results: [] }))
   } as unknown as D1Database;
   await droewgoem.prepare?.(state, actor("a", true), { type: "start" }, { DB: db } as Env);
-  assert.deepEqual(state.pool, [{ category: "animals", word: "Blue Whale", preSentence: "next to a", current: false }]);
+  assert.deepEqual(state.pool, [
+    { category: "animals", word: "Red Fox", preSentence: "next to a", current: true },
+    { category: "animals", word: "Blue Whale", preSentence: "next to a", current: false }
+  ]);
   assert.ok(state.fallback.every(word => word.category === "animals" && word.word.toLowerCase() !== "red fox"));
+  assert.ok(state.bannedWordKeys?.includes(JSON.stringify(["animals", "red fox"])));
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  assert.ok(state.selections.a.choices.some(item => item.word === "Red Fox" && item.current));
+});
+
+test("Fresh answers are offered across successive Rounds turns before stored words", () => {
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  state.pool = [
+    ...Array.from({ length: 6 }, (_, index) => ({ category: "animals", word: `fresh-${index}`, preSentence: "with", current: true })),
+    { category: "animals", word: "saved", preSentence: "with", current: false }
+  ];
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  assert.deepEqual(new Set(state.selections.a.choices.map(choice => choice.word)), new Set(["fresh-0", "fresh-1", "fresh-2"]));
+  selectAll(state, ["a"]);
+  state.deadline = Date.now() - 1;
+  droewgoem.tick!(state);
+  assert.deepEqual(new Set(state.selections.b.choices.map(choice => choice.word)), new Set(["fresh-3", "fresh-4", "fresh-5"]));
+  assert.equal(state.offeredFresh.length, 6);
+});
+
+test("Telephone distributes fresh answers across players before random categories", () => {
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  state.mode = "telephone";
+  state.pool = [
+    ...Array.from({ length: 5 }, (_, index) => ({ category: "animals", word: `fresh-${index}`, preSentence: "with", current: true })),
+    ...["places", "colors", "food"].flatMap(category => [1, 2, 3].map(index =>
+      ({ category, word: `${category}-${index}`, preSentence: "with", current: false })))
+  ];
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  const a = state.selections.a.groups!;
+  const b = state.selections.b.groups!;
+  assert.deepEqual(new Set(a[0].map(choice => choice.word)), new Set(["fresh-0", "fresh-1", "fresh-2"]));
+  assert.equal(b[0][0].category, "animals");
+  assert.ok(b[0].some(choice => choice.word === "fresh-3"));
+  assert.ok(b[0].some(choice => choice.word === "fresh-4"));
+  assert.equal(state.offeredFresh.length, 5);
+  assert.equal(new Set(b.map(group => group[0].category)).size, 3);
+});
+
+test("Telephone selects remaining fresh categories before random categories", () => {
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  state.mode = "telephone";
+  state.pool = ["one", "two", "three", "four"].flatMap(category => [
+    { category, word: `fresh-${category}`, preSentence: "with", current: true },
+    ...[1, 2].map(index => ({ category, word: `${category}-${index}`, preSentence: "with", current: false }))
+  ]);
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  assert.deepEqual(state.selections.a.groups!.map(group => group[0].category), ["one", "two", "three"]);
+  assert.equal(state.selections.b.groups![0][0].category, "four");
+  assert.ok(state.selections.b.groups![0].some(choice => choice.word === "fresh-four"));
+});
+
+test("Fresh choices fill from saved words, then ALL words, then other game words in the same category", () => {
+  const choice = (word: string, current = false) => ({ category: "animals", word, preSentence: "with", current });
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  state.pool = [choice("fresh", true), choice("saved")];
+  state.fallback = [choice("all")];
+  state.bannedWordKeys = [];
+  assert.equal(handle(state, "a", { type: "start" }, true), "save");
+  assert.deepEqual(new Set(state.selections.a.choices.map(item => item.word)), new Set(["fresh", "saved", "all"]));
+
+  const other = droewgoem.create();
+  for (const id of ["a", "b"]) handle(other, id, { type: "seat" });
+  other.catalog = [{ category: "age_of_empires", question: "Question?", preSentence: "with" }];
+  other.pool = [{ category: "age_of_empires", word: "fresh", preSentence: "with", current: true }];
+  other.bannedWordKeys = [];
+  assert.equal(handle(other, "a", { type: "start" }, true), "save");
+  assert.equal(other.selections.a.choices.length, 3);
+  assert.ok(other.selections.a.choices.every(item => item.category === "age_of_empires"));
+  assert.ok(other.selections.a.choices.some(item => item.word === "fresh"));
+
+  const savedFirst = droewgoem.create();
+  for (const id of ["a", "b"]) handle(savedFirst, id, { type: "seat" });
+  savedFirst.pool = [choice("fresh", true), choice("saved-1"), choice("saved-2")];
+  savedFirst.fallback = [choice("all")];
+  savedFirst.bannedWordKeys = [];
+  assert.equal(handle(savedFirst, "a", { type: "start" }, true), "save");
+  assert.deepEqual(new Set(savedFirst.selections.a.choices.map(item => item.word)), new Set(["fresh", "saved-1", "saved-2"]));
+});
+
+test("Fresh-answer tracking migrates existing games and resets for the next game", () => {
+  const state = game("rounds", ["a", "b"]);
+  Reflect.deleteProperty(state, "offeredFresh");
+  Reflect.deleteProperty(state, "bannedWordKeys");
+  droewgoem.migrate!(state);
+  assert.deepEqual(state.offeredFresh, []);
+  assert.equal(state.bannedWordKeys, null);
+  state.offeredFresh.push("previous");
+  assert.equal(handle(state, "a", { type: "abort" }, true), "save");
+  assert.deepEqual(state.offeredFresh, []);
 });

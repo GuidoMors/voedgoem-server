@@ -16,6 +16,8 @@ settings object; the server validates every resulting value before saving.
 Blind mode is a lobby-only boolean setting, off by default and included in
 snapshots; older saved games migrate to off. The frontend hides the current
 drawer’s canvas visually without changing drawing transport or access rules.
+Returning to the lobby retains active seats, including disconnected players,
+and clears their scores; removed players are not reseated.
 
 Use the existing Favored Question catalog and admin edits via
 `listFavoredQuestionCategories` in `src/favored-questions.ts`. Each category
@@ -26,26 +28,29 @@ every combination. The first selected answer is the sentence subject; each
 following answer uses its category connector.
 
 Reuse `src/favored-word-votes.ts` for approved, non-banned shared Favored
-Words, normalization, unique votes, and promotion at three votes. Its key is
-category plus normalized answer, so the same text in different categories is
-distinct. The existing vote counts are cumulative, and previously banned
-answers do not become eligible merely by receiving another vote. Manual
-admin additions can already be approved without three votes. Do not silently
-alter these shared semantics for other games.
+Words, normalization, unique votes, and promotion at three votes. Votes remain
+specific to the submitted category and normalized answer. Promotion reuses an
+existing built-in word's category and spelling, and avoids adding an already
+favored word under another category. Previously banned answers do not become
+eligible merely by receiving another vote. Manual admin additions can already
+be approved without three votes.
 
 Pregame answers remain game-specific until voted into the shared pool. Include
 answers from spectators as well as players; preserve assigned questions across
 seat changes, reconnects and match resets until the lobby is closed. Answers
-are cleared when a match returns to the lobby. Include at least one eligible
-current-game answer per choice set when available; fill
-from shared Favored Words and, if necessary, categorized `ALL`-tagged library
-entries. Do not use the game-specific `woerdgoem` or `31seconds` tags.
-Respect bans for every source, deduplicate a prompt's answers and prefer words
-not yet drawn. Distinct answers take priority over the current-answer
-guarantee; if three eligible options cannot be supplied even after fallback,
-surface an actionable error and allow the admin to return to the lobby. Choice
-sets guarantee one available current-game answer, prefer unused words and
-otherwise use shuffled candidates. Never expose a secret choice
+are cleared when a match returns to the lobby. Track fresh answers already
+offered across the game and prioritize their remaining categories and answers;
+an answer is exhausted when offered, not when selected. Multi-word prompts
+present all choice sets at once, each from a distinct category with its connector
+above the row. Fill remaining slots from non-banned shared Favored Words, then
+`ALL`-tagged library entries, then other game-tagged entries of the same
+category. Fresh answers bypass bans for this game only; votes still cannot
+restore a banned word. Deduplicate answers and prefer words not yet drawn.
+If three eligible options cannot be supplied even after fallback, surface an
+actionable error and allow the admin to return to the lobby. Conflicting
+normalized words in other rows are disabled and rejected by the server.
+The server stores row picks until all are chosen or the timer fills the missing
+rows, and preserves legacy sequential selections already in progress. Never expose a secret choice
 through a shared snapshot or public message.
 During selection, snapshots include only the IDs of players still choosing,
 without exposing their choices or selected words to other viewers.
@@ -81,7 +86,9 @@ server, and include its history only in eligible per-viewer snapshots.
 Regular guesses remain visible to everyone and retain their own history.
 Clear victory messages when the drawing turn ends.
 Rounds drawing snapshots provide the 30 allowed emotes for the reaction picker.
-The server validates reactions against that same list and retains its rate limit.
+The server validates reactions against that same list, limits each sender to
+one every two seconds, and timestamps them so clients can animate only the
+remaining portion of their four-second lifetime after reconnecting.
 
 For Telephone, track each chain's origin and ordered immutable submissions,
 the assignment number, a bijective chain-to-player assignment for each stage,
@@ -94,16 +101,19 @@ disconnected or dropped players, with empty missed submissions. Persist each
 result before advancing the whole group. Make completion and timer transitions
 idempotent: a concurrent finish and expiry must not skip a stage or duplicate
 a submission. Allow a player to undo Finished until the stage advances.
+During the results reveal, snapshots identify the current chain's owner and
+include only the entries revealed so far; the host advances one step at a time.
 
 ## Drawing and transport
 
-New games send incremental strokes with normalized integer coordinates, color
-and width. The server validates ownership and input; each message contains at
+New games send incremental strokes with integer coordinates normalized from
+0 to 2000 on each axis, a color, and a brush width from 1 to 80 pixels. The
+server validates ownership and input; each message contains at
 most 24 points, but there is no per-drawing stroke or point limit. An optional
 `tool: "fill"` marks a connected-region bucket operation with exactly one
 point. The canvas starts black, and the eraser uses black.
 
-The Durable Object stores the 800×500 raster as 32×32 SQLite tiles and keeps
+The Durable Object stores the 1600×1000 raster as 32×32 SQLite tiles and keeps
 at most ten undo actions per active drawing. Continuous stroke chunks share an
 undo action. Completed Telephone drawings retain their tiles but discard undo
 history; unreferenced boards are removed. Strokes and tile changes are stored
@@ -118,6 +128,8 @@ revisions so clients can detect gaps and recover. Stroke errors identify the
 affected actor and trigger recovery of the authoritative drawing, including
 for controlled bots. Existing in-progress games using the legacy stroke
 format retain their original 100-stroke and 1,000-point limits until restarted.
+Existing Droewgoem lobbies must be closed before switching to this canvas
+geometry: previously stored tile indices and stroke coordinates are incompatible.
 
 Rounds needs live drawing visible to guessers and a recoverable canvas for
 reconnecting viewers. Telephone needs each player's private in-progress

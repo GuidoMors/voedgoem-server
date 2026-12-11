@@ -5,8 +5,10 @@ import {
   normalizeFavoredWord, type FavoredWord, type FavoredWordVoteStatus
 } from "../../favored-word-votes";
 import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../favored-questions.generated";
+import { BUILTIN_WORDS } from "../word-catalog.generated";
 import { DROEWGOEM_WORDS } from "./words.generated";
 import { InvalidStrokeContinuation } from "./tile-store";
+import { DRAWING_COORDINATE_MAX, MAX_BRUSH_WIDTH } from "./raster";
 
 type Mode = "rounds" | "telephone";
 type Step = "select" | "draw" | "guess" | "reveal" | "error";
@@ -14,15 +16,23 @@ type Point = [number, number];
 interface Stroke { id: string; color: string; width: number; points: Point[]; tool?: "fill" }
 interface Player { id: string; username: string; active: boolean; score: number; correct: number }
 interface Choice extends FavoredWord { preSentence: string; current: boolean }
-interface Selection { choices: Choice[]; selected: Choice[] }
+interface Selection {
+  choices: Choice[];
+  selected: Choice[];
+  groups?: Choice[][];
+  picks?: (number | null)[];
+}
 export interface DrawingMeta { id: string; revision: number; undoCount: number; hasDrawing: boolean }
 interface Entry { playerId: string; kind: "draw" | "guess"; strokes: Stroke[]; text: string; drawing?: DrawingMeta; sealed?: boolean }
 interface Chain { ownerId: string; prompt: string; entries: Entry[] }
 interface Draft { strokes: Stroke[]; text: string; done: boolean; drawing?: DrawingMeta }
 interface Recommendation extends FavoredWord { id: string; username: string; question: string }
 interface PendingVote { actorId: string; category: string; word: string; status: FavoredWordVoteStatus }
-interface GuessMessage { id: number; username: string; text: string; channel?: "victory" }
-interface Reaction { id: number; userId?: string; username: string; emoji: string }
+interface GuessMessage {
+  id: number; username: string; text: string; channel?: "victory";
+  hintRecipientId?: string; hintId?: number;
+}
+interface Reaction { id: number; userId?: string; username: string; emoji: string; at?: number }
 
 export interface DroewgoemState {
   phase: "lobby" | "playing" | "results";
@@ -41,6 +51,8 @@ export interface DroewgoemState {
   answerNames: Record<string, string>;
   pool: Choice[];
   fallback: Choice[];
+  bannedWordKeys: string[] | null;
+  offeredFresh: string[];
   used: string[];
   selections: Record<string, Selection>;
   round: number;
@@ -89,6 +101,31 @@ const currentDrawer = (state: DroewgoemState) => state.players[state.drawerIndex
 const selectionCount = (state: DroewgoemState) => state.mode === "telephone" ? 3 : Math.min(state.round, 3);
 const newDrawing = (): DrawingMeta => ({ id: crypto.randomUUID(), revision: 0, undoCount: 0, hasDrawing: false });
 const prompt = (items: Choice[]) => items.map((item, index) => index ? `${item.preSentence} ${item.word}` : item.word).join(" ");
+
+function oneLetterOff(guess: string, word: string): boolean {
+  const left = Array.from(normalize(guess));
+  const right = Array.from(normalize(word));
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let changed = false;
+  while (i < left.length || j < right.length) {
+    if (left[i] === right[j]) { i++; j++; continue; }
+    if (changed) return false;
+    changed = true;
+    if (left.length === right.length) {
+      if (!/^\p{L}$/u.test(left[i]) || !/^\p{L}$/u.test(right[j])) return false;
+      i++; j++;
+    } else if (left.length > right.length) {
+      if (!/^\p{L}$/u.test(left[i])) return false;
+      i++;
+    } else {
+      if (!/^\p{L}$/u.test(right[j])) return false;
+      j++;
+    }
+  }
+  return changed;
+}
 
 function randomInt(max: number): number {
   const limit = Math.floor(0x100000000 / max) * max;
@@ -148,42 +185,104 @@ function hintProgress(state: DroewgoemState, total: number, now: number) {
   return { count, next: count < total ? state.startedAt + Math.ceil((count + 1) * duration / total) : 0 };
 }
 
-function chooseOptions(state: DroewgoemState, selected: Choice[]): Choice[] | null {
+function otherGameWords(state: DroewgoemState): Choice[] {
+  if (!state.bannedWordKeys) return [];
+  const banned = new Set(state.bannedWordKeys);
+  const categories = new Map((state.catalog.length ? state.catalog : FAVORED_QUESTION_CATEGORIES).map(item => [item.category, item]));
+  return BUILTIN_WORDS.flatMap(item => {
+    const category = categories.get(item.category);
+    return category && !banned.has(favoredWordKey(item.category, item.word))
+      ? [{ ...item, preSentence: category.preSentence, current: false }] : [];
+  });
+}
+
+function chooseOptions(state: DroewgoemState, selected: Choice[], category?: string, additionalWords = otherGameWords(state)): Choice[] | null {
   const excluded = new Set(selected.map(item => normalize(item.word)));
+  const excludedCategories = new Set(selected.map(item => item.category));
   const used = new Set(state.used);
-  const dedupe = (items: Choice[]) => {
-    const seen = new Set<string>();
-    return items.filter(item => {
-      const key = normalize(item.word);
-      if (excluded.has(key) || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  };
+  const offered = new Set(state.offeredFresh);
+  const inCategory = (item: Choice) => (category === undefined || item.category === category) &&
+    !excludedCategories.has(item.category) && !excluded.has(normalize(item.word));
   const prioritized = (items: Choice[]) => [
     ...shuffled(items.filter(item => !used.has(normalize(item.word)))),
     ...shuffled(items.filter(item => used.has(normalize(item.word))))
   ];
-  const pool = dedupe(state.pool);
-  const current = prioritized(pool.filter(item => item.current));
-  const chosen: Choice[] = current.length ? [current[0]] : [];
-  const candidates = prioritized(dedupe([...pool, ...(pool.length < 3 ? state.fallback : [])]));
+  const fresh = state.pool.filter(item => item.current && inCategory(item));
+  const candidates = [
+    ...fresh.filter(item => !offered.has(favoredWordKey(item.category, item.word))),
+    ...prioritized(state.pool.filter(item => !item.current && inCategory(item))),
+    ...prioritized(state.fallback.filter(inCategory)),
+    ...prioritized(additionalWords.filter(inCategory)),
+    ...prioritized(fresh.filter(item => offered.has(favoredWordKey(item.category, item.word))))
+  ];
+  const chosen: Choice[] = [];
   for (const item of candidates) {
     if (chosen.length === 3) break;
-    if (!chosen.some(other => normalize(other.word) === normalize(item.word))) chosen.push(item);
+    const key = normalize(item.word);
+    if (chosen.some(other => normalize(other.word) === key)) continue;
+    chosen.push(item);
   }
   return chosen.length === 3 ? shuffled(chosen) : null;
 }
 
+function markFreshOffered(state: DroewgoemState, choices: Choice[]) {
+  const offered = new Set(state.offeredFresh);
+  for (const choice of choices) {
+    if (choice.current) offered.add(favoredWordKey(choice.category, choice.word));
+  }
+  state.offeredFresh = [...offered];
+}
+
 function newSelection(state: DroewgoemState): Selection | null {
-  const choices = chooseOptions(state, []);
-  return choices ? { choices, selected: [] } : null;
+  const count = selectionCount(state);
+  const additionalWords = otherGameWords(state);
+  const words = [...state.pool, ...state.fallback, ...additionalWords];
+  const categoryWords = new Map<string, Set<string>>();
+  for (const item of words) {
+    if (!categoryWords.has(item.category)) categoryWords.set(item.category, new Set());
+    categoryWords.get(item.category)!.add(normalize(item.word));
+  }
+  const eligible = [...categoryWords].filter(([, values]) => values.size >= 3).map(([category]) => category);
+  const offered = new Set(state.offeredFresh);
+  const freshCategories = [...new Set(state.pool.filter(item =>
+    item.current && !offered.has(favoredWordKey(item.category, item.word))
+  ).map(item => item.category))];
+  if (freshCategories.some(category => !eligible.includes(category))) {
+    if (count > 1 || state.bannedWordKeys !== null) return null;
+    const choices = chooseOptions(state, [], undefined, additionalWords);
+    if (!choices) return null;
+    markFreshOffered(state, choices);
+    return { choices, selected: [] };
+  }
+  const ordered = [
+    ...freshCategories.filter(category => eligible.includes(category)),
+    ...shuffled(eligible.filter(category => !freshCategories.includes(category)))
+  ].slice(0, count);
+  if (count === 1 && ordered.length === 0) {
+    if (state.bannedWordKeys !== null) return null;
+    const choices = chooseOptions(state, [], undefined, additionalWords);
+    if (!choices) return null;
+    markFreshOffered(state, choices);
+    return { choices, selected: [] };
+  }
+  if (ordered.length < count) return null;
+  const groups: Choice[][] = [];
+  for (const category of ordered) {
+    const options = chooseOptions(state, [], category, additionalWords);
+    if (!options) return null;
+    const preSentence = options[0].preSentence;
+    groups.push(options.map(item => ({ ...item, preSentence })));
+  }
+  markFreshOffered(state, groups.flat());
+  return count === 1
+    ? { choices: groups[0], selected: [] }
+    : { choices: groups[0], selected: [], groups, picks: groups.map(() => null) };
 }
 
 function selectionError(state: DroewgoemState) {
   state.step = "error";
   state.deadline = 0;
-  state.error = "Not enough eligible distinct words. Return to the lobby and add or restore Favored Words.";
+  state.error = "Not enough eligible distinct words or categories. Return to the lobby and add or restore Favored Words.";
 }
 
 function prepareSelection(state: DroewgoemState, ids: string[], now: number) {
@@ -197,13 +296,27 @@ function prepareSelection(state: DroewgoemState, ids: string[], now: number) {
   state.deadline = now + SELECT_MS;
 }
 
-function selectChoice(state: DroewgoemState, selection: Selection, index: number): boolean {
+function selectChoice(state: DroewgoemState, selection: Selection, index: number, groupIndex?: number): boolean {
+  const { groups, picks } = selection;
+  if (groups && picks) {
+    if (!picks.includes(null)) return false;
+    const group = groupIndex ?? picks.indexOf(null);
+    const choice = groups[group]?.[index];
+    if (!choice || picks.some((pick, other) =>
+      other !== group && pick !== null && normalize(groups[other][pick].word) === normalize(choice.word))) return false;
+    picks[group] = index;
+    selection.selected = picks.flatMap((pick, i) => pick === null ? [] : [groups[i][pick]]);
+    const next = picks.indexOf(null);
+    selection.choices = next < 0 ? [] : groups[next];
+    return true;
+  }
   const choice = selection.choices[index];
-  if (!choice) return false;
+  if (!choice || selection.selected.some(item => item.category === choice.category)) return false;
   selection.selected.push(choice);
   if (selection.selected.length < selectionCount(state)) {
     const choices = chooseOptions(state, selection.selected);
     if (!choices) { selectionError(state); return true; }
+    markFreshOffered(state, choices);
     selection.choices = choices;
   } else selection.choices = [];
   return true;
@@ -211,6 +324,23 @@ function selectChoice(state: DroewgoemState, selection: Selection, index: number
 
 function allSelectionsDone(state: DroewgoemState) {
   return Object.values(state.selections).every(selection => selection.selected.length === selectionCount(state));
+}
+
+function selectionView(state: DroewgoemState, selection: Selection) {
+  const { groups, picks } = selection;
+  return {
+    choices: selection.choices.map(item => item.word), selected: selection.selected.map(item => item.word),
+    total: selectionCount(state),
+    groups: groups && picks ? groups.map((group, i) => ({
+      prefix: i ? group[0].preSentence : "",
+      selected: picks[i],
+      choices: group.map(choice => ({
+        word: choice.word,
+        disabled: picks.some((pick, other) => other !== i && pick !== null &&
+          normalize(groups[other][pick].word) === normalize(choice.word))
+      }))
+    })) : undefined
+  };
 }
 
 function startDrawing(state: DroewgoemState, now: number) {
@@ -297,7 +427,11 @@ function advanceDeadline(state: DroewgoemState, now: number): boolean {
   if (state.step === "select") {
     for (const selection of Object.values(state.selections)) {
       while (selection.selected.length < selectionCount(state) && state.step === "select") {
-        selectChoice(state, selection, randomInt(selection.choices.length));
+        const available = selection.choices.map((choice, index) => ({ choice, index })).filter(({ choice }) =>
+          !selection.selected.some(item => normalize(item.word) === normalize(choice.word)));
+        if (!available.length || !selectChoice(state, selection, available[randomInt(available.length)].index)) {
+          selectionError(state);
+        }
       }
     }
     if (state.step === "select") startDrawing(state, now);
@@ -312,7 +446,7 @@ function parseStroke(value: unknown): Stroke | null {
   if (typeof input.id !== "string" || !/^[a-zA-Z0-9-]{1,48}$/.test(input.id) ||
       typeof input.color !== "string" || !/^#[0-9a-f]{6}$/i.test(input.color) ||
       (input.tool !== undefined && input.tool !== "fill") ||
-      typeof input.width !== "number" || !Number.isFinite(input.width) || input.width < 1 || input.width > 40 ||
+      typeof input.width !== "number" || !Number.isFinite(input.width) || input.width < 1 || input.width > MAX_BRUSH_WIDTH ||
       !Array.isArray(input.points) || input.points.length < 1 || input.points.length > 24 ||
       (input.tool === "fill" && input.points.length !== 1)) return null;
   const points: Point[] = [];
@@ -320,7 +454,7 @@ function parseStroke(value: unknown): Stroke | null {
     if (!Array.isArray(point) || point.length !== 2 ||
         typeof point[0] !== "number" || typeof point[1] !== "number" ||
         !Number.isInteger(point[0]) || !Number.isInteger(point[1]) ||
-        point[0] < 0 || point[0] > 1000 || point[1] < 0 || point[1] > 1000) return null;
+        point[0] < 0 || point[0] > DRAWING_COORDINATE_MAX || point[1] < 0 || point[1] > DRAWING_COORDINATE_MAX) return null;
     points.push([point[0], point[1]]);
   }
   return { id: input.id, color: input.color, width: input.width, points, ...(input.tool === "fill" ? { tool: "fill" } : {}) };
@@ -371,9 +505,9 @@ export function reconcileDrawingMetadata(state: DroewgoemState, info: (id: strin
 
 function createState(): DroewgoemState {
   return {
-    phase: "lobby", mode: "rounds", blindMode: false, step: "select", players: [], rounds: 3, drawSeconds: 60,
+    phase: "lobby", mode: "rounds", blindMode: false, step: "select", players: [], rounds: 3, drawSeconds: 80,
     telephoneDrawSeconds: 120, telephoneGuessSeconds: 40, catalog: [], catalogLoaded: false,
-    questions: {}, answers: {}, answerNames: {}, pool: [], fallback: [], used: [], selections: {}, round: 1,
+    questions: {}, answers: {}, answerNames: {}, pool: [], fallback: [], bannedWordKeys: null, offeredFresh: [], used: [], selections: {}, round: 1,
     drawerIndex: 0, deadline: 0, persistAt: 0, startedAt: 0, guesses: {}, messages: [], victoryMessages: [], reactions: [],
     lastReaction: {}, nextMessage: 0, strokes: [], drawing: undefined, drawingFormat: undefined, chains: [], stage: 0, drafts: {},
     revealChain: 0, revealEntry: 0, recommendations: [], voteStatuses: {}, pendingVotes: {},
@@ -390,6 +524,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
     state.answerNames ??= {};
     state.victoryMessages ??= [];
     state.blindMode ??= false;
+    state.bannedWordKeys ??= null;
+    state.offeredFresh ??= [];
   },
 
   async prepareConnection(state, userId, env) {
@@ -419,12 +555,13 @@ export const droewgoem: GameModule<DroewgoemState> = {
         const category = categories.get(item.category);
         return category ? [{ category: item.category, word: item.word, preSentence: category.preSentence, current: false }] : [];
       });
-      state.pool = [...current, ...shared].filter(item => !banned.has(favoredWordKey(item.category, item.word)));
+      state.pool = [...current, ...shared];
       state.fallback = DROEWGOEM_WORDS.flatMap(item => {
         const category = categories.get(item.category);
         return category && !banned.has(favoredWordKey(item.category, item.word))
           ? [{ ...item, preSentence: category.preSentence, current: false }] : [];
       });
+      state.bannedWordKeys = [...banned];
       const targets = current.map(item => ({ ...item, wordKey: normalize(item.word) }));
       state.voteStatuses = Object.fromEntries(await loadFavoredWordVoteStatuses(env.DB, targets, state.players.map(player => player.id)));
     }
@@ -509,6 +646,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
         state.round = 1;
         state.drawerIndex = 0;
         state.used = [];
+        state.offeredFresh = [];
         state.messages = [];
         state.recorded = false;
         state.error = null;
@@ -529,7 +667,11 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (state.phase !== "playing" || state.step !== "select" || !player) return "ignore";
         const selection = state.selections[actor.userId];
         if (!selection || !Number.isInteger(message.index) || typeof message.index !== "number" ||
-            !selectChoice(state, selection, message.index)) return { error: "Choose one of the available words." };
+            (message.group !== undefined && (typeof message.group !== "number" || !Number.isInteger(message.group) ||
+              !selection.groups || !selection.groups[message.group])) ||
+            !selectChoice(state, selection, message.index, typeof message.group === "number" ? message.group : undefined)) {
+          return { error: "Choose one of the available words." };
+        }
         if (state.step === "select" && allSelectionsDone(state)) startDrawing(state, now);
         return "save";
       }
@@ -612,7 +754,15 @@ export const droewgoem: GameModule<DroewgoemState> = {
           currentDrawer(state).score += 10;
           state.messages.push({ id: ++state.nextMessage, username: actor.username,
             text: guessed.length === words.length ? "correctly guessed the sentence!" : "correctly guessed a word!" });
-        } else state.messages.push({ id: ++state.nextMessage, username: actor.username, text });
+        } else {
+          const entry: GuessMessage = { id: ++state.nextMessage, username: actor.username, text };
+          if (words.some((item, wordIndex) => !(state.guesses[actor.userId] ?? []).includes(wordIndex) &&
+              oneLetterOff(text, item.word))) {
+            entry.hintRecipientId = actor.userId;
+            entry.hintId = ++state.nextMessage;
+          }
+          state.messages.push(entry);
+        }
         state.messages = state.messages.slice(-100);
         const guessers = activePlayers(state).filter(item => item.id !== currentDrawer(state).id);
         if (guessers.length && guessers.every(item => state.guesses[item.id]?.length === words.length)) nextRoundTurn(state, now);
@@ -640,8 +790,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
             !context.connected.has(actor.userId) || typeof message.emoji !== "string" || !EMOJI.includes(message.emoji)) return "ignore";
         if (now - (state.lastReaction[actor.userId] ?? 0) < 2000) return { error: "Please wait before sending another reaction." };
         state.lastReaction[actor.userId] = now;
-        state.reactions.push({ id: ++state.nextMessage, userId: actor.userId, username: actor.username, emoji: message.emoji });
-        state.reactions = state.reactions.slice(-10);
+        state.reactions = state.reactions.filter(reaction => reaction.at !== undefined && now - reaction.at < 4000);
+        state.reactions.push({ id: ++state.nextMessage, userId: actor.userId, username: actor.username, emoji: message.emoji, at: now });
         return "save";
       }
       case "reveal_next": {
@@ -663,6 +813,13 @@ export const droewgoem: GameModule<DroewgoemState> = {
           voteCount: pending.status.voteCount, approved: pending.status.approved,
           votedBy: [...new Set([...previous.votedBy, actor.userId])]
         };
+        for (const recommendation of state.recommendations) {
+          if (normalize(recommendation.word) !== normalize(pending.word)) continue;
+          const otherKey = favoredWordKey(recommendation.category, recommendation.word);
+          if (otherKey === key) continue;
+          const other = state.voteStatuses[otherKey] ?? { voteCount: 0, votedBy: [], approved: false };
+          state.voteStatuses[otherKey] = { ...other, approved: pending.status.approved };
+        }
         delete state.pendingVotes[pendingKey];
         return "save";
       }
@@ -672,7 +829,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (state.phase === "lobby") return "ignore";
         {
           const { catalog, catalogLoaded, questions } = state;
-          Object.assign(state, createState(), { catalog, catalogLoaded, questions });
+          const players = activePlayers(state).map(player => ({ ...player, score: 0, correct: 0 }));
+          Object.assign(state, createState(), { catalog, catalogLoaded, questions, players });
         }
         return "save";
       default:
@@ -747,6 +905,10 @@ export const droewgoem: GameModule<DroewgoemState> = {
     const source = chain && state.stage > 0 ? sourceForChain(chain, state.step === "guess" ? "draw" : "guess") : null;
     const reveal = state.phase === "results" && state.mode === "telephone" && state.revealChain < state.chains.length
       ? state.chains[state.revealChain] : null;
+    const messages = state.messages.flatMap(({ hintRecipientId, hintId, ...message }) =>
+      hintRecipientId === viewerId && hintId !== undefined
+        ? [message, { id: hintId, username: "", text: "You are on letter off!", channel: "hint" as const }]
+        : [message]);
     return {
       phase: state.phase, mode: state.mode, blindMode: state.blindMode, step: state.step, rounds: state.rounds,
       drawSeconds: state.drawSeconds, telephoneDrawSeconds: state.telephoneDrawSeconds,
@@ -759,7 +921,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
       selectingPlayerIds: state.phase === "playing" && state.step === "select"
         ? Object.entries(state.selections).filter(([, item]) => item.selected.length < selectionCount(state)).map(([id]) => id) : [],
       selection: state.phase === "playing" && state.step === "select" && selection
-        ? { choices: selection.choices.map(item => item.word), selected: selection.selected.map(item => item.word), total: selectionCount(state) } : null,
+        ? selectionView(state, selection) : null,
       prompt: state.phase === "playing" && state.step === "draw" &&
         (state.mode === "rounds" ? drawer?.id === viewerId : state.stage === 0 && !!chain)
         ? state.mode === "rounds" ? prompt(selected) : chain?.prompt ?? null : null,
@@ -773,12 +935,12 @@ export const droewgoem: GameModule<DroewgoemState> = {
       drawing: state.phase === "playing" && state.step === "draw"
         ? state.mode === "rounds" ? state.drawing : viewer ? state.drafts[viewerId]?.drawing : undefined : undefined,
       victoryChat, messages: victoryChat
-        ? [...state.messages, ...state.victoryMessages].sort((a, b) => a.id - b.id) : state.messages,
-      reactions: state.reactions,
+        ? [...messages, ...state.victoryMessages].sort((a, b) => a.id - b.id) : messages,
+      reactions: state.reactions.filter(reaction => reaction.at !== undefined && now - reaction.at < 4000),
       reactionOptions: state.phase === "playing" && state.mode === "rounds" && state.step === "draw" ? EMOJI : [],
       telephone: state.mode === "telephone" && state.phase === "playing" && viewer && chain && state.step !== "select"
         ? { source, draft: state.drafts[viewerId], stage: state.stage, total: state.players.length } : null,
-      reveal: reveal ? { chain: state.revealChain + 1, total: state.chains.length, prompt: reveal.prompt,
+      reveal: reveal ? { chain: state.revealChain + 1, total: state.chains.length, ownerId: reveal.ownerId, prompt: reveal.prompt,
         entries: reveal.entries.slice(0, state.revealEntry) } : null,
       revealDone: state.phase === "results" && (state.mode === "rounds" || state.revealChain >= state.chains.length),
       recommendations: state.phase === "results" ? state.recommendations.map(item => {

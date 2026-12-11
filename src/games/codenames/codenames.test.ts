@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Env } from "../../env";
 import { favoredWordKey, normalizeFavoredWord } from "../../favored-word-votes";
-import { codenames, TURN_MS } from "./index";
+import { codenames, pickWordsByCategory, TURN_MS } from "./index";
 import { WORDS } from "./words.generated";
+
+test("Woerdgoem selects only one copy when favored words duplicate a category entry", () => {
+  const word = "a unique duplicated test word";
+  const selected = pickWordsByCategory(100000, [
+    { category: "test-category", word },
+    { category: "test-category", word: word.toUpperCase() },
+    { category: "test-category", word }
+  ], []);
+  assert.equal(selected.filter(item => normalizeFavoredWord(item) === word).length, 1);
+  assert.equal(new Set(selected.map(normalizeFavoredWord)).size, selected.length);
+});
 
 test("Woerdgoem draws unique board words from its filtered category pools", () => {
   const state = codenames.create();
@@ -393,6 +404,31 @@ test("Woerdgoem reset clears match-only state", () => {
   assert.deepEqual(state.turnsStarted, { red: 0, blue: 0 });
 });
 
+test("Woerdgoem returns all players to spectators when returning to the lobby", () => {
+  for (const [phase, action] of [["results", "exit"], ["playing", "abort"], ["draft", "abort"]] as const) {
+    const state = codenames.create();
+    state.phase = phase;
+    state.nextOrder = 4;
+    state.seats = {
+      redSpy: { id: "redSpy", username: "Red Spy", team: "red", role: "spymaster", order: 0 },
+      redOp: { id: "redOp", username: "Red Op", team: "red", role: "operative", order: 1 },
+      blueSpy: { id: "blueSpy", username: "Blue Spy", team: "blue", role: "spymaster", order: 2 },
+      blueOp: { id: "blueOp", username: "Blue Op", team: "blue", role: "operative", order: 3 }
+    };
+    const connected = new Map([
+      ["redSpy", "Red Spy"], ["redOp", "Red Op"], ["blueSpy", "Blue Spy"], ["spectator", "Spectator"]
+    ]);
+    const host = { userId: "redSpy", username: "Red Spy", isHost: true, isAdmin: false };
+    assert.equal(codenames.handle(state, host, { type: action }, { connected }), "save");
+    assert.equal(state.phase, "lobby");
+    assert.deepEqual(state.seats, {});
+    assert.equal(state.nextOrder, 4);
+    const players = codenames.participants(state);
+    assert.equal(players.size, 0);
+    assert.deepEqual([...connected.keys()].filter(id => !players.has(id)), [...connected.keys()]);
+  }
+});
+
 test("Woerdgoem guesses handle tags, assassin wins and agent wins", () => {
   const connected = new Map([
     ["redSpy", "Red Spy"],
@@ -630,6 +666,7 @@ test("Woerdgoem recommendation votes are unique and mark words favored at three"
     voteCount: 0,
     votedBy: []
   }];
+  state.recommendations.push({ ...state.recommendations[0], id: "other", category: "other", votedBy: [] });
   for (const userId of ["player-1", "player-2", "player-3"]) {
     state.seats[userId] = { id: userId, username: userId, team: "red", role: "operative", order: state.nextOrder++ };
     const message = { type: "recommendation_vote", recommendationId: "author" };
@@ -640,6 +677,9 @@ test("Woerdgoem recommendation votes are unique and mark words favored at three"
 
   assert.equal(state.recommendations[0].voteCount, 3);
   assert.ok(favored.has(`animals|${normalizeFavoredWord("Red Fox")}`));
+  assert.equal(state.recommendations[1].approved, true);
+  assert.equal(state.recommendations[1].voteCount, 0);
+  assert.deepEqual(state.recommendations[1].votedBy, []);
   const repeat = { type: "recommendation_vote", recommendationId: "author" };
   const actor = { userId: "player-1", username: "player-1", isHost: false, isAdmin: false };
   await codenames.prepare?.(state, actor, repeat, env);

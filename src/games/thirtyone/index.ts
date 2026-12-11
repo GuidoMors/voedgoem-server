@@ -431,9 +431,10 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         const pending = state.pendingVotes[pendingKey];
         if (!pending || !state.card.some(word => normalizeFavoredWord(word) === pending.wordKey)) return "ignore";
         for (const recommendation of state.recommendations) {
-          if (recommendation.category !== pending.category || recommendation.wordKey !== pending.wordKey) continue;
-          recommendation.voteCount = Math.max(recommendation.voteCount, pending.voteCount);
+          if (recommendation.wordKey !== pending.wordKey) continue;
           recommendation.approved = pending.approved;
+          if (recommendation.category !== pending.category) continue;
+          recommendation.voteCount = Math.max(recommendation.voteCount, pending.voteCount);
           if (!recommendation.votedBy.includes(actor.userId)) recommendation.votedBy.push(actor.userId);
         }
         delete state.pendingVotes[pendingKey];

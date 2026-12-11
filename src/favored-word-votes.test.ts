@@ -12,6 +12,7 @@ import {
   validateFavoredWord
 } from "./favored-word-votes";
 import { FAVORED_QUESTION_CATEGORIES } from "./games/favored-questions.generated";
+import { BUILTIN_WORDS } from "./games/word-catalog.generated";
 
 interface Statement {
   sql: string;
@@ -46,7 +47,10 @@ function mockDb() {
         first: async () => {
           const [category, wordKey, userId] = values as string[];
           const group = votes.get(key(category, wordKey)) ?? new Set<string>();
-          if (sql.includes("COUNT(*)")) return { voteCount: group.size, approved: words.get(key(category, wordKey))?.banned === 0 ? 1 : 0 };
+          if (sql.includes("COUNT(*)")) return {
+            voteCount: group.size,
+            approved: [...words.entries()].some(([itemKey, item]) => JSON.parse(itemKey)[1] === wordKey && item.banned === 0) ? 1 : 0
+          };
           return group.has(userId) ? { userId } : null;
         }
       });
@@ -64,10 +68,10 @@ function mockDb() {
         return { results: [] };
       }
       if (sql.includes('INSERT OR IGNORE INTO "favoredWords"')) {
-        const [category, wordKey, word] = values as string[];
+        const [category, wordKey, savedCategory, word] = values as string[];
         const group = votes.get(key(category, wordKey)) ?? new Set<string>();
-        if (group.size >= 3 && !words.has(key(category, wordKey))) {
-          words.set(key(category, wordKey), { category, word, tag: "Favored Word", banned: 0 });
+        if (group.size >= 3 && ![...words.keys()].some(itemKey => JSON.parse(itemKey)[1] === wordKey)) {
+          words.set(key(savedCategory, wordKey), { category: savedCategory, word, tag: "Favored Word", banned: 0 });
         }
         return { results: [] };
       }
@@ -81,17 +85,16 @@ function mockDb() {
         }
         return { results: result };
       }
-      const predicateCount = (sql.match(/\("category" = \?\d+ AND "wordKey" = \?\d+\)/g) ?? []).length;
-      const targetValues = values.slice(0, predicateCount * 2);
       if (sql.includes('FROM "favoredWords"')) {
-        const results: { category: string; wordKey: string }[] = [];
-        for (let index = 0; index < targetValues.length; index += 2) {
-          const category = targetValues[index] as string;
-          const wordKey = targetValues[index + 1] as string;
-          if (words.get(key(category, wordKey))?.banned === 0) results.push({ category, wordKey });
-        }
+        const targetKeys = new Set(values.filter((_, index) => index % 2 === 1));
+        const results = [...words.entries()].flatMap(([itemKey, item]) => {
+          const wordKey = JSON.parse(itemKey)[1] as string;
+          return targetKeys.has(wordKey) && !item.banned ? [{ wordKey }] : [];
+        });
         return { results };
       }
+      const predicateCount = (sql.match(/\("category" = \?\d+ AND "wordKey" = \?\d+\)/g) ?? []).length;
+      const targetValues = values.slice(0, predicateCount * 2);
       const participantIds = new Set(values.slice(targetValues.length) as string[]);
       const result: { category: string; wordKey: string; userId: string }[] = [];
       for (let index = 0; index < targetValues.length; index += 2) {
@@ -128,6 +131,38 @@ test("favored word votes are unique per user and approve the word at three", asy
     votedBy: ["player-1"],
     approved: true
   });
+});
+
+test("approval favors an existing built-in word in its original category", async () => {
+  const db = mockDb();
+  const original = BUILTIN_WORDS[0];
+  const existingCategories = new Set(BUILTIN_WORDS.filter(item =>
+    normalizeFavoredWord(item.word) === normalizeFavoredWord(original.word)
+  ).map(item => item.category));
+  const otherCategory = FAVORED_QUESTION_CATEGORIES.find(item => !existingCategories.has(item.category))!.category;
+  const target = { category: otherCategory, word: `  ${original.word.toLocaleUpperCase("en-US")}  ` };
+  for (const id of ["p1", "p2", "p3"]) await addFavoredWordVote(db, target, id);
+  assert.deepEqual((await listFavoredWords(db)).map(({ category, word }) => ({ category, word })), [original]);
+
+  const status = await loadFavoredWordVoteStatuses(db, [{
+    ...target, wordKey: normalizeFavoredWord(target.word)
+  }], []);
+  assert.equal(status.get(favoredWordKey(target.category, target.word))?.approved, true);
+});
+
+test("approval reuses an existing favored word across categories and respects bans", async () => {
+  const db = mockDb();
+  const original = { category: "animals", word: "Blue Moon" };
+  const target = { category: "other", word: "  BLUE  MOON " };
+  assert.equal(await addManagedFavoredWord(db, original), true);
+  for (const id of ["p1", "p2", "p3"]) {
+    assert.equal((await addFavoredWordVote(db, target, id)).approved, true);
+  }
+  assert.deepEqual((await listFavoredWords(db)).map(({ category, word }) => ({ category, word })), [original]);
+  assert.equal(await setFavoredWordBanned(db, original, true), true);
+  assert.equal((await addFavoredWordVote(db, target, "p4")).approved, false);
+  assert.deepEqual(await listFavoredWords(db), []);
+  assert.equal((await listManagedFavoredWords(db)).length, 1);
 });
 
 test("vote status loading supports many spectator answers without exceeding D1 parameter limits", async () => {

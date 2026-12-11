@@ -7,6 +7,7 @@ import { MODULES } from "./games/registry";
 import type { Actor, DrawingEvent } from "./games/types";
 import { canViewDrawing, drawingReferences, reconcileDrawingMetadata, type DroewgoemState } from "./games/droewgoem/index";
 import { DrawingTileStore } from "./games/droewgoem/tile-store";
+import { isDrawingTileCursor } from "./games/droewgoem/raster";
 import { flushPendingGameResults, type PendingGameResult } from "./game-results";
 import {
   acceptLobbyPassword,
@@ -833,7 +834,7 @@ export class Lobby extends DurableObject<Env> {
         ws.send(JSON.stringify({ type: revision === null ? "drawing:busy" : "drawing:begin", boardId, requestId, revision }));
         return;
       }
-      if (typeof message.after !== "number" || !Number.isInteger(message.after) || message.after < -1 || message.after >= 400) return;
+      if (!isDrawingTileCursor(message.after)) return;
       const chunk = store.snapshotChunk(requestId, who.userId, message.after, Date.now());
       if (!chunk || chunk.board !== boardId) {
         ws.send(JSON.stringify({ type: "drawing:expired", boardId, requestId }));

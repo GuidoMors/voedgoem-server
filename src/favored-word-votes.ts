@@ -1,4 +1,5 @@
 import { FAVORED_QUESTION_CATEGORIES } from "./games/favored-questions.generated";
+import { BUILTIN_WORDS } from "./games/word-catalog.generated";
 
 export interface FavoredWord {
   category: string;
@@ -21,6 +22,19 @@ export function normalizeFavoredWord(word: string): string {
 
 export function favoredWordKey(category: string, word: string): string {
   return JSON.stringify([category, normalizeFavoredWord(word)]);
+}
+
+const builtinWords = new Map<string, FavoredWord[]>();
+for (const item of BUILTIN_WORDS) {
+  const key = normalizeFavoredWord(item.word);
+  const matches = builtinWords.get(key) ?? [];
+  matches.push(item);
+  builtinWords.set(key, matches);
+}
+
+function existingBuiltinWord(target: FavoredWord): FavoredWord {
+  const matches = builtinWords.get(normalizeFavoredWord(target.word));
+  return matches?.find(item => item.category === target.category) ?? matches?.[0] ?? target;
 }
 
 export async function listFavoredWords(db: D1Database): Promise<FavoredWord[]> {
@@ -119,8 +133,9 @@ export async function loadFavoredWordVoteStatuses(
       WHERE (${whereTargets}) AND "userId" IN (${participantIds.map((_, index) => `?${targetValues.length + index + 1}`).join(", ")})
     `).bind(...targetValues, ...participantIds)] : []),
     db.prepare(`
-      SELECT "category", "wordKey" FROM "favoredWords"
-      WHERE (${whereTargets}) AND "banned" = 0
+      SELECT DISTINCT "wordKey" FROM "favoredWords"
+      WHERE "wordKey" IN (${uniqueTargets.map((_, index) => `?${index * 2 + 2}`).join(", ")})
+        AND "banned" = 0
     `).bind(...targetValues)
   ];
   const results = await db.batch(statements);
@@ -134,11 +149,11 @@ export async function loadFavoredWordVoteStatuses(
     for (const row of voters) {
       statuses.get(favoredWordKey(row.category, row.wordKey))?.votedBy.push(row.userId);
     }
-    const approved = results[results.length - 1] as D1Result<{ category: string; wordKey: string }>;
-    for (const row of approved.results) {
-      const status = statuses.get(favoredWordKey(row.category, row.wordKey));
-      if (status) status.approved = true;
-    }
+  }
+  const approved = results[results.length - 1] as D1Result<{ wordKey: string }>;
+  const approvedKeys = new Set(approved.results.map(row => row.wordKey));
+  for (const target of uniqueTargets) {
+    if (approvedKeys.has(target.wordKey)) statuses.get(favoredWordKey(target.category, target.wordKey))!.approved = true;
   }
   return statuses;
 }
@@ -151,6 +166,7 @@ export async function addFavoredWordVote(
   const word = target.word.trim().replace(/\s+/g, " ");
   const wordKey = normalizeFavoredWord(word);
   if (!wordKey) throw new Error("Cannot vote for a blank favored word.");
+  const existing = existingBuiltinWord({ category: target.category, word });
   await db.batch([
     db.prepare(`
       INSERT OR IGNORE INTO "favoredWordVotes" ("category", "wordKey", "userId")
@@ -158,16 +174,17 @@ export async function addFavoredWordVote(
     `).bind(target.category, wordKey, userId),
     db.prepare(`
       INSERT OR IGNORE INTO "favoredWords" ("category", "wordKey", "word", "tag")
-      SELECT ?1, ?2, ?3, 'Favored Word'
+      SELECT ?3, ?2, ?4, 'Favored Word'
       WHERE (
         SELECT COUNT(*) FROM "favoredWordVotes"
         WHERE "category" = ?1 AND "wordKey" = ?2
       ) >= 3
-    `).bind(target.category, wordKey, word)
+      AND NOT EXISTS (SELECT 1 FROM "favoredWords" WHERE "wordKey" = ?2)
+    `).bind(target.category, wordKey, existing.category, existing.word)
   ]);
   const count = await db.prepare(`
     SELECT COUNT(*) AS "voteCount",
-      EXISTS (SELECT 1 FROM "favoredWords" WHERE "category" = ?1 AND "wordKey" = ?2 AND "banned" = 0) AS "approved"
+      EXISTS (SELECT 1 FROM "favoredWords" WHERE "wordKey" = ?2 AND "banned" = 0) AS "approved"
     FROM "favoredWordVotes"
     WHERE "category" = ?1 AND "wordKey" = ?2
   `).bind(target.category, wordKey).first<{ voteCount: number; approved: number }>();

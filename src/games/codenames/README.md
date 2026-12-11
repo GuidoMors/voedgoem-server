@@ -14,8 +14,9 @@ of the lobby and may submit one answer before the match. Submitted answers are f
 board anonymously; the results snapshot then reveals the answer, source
 category, question and recommending player. Seated players may each vote once
 per category/word. Three distinct thumbs-up add the word to the persistent
-`Favored Word` pool for that category; approved words are loaded into later
-boards alongside the generated `ALL` and `woerdgoem` pools.
+`Favored Word` pool. Existing built-in words retain an existing category and
+spelling; already favored words are not added again. Approved words are loaded
+into later boards alongside the generated `ALL` and `woerdgoem` pools.
 
 - Game roles are spymaster and operative, assigned to the red or blue team.
 - Lobby seating lets players choose a team and role. The host can configure word count/hint allowance; the game uses a draft phase before play.
@@ -36,7 +37,9 @@ boards alongside the generated `ALL` and `woerdgoem` pools.
 - Revealed board words do not block clue words. Only unrevealed board words and components of unrevealed multi-word board entries block clues.
 - Clue numbers are 1–9 or unlimited; 0 is not valid.
 - Gameplay actions received after the turn deadline expire the old turn before the action is evaluated.
-- Match completion clears tags and stops the turn timer. Returning to the lobby or starting a match clears all match-only state.
+- Match completion clears tags and stops the turn timer. Returning to the lobby
+  after a completed or aborted match clears seats and match-only state, so all
+  connected users become spectators.
 
 ## Historical implementation notes
 

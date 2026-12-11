@@ -41,10 +41,17 @@ function database() {
         return { results: [] };
       }
       if (sql.includes('INSERT OR IGNORE INTO "favoredWords"')) {
-        const [category, wordKey, word] = values as string[];
+        const [category, wordKey, savedCategory, word] = values as string[];
         const groupKey = key(category, wordKey);
-        if ((votes.get(groupKey)?.size ?? 0) >= 3 && !words.has(groupKey)) words.set(groupKey, { category, word });
+        if ((votes.get(groupKey)?.size ?? 0) >= 3 && !words.has(groupKey)) words.set(key(savedCategory, wordKey), { category: savedCategory, word });
         return { results: [] };
+      }
+      if (sql.includes('FROM "favoredWords"')) {
+        const wanted = new Set(values.filter((_, index) => index % 2 === 1));
+        return { results: [...words.entries()].flatMap(([itemKey]) => {
+          const wordKey = (JSON.parse(itemKey) as string[])[1];
+          return wanted.has(wordKey) ? [{ wordKey }] : [];
+        }) };
       }
       const count = (sql.match(/\("category" = \?\d+ AND "wordKey" = \?\d+\)/g) ?? []).length;
       const ids = new Set(values.slice(count * 2));
@@ -53,9 +60,7 @@ function database() {
         const category = values[i] as string;
         const wordKey = values[i + 1] as string;
         const group = votes.get(key(category, wordKey)) ?? new Set<string>();
-        if (sql.includes('FROM "favoredWords"')) {
-          if (words.has(key(category, wordKey))) results.push({ category, wordKey });
-        } else if (sql.includes("COUNT(*)")) {
+        if (sql.includes("COUNT(*)")) {
           if (group.size) results.push({ category, wordKey, voteCount: group.size });
         } else {
           for (const userId of group) if (ids.has(userId)) results.push({ category, wordKey, userId });
@@ -170,7 +175,7 @@ test("scoring reveals cards and allows unique player votes that persist and carr
   state.answers.a = "Blue Moon";
   state.questions.a = { category: "animals", preSentence: "", question: "Name one" };
   state.answers.b = "blue   moon";
-  state.questions.b = state.questions.a;
+  state.questions.b = { ...state.questions.a, category: "other" };
   assert.equal(thirtyone.handle(state, actor("a", true), { type: "begin" }, context), "save");
   state.card = ["Blue Moon", "second", "third", "fourth", "fifth", "sixth"];
   assert.equal(thirtyone.handle(state, actor("a"), { type: "open" }, context), "save");
@@ -203,7 +208,10 @@ test("scoring reveals cards and allows unique player votes that persist and carr
   assert.equal(votes.get(favoredWordKey("animals", "blue moon"))?.size, 3);
   assert.deepEqual([...words.values()], [{ category: "animals", word: "Blue Moon" }]);
   const recommendations = thirtyone.snapshot(state, "c", viewers).recommendations as { voteCount: number; hasVoted: boolean; approved: boolean }[];
-  assert.ok(recommendations.every(item => item.voteCount === 3 && item.hasVoted && item.approved));
+  assert.deepEqual(recommendations.map(({ voteCount, hasVoted, approved }) => ({ voteCount, hasVoted, approved })), [
+    { voteCount: 3, hasVoted: true, approved: true },
+    { voteCount: 0, hasVoted: false, approved: true }
+  ]);
 
   const next = draft();
   next.answers.a = "BLUE MOON";

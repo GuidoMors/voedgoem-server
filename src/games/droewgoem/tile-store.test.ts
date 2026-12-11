@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DrawingTileStore } from "./tile-store";
+import { DRAWING_COORDINATE_MAX, DRAWING_WIDTH, TILE_COLUMNS, TILE_ROWS } from "./raster";
 import { canViewDrawing, droewgoem, reconcileDrawingMetadata } from "./index";
 import type { Actor, Context, DrawingEvent } from "../types";
 
@@ -78,13 +79,13 @@ test("A long continuous stroke retains bounded tile history and undoes as one ac
   const { store, db } = storage();
   try {
     for (let index = 0; index < 2048; index++) {
-      const x = Math.floor((index % 800) * 1000 / 800);
+      const x = Math.floor((index % DRAWING_WIDTH) * DRAWING_COORDINATE_MAX / DRAWING_WIDTH);
       store.apply("board", { id: "long", color: "#ffffff", width: 1, points: [[x, 0]] });
     }
     const actions = db.prepare("SELECT COUNT(*) AS count FROM droew_actions WHERE board = ?").get("board");
     const tiles = db.prepare("SELECT COUNT(*) AS count FROM droew_undo_tiles WHERE board = ?").get("board");
     assert.equal(actions?.count, 1);
-    assert.ok(typeof tiles?.count === "number" && tiles.count <= 400);
+    assert.ok(typeof tiles?.count === "number" && tiles.count <= TILE_COLUMNS * TILE_ROWS);
     assert.ok(store.undo("board"));
     assert.deepEqual(store.snapshot("board").tiles, []);
   } finally { db.close(); }
@@ -96,13 +97,28 @@ test("Fill, undo, clear and board deletion stay isolated", { skip: sqliteUnavail
     const fill = { id: "fill", color: "#e53935", width: 1, points: [[0, 0]] as [number, number][], tool: "fill" as const };
     store.apply("a", fill);
     store.apply("b", fill);
-    assert.equal(store.snapshot("a").tiles.length, 400);
+    assert.equal(store.snapshot("a").tiles.length, TILE_COLUMNS * TILE_ROWS);
     assert.ok(store.undo("a"));
     assert.deepEqual(store.snapshot("a").tiles, []);
-    assert.equal(store.snapshot("b").tiles.length, 400);
+    assert.equal(store.snapshot("b").tiles.length, TILE_COLUMNS * TILE_ROWS);
+    assert.equal(store.beginSnapshot("b", "alice", "full", 100), 1);
+    let after = -1;
+    let recovered = 0;
+    let done = false;
+    while (!done) {
+      const chunk = store.snapshotChunk("full", "alice", after, 200);
+      assert.ok(chunk);
+      for (const tile of chunk.tiles) {
+        assert.equal(tile.tile, recovered++);
+        after = Number(tile.tile);
+      }
+      done = chunk.done;
+    }
+    assert.equal(recovered, TILE_COLUMNS * TILE_ROWS);
+    assert.equal(after, TILE_COLUMNS * TILE_ROWS - 1);
     store.seal("b");
     assert.equal(store.undo("b"), null);
-    assert.equal(store.snapshot("b").tiles.length, 400);
+    assert.equal(store.snapshot("b").tiles.length, TILE_COLUMNS * TILE_ROWS);
     store.apply("b", { id: "dot", color: "#ffffff", width: 1, points: [[0, 0]] });
     assert.equal(store.undo("b")?.hasDrawing, true);
     store.clear("b");
@@ -178,8 +194,8 @@ test("Telephone drawings are private until assigned or revealed", { skip: sqlite
     const state = droewgoem.create();
     for (const id of ["a", "b"]) droewgoem.handle(state, actor(id), { type: "seat" }, context);
     state.mode = "telephone";
-    state.pool = ["apple", "banana", "cat", "dog", "elephant", "frog"].map(word =>
-      ({ category: "animals", preSentence: "with", word, current: false }));
+    state.pool = ["apple", "banana", "cat", "dog", "elephant", "frog", "giraffe", "horse", "iguana"].map((word, index) =>
+      ({ category: `category-${index % 3}`, preSentence: "with", word, current: false }));
     droewgoem.handle(state, actor("a"), { type: "start" }, context);
     for (const id of ["a", "b"]) while (state.selections[id].choices.length) droewgoem.handle(state, actor(id), { type: "choose", index: 0 }, context);
     const board = state.drafts.a.drawing!;

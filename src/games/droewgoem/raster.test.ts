@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DRAWING_HEIGHT, DRAWING_WIDTH, DrawingRaster, TILE_COLUMNS, TILE_SIZE } from "./raster";
+import { DRAWING_COORDINATE_MAX, DRAWING_HEIGHT, DRAWING_WIDTH, DrawingRaster, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, isDrawingTileCursor } from "./raster";
+
+test("Snapshot cursors accept the entire enlarged tile grid", () => {
+  assert.equal(isDrawingTileCursor(-1), true);
+  assert.equal(isDrawingTileCursor(400), true);
+  assert.equal(isDrawingTileCursor(TILE_COLUMNS * TILE_ROWS - 1), true);
+  for (const cursor of [-2, TILE_COLUMNS * TILE_ROWS, 1.5, "1"]) assert.equal(isDrawingTileCursor(cursor), false);
+});
 
 test("Raster loads and changes only the tiles touched by a stroke", () => {
   const loaded: number[] = [];
@@ -21,7 +28,7 @@ test("Fill respects solid boundaries and records tiles before changes", () => {
     for (const change of raster.changes()) tiles.set(change.index, change.after);
     return raster.changes();
   };
-  paint("#ffffff", [[500, 0], [500, 1000]]);
+  paint("#ffffff", [[DRAWING_COORDINATE_MAX / 2, 0], [DRAWING_COORDINATE_MAX / 2, DRAWING_COORDINATE_MAX]]);
   const changes = paint("#e53935", [[0, 0]], "fill");
   const pixel = (x: number, y: number) => tiles.get(Math.floor(y / TILE_SIZE) * TILE_COLUMNS + Math.floor(x / TILE_SIZE))?.[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE] ?? 0;
   assert.equal(pixel(0, 0), 0xe53935);
@@ -35,9 +42,11 @@ test("Fill respects solid boundaries and records tiles before changes", () => {
 
 test("Pixel coordinates at the far edge are clamped inside the canvas", () => {
   const raster = new DrawingRaster(() => undefined);
-  raster.apply({ color: "#ffffff", width: 1, points: [[1000, 1000]] });
+  raster.apply({ color: "#ffffff", width: 1, points: [[DRAWING_COORDINATE_MAX, DRAWING_COORDINATE_MAX]] });
   const [tile] = raster.changes();
-  assert.equal(tile.index, Math.floor(499 / TILE_SIZE) * TILE_COLUMNS + Math.floor(799 / TILE_SIZE));
-  assert.equal(tile.after[(499 % TILE_SIZE) * TILE_SIZE + 799 % TILE_SIZE], 0xffffff);
+  const x = DRAWING_WIDTH - 1;
+  const y = DRAWING_HEIGHT - 1;
+  assert.equal(tile.index, Math.floor(y / TILE_SIZE) * TILE_COLUMNS + Math.floor(x / TILE_SIZE));
+  assert.equal(tile.after[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE], 0xffffff);
 });
 
