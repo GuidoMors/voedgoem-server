@@ -10,10 +10,11 @@ const context: Context = { connected };
 const handle = (state: DroewgoemState, id: string, message: Record<string, unknown>, host = false) =>
   droewgoem.handle(state, actor(id, host), message, context);
 
-function game(mode: "rounds" | "telephone", ids = ["a", "b", "c"], blindMode = false) {
+function game(mode: "rounds" | "telephone", ids = ["a", "b", "c"], blindMode = false, telephoneWords = 2) {
   const state = droewgoem.create();
   for (const id of ids) assert.equal(handle(state, id, { type: "seat" }), "save");
   state.mode = mode;
+  state.telephoneWords = telephoneWords;
   if (blindMode) assert.equal(handle(state, "a", { type: "settings", blindMode: true }, true), "save");
   state.pool = ["apple", "banana", "cat", "dog", "elephant", "frog", "giraffe", "horse", "iguana"].map((word, index) =>
     ({ category: `category-${index % 3}`, preSentence: "with", word, current: false }));
@@ -193,6 +194,62 @@ test("Lobby settings support validated individual updates without overwriting ot
   assert.equal(handle(state, "a", { type: "settings", ...original }, true), "save");
   assert.equal(state.rounds, original.rounds);
   assert.equal(state.drawSeconds, original.drawSeconds);
+});
+
+test("Telephone word count is an admin-only setting from 1 to 4, defaulting to 2", () => {
+  const state = droewgoem.create();
+  const connectedIds = new Set(connected.keys());
+  assert.equal(droewgoem.snapshot(state, "a", connectedIds).telephoneWords, 2);
+  assert.equal(handle(state, "b", { type: "settings", telephoneWords: 4 }), "ignore");
+  for (const invalid of [0, 5, 1.5, "3", null]) {
+    assert.deepEqual(handle(state, "a", { type: "settings", mode: "telephone", telephoneWords: invalid }, true),
+      { error: "Choose 1–4 words for Telephone." });
+    assert.equal(state.mode, "rounds");
+    assert.equal(state.telephoneWords, 2);
+  }
+  for (const count of [1, 2, 3, 4]) {
+    assert.equal(handle(state, "a", { type: "settings", telephoneWords: count }, true), "save");
+    assert.equal(droewgoem.snapshot(state, "a", connectedIds).telephoneWords, count);
+  }
+});
+
+test("Telephone creates and completes a prompt with the configured number of answers", () => {
+  for (const count of [1, 2, 3, 4]) {
+    const state = droewgoem.create();
+    for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+    assert.equal(handle(state, "a", { type: "settings", mode: "telephone", telephoneWords: count }, true), "save");
+    state.pool = Array.from({ length: 4 }, (_, category) => Array.from({ length: 3 }, (_, word) =>
+      ({ category: `category-${category}`, preSentence: "with", word: `word-${category}-${word}`, current: false }))).flat();
+    assert.equal(handle(state, "a", { type: "start" }, true), "save");
+    for (const id of ["a", "b"]) {
+      const view = droewgoem.snapshot(state, id, new Set(connected.keys())).selection;
+      assert.equal(view?.total, count);
+      assert.equal(view?.groups?.length ?? 1, count);
+    }
+    selectAll(state, ["a", "b"]);
+    assert.equal(state.step, "draw");
+    for (const selection of Object.values(state.selections)) {
+      assert.equal(selection.selected.length, count);
+      assert.equal(new Set(selection.selected.map(item => item.category)).size, count);
+    }
+    assert.equal(state.chains[0].prompt, state.selections.a.selected.map((item, index) =>
+      index ? `${item.preSentence} ${item.word}` : item.word).join(" "));
+    assert.equal(handle(state, "a", { type: "settings", telephoneWords: 1 }, true), "ignore");
+  }
+});
+
+test("Older Telephone selections retain three words while older lobbies default to two", () => {
+  const lobby = droewgoem.create();
+  Reflect.deleteProperty(lobby, "telephoneWords");
+  droewgoem.migrate?.(lobby);
+  assert.equal(lobby.telephoneWords, 2);
+  const playing = game("telephone", ["a", "b"], false, 3);
+  Reflect.deleteProperty(playing, "telephoneWords");
+  droewgoem.migrate?.(playing);
+  assert.equal(playing.telephoneWords, 3);
+  selectAll(playing, ["a", "b"]);
+  assert.equal(playing.step, "draw");
+  assert.equal(playing.selections.a.selected.length, 3);
 });
 
 test("spectators retain their private question and contribute answers after unseating", async () => {
@@ -511,6 +568,30 @@ test("Telephone fills remain private and survive assignment to the next player",
   assert.deepEqual((next.telephone as { source: { strokes: unknown[] } }).source.strokes, [fill]);
 });
 
+test("Telephone Finished is irreversible but drawings remain editable until the stage advances", () => {
+  const state = game("telephone", ["a", "b"]);
+  selectAll(state, ["a", "b"]);
+  const stroke = { id: "one", color: "#ffffff", width: 5, points: [[10, 10]] };
+  assert.equal(handle(state, "a", { type: "finished", done: true }), "save");
+  assert.equal(handle(state, "a", { type: "finished", done: false }), "ignore");
+  assert.equal(handle(state, "a", { type: "finished", done: true }), "ignore");
+  assert.equal(state.drafts.a.done, true);
+  assert.equal(handle(state, "a", { type: "stroke", stroke }), "volatile");
+  assert.equal(handle(state, "a", { type: "undo" }), "save");
+  assert.equal(handle(state, "a", { type: "stroke", stroke: { ...stroke, id: "two" } }), "volatile");
+  assert.equal(handle(state, "a", { type: "clear" }), "save");
+  const finalStroke = { ...stroke, id: "final" };
+  assert.equal(handle(state, "a", { type: "stroke", stroke: finalStroke }), "volatile");
+  assert.equal(handle(state, "b", { type: "finished", done: true }), "save");
+  assert.equal(state.step, "guess");
+  const next = droewgoem.snapshot(state, "b", new Set(connected.keys()));
+  assert.deepEqual((next.telephone as { source: { strokes: unknown[] } }).source.strokes, [finalStroke]);
+  assert.equal(handle(state, "a", { type: "telephone_text", text: "guess" }), "volatile");
+  assert.equal(handle(state, "a", { type: "finished", done: true }), "save");
+  assert.equal(handle(state, "a", { type: "finished", done: false }), "ignore");
+  assert.equal(handle(state, "a", { type: "telephone_text", text: "changed" }), "ignore");
+});
+
 test("A shortage surfaces an error instead of starting with missing choices", () => {
   const state = droewgoem.create();
   for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
@@ -621,6 +702,7 @@ test("Rounds and Telephone exclude selected categories from favored and fallback
     const state = droewgoem.create();
     for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
     state.mode = mode;
+    state.telephoneWords = 3;
     state.pool = [
       { category: "animals", word: "cat", preSentence: "with", current: true },
       { category: "animals", word: "dog", preSentence: "with", current: true },
@@ -680,7 +762,7 @@ test("Stale same-category choices are rejected and do not trap the selection tim
 });
 
 test("Simultaneous choices preserve row order, allow changes and complete automatically", () => {
-  const state = game("telephone", ["a", "b"]);
+  const state = game("telephone", ["a", "b"], false, 3);
   const selection = state.selections.a;
   assert.ok(selection.groups);
   assert.equal(selection.groups.length, 3);
@@ -732,7 +814,7 @@ test("Rounds presents both word rows together from round two", () => {
 });
 
 test("Simultaneous rows prevent selecting the same normalized word twice", () => {
-  const state = game("telephone", ["a", "b"]);
+  const state = game("telephone", ["a", "b"], false, 3);
   const selection = state.selections.a;
   assert.ok(selection.groups);
   selection.groups[0][0].word = " Shared Word ";
@@ -748,7 +830,7 @@ test("Simultaneous rows prevent selecting the same normalized word twice", () =>
 });
 
 test("Automatic Telephone selections use a different category for each answer", () => {
-  let state = game("telephone", ["a", "b"]);
+  let state = game("telephone", ["a", "b"], false, 3);
   for (const group of state.selections.a.groups ?? []) {
     group.forEach((choice, index) => { choice.word = `shared-${index}`; });
   }
@@ -830,13 +912,14 @@ test("Telephone distributes fresh answers across players before random categorie
   assert.ok(b[0].some(choice => choice.word === "fresh-3"));
   assert.ok(b[0].some(choice => choice.word === "fresh-4"));
   assert.equal(state.offeredFresh.length, 5);
-  assert.equal(new Set(b.map(group => group[0].category)).size, 3);
+  assert.equal(new Set(b.map(group => group[0].category)).size, 2);
 });
 
 test("Telephone selects remaining fresh categories before random categories", () => {
   const state = droewgoem.create();
   for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
   state.mode = "telephone";
+  state.telephoneWords = 3;
   state.pool = ["one", "two", "three", "four"].flatMap(category => [
     { category, word: `fresh-${category}`, preSentence: "with", current: true },
     ...[1, 2].map(index => ({ category, word: `${category}-${index}`, preSentence: "with", current: false }))

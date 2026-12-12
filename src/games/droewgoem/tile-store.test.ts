@@ -203,7 +203,15 @@ test("Telephone drawings are private until assigned or revealed", { skip: sqlite
     assert.equal(canViewDrawing(state, "a", board.id), true);
     assert.equal(canViewDrawing(state, "b", board.id), false);
     assert.equal(canViewDrawing(state, "spectator", board.id), false);
-    for (const id of ["a", "b"]) droewgoem.handle(state, actor(id), { type: "finished", done: true }, context);
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "finished", done: true }, context), "save");
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "finished", done: false }, context), "ignore");
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "stroke", stroke: { id: "two", color: "#ffffff", width: 5, points: [[30, 30]] } }, context), "volatile");
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "undo" }, context), "save");
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "clear" }, context), "save");
+    assert.equal(droewgoem.handle(state, actor("a"), { type: "stroke", stroke: { id: "final", color: "#ffffff", width: 5, points: [[40, 40]] } }, context), "volatile");
+    const finalRevision = board.revision;
+    assert.equal(droewgoem.handle(state, actor("b"), { type: "finished", done: true }, context), "save");
+    assert.equal(state.chains[0].entries[0].drawing?.revision, finalRevision);
     assert.equal(canViewDrawing(state, "a", board.id), false);
     assert.equal(canViewDrawing(state, "b", board.id), true);
     assert.equal(canViewDrawing(state, "spectator", board.id), false);
