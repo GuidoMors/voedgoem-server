@@ -1,5 +1,10 @@
 # Repository Handoff
 
+## Session close: Droewgoem telephone controls
+
+- Merged server `f007c8e` and frontend `ad446c8` to `main`, updating telephone word counts and finished controls.
+- No new validation, deployment or remote migration was performed during this close.
+
 ## Session close: Droewgoem and shared game updates
 
 - Merged server `7188178` and frontend `91d579b` to `main`.
