@@ -124,15 +124,17 @@ Tied players are listed individually with the same place number.
 
 Agreed:
 
-1. Each player starts a separate chain by selecting a three-answer prompt,
-   using three sets of three choices, and drawing it.
+1. Each player starts a separate chain by selecting and drawing a prompt.
+   Admins choose 1–4 answers per prompt in the lobby; the default is 2. Each
+   answer is selected from a set of three choices.
 2. All players work simultaneously, each on one chain. On the next
    assignment, the next player sees the drawing, not the original prompt, and
    guesses the prompt. The next player sees that guess and draws it; later
    assignments continue alternating between seeing a drawing and guessing,
    and seeing a guess and drawing.
-3. A player can mark their current work finished and undo that status to
-   continue editing before advancement. Everyone receives their next chain
+3. A player can mark their current work finished but cannot undo that status.
+   Drawers can still edit their drawing while waiting; finished guesses remain
+   locked. Everyone receives their next chain
    together when all players have finished or the stage timer ends. Drawing
    defaults to 120 seconds and guessing to 40 seconds; admins can configure
    either from 15–300 seconds.

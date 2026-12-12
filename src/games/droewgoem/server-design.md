@@ -16,6 +16,8 @@ settings object; the server validates every resulting value before saving.
 Blind mode is a lobby-only boolean setting, off by default and included in
 snapshots; older saved games migrate to off. The frontend hides the current
 drawer’s canvas visually without changing drawing transport or access rules.
+Telephone's word count is a lobby-only setting from 1–4, default 2. An older
+game already selecting its three-word prompts retains that count on migration.
 Returning to the lobby retains active seats, including disconnected players,
 and clears their scores; removed players are not reseated.
 
@@ -100,7 +102,8 @@ the source is derived from earlier entries. Preserve the fixed rotation for
 disconnected or dropped players, with empty missed submissions. Persist each
 result before advancing the whole group. Make completion and timer transitions
 idempotent: a concurrent finish and expiry must not skip a stage or duplicate
-a submission. Allow a player to undo Finished until the stage advances.
+a submission. Finished cannot be undone, but drawing actions remain available
+until the stage advances; finished guesses stay locked.
 During the results reveal, snapshots identify the current chain's owner and
 include only the entries revealed so far; the host advances one step at a time.
 
