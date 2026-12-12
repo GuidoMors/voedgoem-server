@@ -239,6 +239,12 @@ function resolveLegacyTrueFalseAnswer(state: WorldState): boolean {
   return true;
 }
 
+function startTrivia(state: WorldState, countryId: string) {
+  state.trivia = makeQuestion(state, countryId);
+  state.step = "answer";
+  state.trueFalseReviewPending = state.trivia.trueFalse;
+}
+
 export const waarLigtDatLand: GameModule<WorldState> = {
   info: {
     id: "waar-ligt-dat-land",
@@ -396,9 +402,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
         if (countryId === state.targetId) {
           current.score += 3 - state.wrongGuesses.length;
           current.countriesFound++;
-          state.trivia = makeQuestion(state, countryId);
-          state.step = "answer";
-          state.trueFalseReviewPending = state.trivia.trueFalse;
+          startTrivia(state, countryId);
           state.turnMessage = `Correct! +${3 - state.wrongGuesses.length} points.`;
         } else {
           state.wrongGuesses.push(countryId);
@@ -408,7 +412,7 @@ export const waarLigtDatLand: GameModule<WorldState> = {
             distanceKm: greatCircleDistance(countryId, state.targetId!)
           });
           if (state.wrongGuesses.length === 3) {
-            state.step = "turnComplete";
+            startTrivia(state, state.targetId!);
             state.turnMessage = `Out of guesses. The country was ${COUNTRIES[state.targetId as keyof typeof COUNTRIES].name}.`;
           } else {
             state.turnMessage = `${COUNTRIES[countryId as keyof typeof COUNTRIES].name} is about ${state.distanceFeedback.at(-1)?.distanceKm} km away.`;

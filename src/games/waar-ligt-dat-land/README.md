@@ -19,25 +19,26 @@ sibling frontend guide at
   selected country ID against the server's supported country set. An incorrect
   guess scores no points and returns its name and rounded great-circle
   distance to the target. On the third incorrect guess, end the location
-  phase, reveal the country, and award no location points.
+  phase, reveal the country, and award no location points; continue to the
+  country's trivia question so the active player can still earn its point.
 - A correct guess scores `3 - incorrectGuesses` points (3/2/1), reveals the
-  country, and starts one trivia question. Select one of the six categories
+  country, then starts one trivia question. Select one of the six categories
   and that country's question for the selected category, balancing true/false
-  and open-ended questions. If a country has no question of the selected type,
+  and open-ended questions. This trivia question is asked whether or not the
+  country was found. If a country has no question of the selected type,
   generate a geography question using its centre coordinate so both formats
   remain available for the game.
 - For true/false questions, the active player answers aloud and the next
   connected reviewer sees the correct answer and its explanation, then records
   whether the player said True or False. Award 1 point only if that response
-  matches the answer key. For open-ended questions, a correct country guess
-  immediately shows the question to the active player and the answer to the
-  next connected reviewer in turn order, selected from the lobby's live
-  connections. The active player answers aloud; the reviewer may approve or
-  reject it. Only that reviewer may grade, and award 1 point to the active
-  player only when approved. After either kind of review, reveal the answer to
-  all viewers, including display spectators. If no other player is connected,
-  the active player reviews their own answer. Do not allow grading by
-  non-reviewers or changing the result after grading.
+  matches the answer key. For open-ended questions, the question is shown to the
+  active player and the answer to the next connected reviewer in turn order,
+  selected from the lobby's live connections. The active player answers aloud;
+  the reviewer may approve or reject it. Only that reviewer may grade, and
+  award 1 point to the active player only when approved. After either kind of
+  review, reveal the answer to all viewers, including display spectators. If no
+  other player is connected, the active player reviews their own answer. Do not
+  allow grading by non-reviewers or changing the result after grading.
 - After feedback, advance to the next participant/turn. After the final turn,
   finish the game. Highest score wins; all players tied for highest score are
   winners.

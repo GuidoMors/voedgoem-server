@@ -584,19 +584,52 @@ test("the host can quit an active game and return all players to the lobby", () 
   assert.equal(waarLigtDatLand.takeResult(state), null);
 });
 
-test("the third wrong country reveals the target without awarding location points", () => {
-  const state = waarLigtDatLand.create();
-  waarLigtDatLand.handle(state, host, { type: "join" }, context);
-  waarLigtDatLand.handle(state, host, { type: "setOptions", roundsPerPlayer: 1 }, context);
-  waarLigtDatLand.handle(state, host, { type: "start" }, context);
-  waarLigtDatLand.handle(state, host, { type: "draw" }, context);
+test("the third wrong guess still starts trivia, which can earn a point without location points", () => {
+  for (const randomValue of [0.1, 0.9]) {
+    withRandom(randomValue, () => {
+      const state = waarLigtDatLand.create();
+      waarLigtDatLand.handle(state, host, { type: "join" }, context);
+      waarLigtDatLand.handle(state, guest, { type: "join" }, context);
+      waarLigtDatLand.handle(state, host, { type: "setOptions", roundsPerPlayer: 1 }, context);
+      waarLigtDatLand.handle(state, host, { type: "start" }, context);
+      state.deck = ["NLD"];
+      waarLigtDatLand.handle(state, host, { type: "draw" }, context);
 
-  const wrongCountries = Object.keys(COUNTRIES).filter(countryId => countryId !== state.targetId).slice(0, 3);
-  for (const countryId of wrongCountries) {
-    assert.equal(waarLigtDatLand.handle(state, host, { type: "guess", countryId }, context), "save");
+      const wrongCountries = Object.keys(COUNTRIES).filter(countryId => countryId !== state.targetId).slice(0, 3);
+      for (const countryId of wrongCountries) {
+        assert.equal(waarLigtDatLand.handle(state, host, { type: "guess", countryId }, context), "save");
+      }
+
+      assert.equal(state.players.host.score, 0);
+      assert.equal(state.players.host.countriesFound, 0);
+      assert.equal(state.step, "answer");
+      assert.ok(state.trivia);
+      assert.equal(state.trivia.trueFalse, randomValue < 0.5);
+      assert.equal(state.trueFalseReviewPending, state.trivia.trueFalse);
+
+      const connected = new Set([host.userId, guest.userId]);
+      const activeSnapshot = waarLigtDatLand.snapshot(state, host.userId, connected);
+      const reviewerSnapshot = waarLigtDatLand.snapshot(state, guest.userId, connected);
+      assert.equal(activeSnapshot.revealedCountryId, state.targetId);
+      assert.equal(activeSnapshot.trivia?.question, state.trivia.question);
+      assert.equal(activeSnapshot.trivia?.answer, null);
+      assert.equal(reviewerSnapshot.reviewerId, guest.userId);
+      assert.equal(reviewerSnapshot.trivia?.answer, state.trivia.answer);
+
+      const correctResponse = state.trivia.trueFalse
+        ? state.trivia.answer.startsWith("Waar")
+        : true;
+      const connectedContext = {
+        connected: new Map([
+          [host.userId, host.username],
+          [guest.userId, guest.username]
+        ])
+      };
+      assert.equal(waarLigtDatLand.handle(state, guest, { type: "grade", correct: correctResponse }, connectedContext), "save");
+      assert.equal(state.step, "turnComplete");
+      assert.equal(state.players.host.score, 1);
+      assert.equal(state.players.host.correctTrivia, 1);
+      assert.equal(waarLigtDatLand.snapshot(state, host.userId, connected).trivia?.answer, state.trivia.answer);
+    });
   }
-
-  assert.equal(state.players.host.score, 0);
-  assert.equal(state.step, "turnComplete");
-  assert.equal(waarLigtDatLand.snapshot(state, host.userId, new Set()).revealedCountryId, state.targetId);
 });
