@@ -87,7 +87,8 @@ export const GAME_STATS: Record<string, StatDef[]> = {
   ],
   "wordle-pvp": [
     games,
-    winRate,
+    // One-team ("solo") games have no winner, so they do not count toward the win rate.
+    { key: "winRate", label: "Win rate", format: "percent", sql: rate(`"role" <> 'solo'`, `"role" <> 'solo'`) },
     { key: "avgGuesses", label: "Average guesses per game", format: "number", sql: `ROUND(AVG("playerGuesses"))` },
     { key: "avgYellow", label: "Average new yellow letters per game", format: "number", sql: `ROUND(AVG("yellowDiscoveries"))` },
     { key: "avgGreen", label: "Average new green letters per game", format: "number", sql: `ROUND(AVG("greenDiscoveries"))` }

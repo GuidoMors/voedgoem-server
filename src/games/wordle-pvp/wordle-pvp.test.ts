@@ -56,7 +56,54 @@ test("teams accept at most ten players without rejecting an existing member", ()
   }, { type: "join", team: "red" }, context), "save");
 });
 
-test("host can configure one-team mode and restrict joining to that team", () => {
+test("one filled team starts a one-team game automatically", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["host", "Host"], ["player", "Player"]]);
+  const context = { connected };
+  const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+  const player = { userId: "player", username: "Player", isHost: false, isAdmin: false };
+
+  assert.equal(wordlePvp.snapshot(state, "host", connected).options.start, false);
+  assert.deepEqual(wordlePvp.handle(state, host, { type: "start" }, context), { error: "At least one team needs a player." });
+
+  wordlePvp.handle(state, host, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, player, { type: "join", team: "blue" }, context);
+  const lobby = wordlePvp.snapshot(state, "host", connected);
+  assert.equal(lobby.singleTeam, false, "the lobby keeps both teams open until the game starts");
+  assert.equal(lobby.options.start, true);
+  assert.deepEqual(wordlePvp.openSpots!(state, "bot-1").map(spot => spot.team), ["red", "blue"]);
+  assert.equal(wordlePvp.handle(state, host, { type: "set_single_team", enabled: true, team: "red" }, context), "ignore");
+
+  assert.equal(wordlePvp.handle(state, host, { type: "start" }, context), "save");
+  assert.equal(state.singleTeam, true);
+  assert.equal(state.singleTeamId, "blue");
+  const playing = wordlePvp.snapshot(state, "host", connected);
+  assert.equal(playing.singleTeam, true);
+  assert.equal(playing.singleTeamId, "blue");
+});
+
+test("a player can leave their team to spectate in the lobby, but not during a game", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["host", "Host"], ["player", "Player"]]);
+  const context = { connected };
+  const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+  const player = { userId: "player", username: "Player", isHost: false, isAdmin: false };
+
+  assert.equal(wordlePvp.handle(state, player, { type: "leave" }, context), "ignore", "a spectator has no team to leave");
+  wordlePvp.handle(state, player, { type: "join", team: "red" }, context);
+  assert.equal(wordlePvp.snapshot(state, "player", connected).options.leave, true);
+  assert.equal(wordlePvp.handle(state, player, { type: "leave" }, context), "save");
+  assert.equal(state.seats.player, undefined);
+  assert.equal(wordlePvp.snapshot(state, "player", connected).options.leave, false);
+
+  wordlePvp.handle(state, player, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, host, { type: "start" }, context);
+  assert.equal(wordlePvp.snapshot(state, "player", connected).options.leave, false);
+  assert.equal(wordlePvp.handle(state, player, { type: "leave" }, context), "ignore");
+  assert.ok(state.seats.player, "players stay on their team during a game");
+});
+
+test("two filled teams start a two-team game and closing results resets the mode", () => {
   const state = wordlePvp.create();
   const connected = new Map([["host", "Host"], ["player", "Player"]]);
   const context = { connected };
@@ -64,24 +111,26 @@ test("host can configure one-team mode and restrict joining to that team", () =>
   const player = { userId: "player", username: "Player", isHost: false, isAdmin: false };
 
   wordlePvp.handle(state, host, { type: "join", team: "red" }, context);
-  assert.equal(wordlePvp.handle(state, host, {
-    type: "set_single_team",
-    enabled: true,
-    team: "blue"
-  }, context), "save");
-  assert.equal(state.singleTeam, true);
-  assert.equal(state.singleTeamId, "blue");
-  assert.equal(state.seats.host, undefined);
+  wordlePvp.handle(state, player, { type: "join", team: "blue" }, context);
+  assert.equal(wordlePvp.handle(state, host, { type: "start" }, context), "save");
+  assert.equal(state.singleTeam, false);
+  assert.equal(state.singleTeamId, null);
 
-  assert.deepEqual(wordlePvp.handle(state, player, { type: "join", team: "red" }, context), {
-    error: "This lobby is set to the blue team only."
-  });
-  assert.equal(wordlePvp.handle(state, player, { type: "join", team: "blue" }, context), "save");
+  state.singleTeam = true;
+  state.singleTeamId = "red";
+  state.phase = "results";
+  assert.equal(wordlePvp.handle(state, host, { type: "close_results" }, context), "save");
+  assert.equal(state.singleTeam, false);
+  assert.equal(state.singleTeamId, null);
+});
 
-  const snapshot = wordlePvp.snapshot(state, "host", connected);
-  assert.equal(snapshot.singleTeam, true);
-  assert.equal(snapshot.singleTeamId, "blue");
-  assert.equal(snapshot.options.start, true);
+test("migrating a lobby clears a one-team mode saved by the old host toggle", () => {
+  const state = wordlePvp.create();
+  state.singleTeam = true;
+  state.singleTeamId = "red";
+  wordlePvp.migrate!(state);
+  assert.equal(state.singleTeam, false);
+  assert.equal(state.singleTeamId, null);
 });
 
 test("solo mode starts with one team and locks immediately after solving all puzzles", () => {
@@ -94,17 +143,44 @@ test("solo mode starts with one team and locks immediately after solving all puz
     const context = { connected };
     const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
     wordlePvp.handle(state, host, { type: "join", team: "red" }, context);
-    wordlePvp.handle(state, host, { type: "set_single_team", enabled: true, team: "red" }, context);
     assert.equal(wordlePvp.handle(state, host, { type: "start" }, context), "save");
 
+    now = 5_000 + 272_000;
     state.teams.red.solved = Array.from({ length: 10 }, (_, puzzleId) => puzzleId);
     state.teams.red.locked = true;
     wordlePvp.tick(state);
     assert.equal(state.phase, "ending");
     assert.equal(state.teams.blue.graceDeadlineMs, null);
+    assert.equal(state.winner, null, "a one-team game has no winner");
+    assert.equal(wordlePvp.snapshot(state, "host", connected).durationMs, 272_000);
+
+    now += 10_000;
+    wordlePvp.tick(state);
+    assert.equal(state.phase, "results");
+    const results = wordlePvp.snapshot(state, "host", connected);
+    assert.equal(results.winner, null);
+    assert.equal(results.durationMs, 272_000, "the duration stops when the team finishes");
+    const result = wordlePvp.takeResult!(state);
+    assert.equal(result?.players.length, 1);
+    assert.equal(result?.players[0].role, "solo");
+    assert.equal(result?.players[0].won, false);
+    assert.equal(result?.players[0].score, 10);
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("a one-team game shows no clock and gives no grace countdown", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["host", "Host"]]);
+  const context = { connected };
+  const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+  wordlePvp.handle(state, host, { type: "join", team: "blue" }, context);
+  wordlePvp.handle(state, host, { type: "start" }, context);
+  const snapshot = wordlePvp.snapshot(state, "host", connected);
+  assert.equal(snapshot.durationMs, null, "the duration is only revealed at the end");
+  assert.equal(snapshot.teams.blue.graceActive, false);
+  assert.equal(wordlePvp.tickMs?.(state) ?? null, null, "no timer runs while a one-team game is played");
 });
 
 test("a lobby player can switch directly to the other team", () => {
