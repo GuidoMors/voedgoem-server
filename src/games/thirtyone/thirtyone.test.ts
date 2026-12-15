@@ -79,7 +79,7 @@ function draft() {
   ]) {
     assert.equal(thirtyone.handle(state, actor(id), { type: "seat", team, role }, context), "save");
   }
-  assert.equal(thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31, graceSeconds: 3 }, context), "save");
+  assert.equal(thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31 }, context), "save");
   return state;
 }
 
@@ -122,7 +122,7 @@ test("spectators keep their question across seating and contribute answers", asy
   for (const [id, team, role] of [
     ["a", "red", "captain"], ["b", "red", "player"], ["c", "blue", "captain"], ["d", "blue", "player"]
   ]) thirtyone.handle(state, actor(id), { type: "seat", team, role }, context);
-  thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31, graceSeconds: 3 }, context);
+  thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31 }, context);
   await thirtyone.prepare!(state, actor("a", true), { type: "begin" }, env);
   assert.equal(thirtyone.handle(state, actor("a", true), { type: "begin" }, context), "save");
   assert.ok(state.easyWords.includes("spectator word"));
@@ -140,7 +140,7 @@ test("seating and drafting load edited questions and assign one to each player",
   assert.equal(state.questionCatalog.find(item => item.category === category)?.question, "Edited question?");
   assert.equal(thirtyone.handle(state, actor("a"), seat, context), "save");
   assert.equal(thirtyone.handle(state, actor("c"), { type: "seat", team: "blue", role: "captain" }, context), "save");
-  assert.equal(thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31, graceSeconds: 3 }, context), "save");
+  assert.equal(thirtyone.handle(state, actor("a", true), { type: "start", pointsToWin: 31 }, context), "save");
   const captain = state.draftTurn === "red" ? "a" : "c";
   assert.equal(thirtyone.handle(state, actor(captain), { type: "draft", userId: "b" }, context), "save");
   assert.ok(thirtyone.snapshot(state, "b", viewers).myQuestion);
@@ -259,4 +259,12 @@ test("scoring reports actual Favored Word status rather than assuming it from vo
   manuallyAdded.turnPhase = "running";
   manuallyAdded.judgeAt = Date.now() - 1;
   assert.equal((thirtyone.snapshot(manuallyAdded, "a", viewers).recommendations as { approved: boolean }[])[0].approved, true);
+});
+
+test("the grace period is a fixed three seconds that the host cannot change", () => {
+  const state = draft();
+  assert.equal(thirtyone.handle(state, actor("a", true), { type: "begin" }, context), "save");
+  assert.equal(thirtyone.handle(state, actor("a"), { type: "open" }, context), "save");
+  assert.equal(state.judgeAt! - state.endsAt!, 3000);
+  assert.equal("graceSeconds" in thirtyone.snapshot(state, "a", viewers), false);
 });

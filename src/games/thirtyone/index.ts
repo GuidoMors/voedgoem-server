@@ -41,7 +41,6 @@ export interface ThirtyOneState {
   nextOrder: number;
   seats: Record<string, Seat>;
   pointsToWin: number;
-  graceSeconds: number;
   draftTurn: Team;
   scores: Record<Team, number>;
   turn: Team;
@@ -76,8 +75,7 @@ export const WORDS_PER_CARD = EASY_WORDS_PER_CARD + HARD_WORDS_PER_CARD;
 export const TURN_SECONDS = 31;
 export const DEFAULT_POINTS_TO_WIN = 31;
 export const MAX_POINTS_TO_WIN = 200;
-export const DEFAULT_GRACE_SECONDS = 3;
-export const MAX_GRACE_SECONDS = 15;
+export const GRACE_SECONDS = 3;
 const HISTORY_LIMIT = 30;
 // Clocks of server and clients differ a little; this keeps the captain from being rejected right at the end of the grace period.
 const JUDGE_TOLERANCE_MS = 300;
@@ -216,15 +214,12 @@ function startGame(state: ThirtyOneState) {
   nextDescriber(state);
 }
 
-function validateDraftStart(state: ThirtyOneState, pointsToWin: unknown, graceSeconds: unknown): string | null {
+function validateDraftStart(state: ThirtyOneState, pointsToWin: unknown): string | null {
   for (const team of ["red", "blue"] as Team[]) {
     if (!captainOf(state, team)) return `The ${team} team needs a captain.`;
   }
   if (typeof pointsToWin !== "number" || !Number.isInteger(pointsToWin) || pointsToWin < 1 || pointsToWin > MAX_POINTS_TO_WIN) {
     return `Points to win must be between 1 and ${MAX_POINTS_TO_WIN}.`;
-  }
-  if (typeof graceSeconds !== "number" || !Number.isInteger(graceSeconds) || graceSeconds < 0 || graceSeconds > MAX_GRACE_SECONDS) {
-    return `The grace period must be between 0 and ${MAX_GRACE_SECONDS} seconds.`;
   }
   return null;
 }
@@ -246,7 +241,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   perViewer: true,
 
   create: () => ({
-    phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: DEFAULT_POINTS_TO_WIN, graceSeconds: DEFAULT_GRACE_SECONDS, draftTurn: "red",
+    phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: DEFAULT_POINTS_TO_WIN, draftTurn: "red",
     scores: { red: 0, blue: 0 }, turn: "red", turnPhase: "ready", describerId: null, easyDeck: [], hardDeck: [], card: [], marks: [], endsAt: 0, judgeAt: 0,
     rotation: { red: 0, blue: 0 }, history: [], winner: null,
     questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {}, answerNames: {},
@@ -382,10 +377,9 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       }
       case "start": {
         if (!actor.isHost || state.phase !== "lobby") return "ignore";
-        const problem = validateDraftStart(state, message.pointsToWin, message.graceSeconds);
+        const problem = validateDraftStart(state, message.pointsToWin);
         if (problem) return { error: problem };
         state.pointsToWin = message.pointsToWin as number;
-        state.graceSeconds = message.graceSeconds as number;
         Object.keys(state.seats).forEach(id => assignQuestion(state, id));
         state.draftTurn = randomInt(2) === 0 ? "red" : "blue";
         state.phase = "draft";
@@ -444,7 +438,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         if (state.phase !== "playing" || state.turnPhase !== "ready" || actor.userId !== state.describerId) return "ignore";
         state.turnPhase = "running";
         state.endsAt = now + TURN_SECONDS * 1000;
-        state.judgeAt = state.endsAt + state.graceSeconds * 1000;
+        state.judgeAt = state.endsAt + GRACE_SECONDS * 1000;
         return "save";
       case "stop":
         // The describer can end the clock early, e.g. when all six words are done.
@@ -559,7 +553,6 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       phase: state.phase,
       round: state.round,
       pointsToWin: state.pointsToWin,
-      graceSeconds: state.graceSeconds,
       turnSeconds: TURN_SECONDS,
       wordsPerCard: WORDS_PER_CARD,
       draftTurn: state.draftTurn,

@@ -24,6 +24,7 @@ This document records agreed behavior for the Voedgoem backend and important cro
 - Each lobby has a game, name, host, and game-specific state. The Durable Object owns live connections and delegates game actions to that game's module.
 - Invalid or unauthorized actions must not change game state. Game modules should return the repository's `ignore`, `save`, `volatile`, or explicit error outcomes as appropriate.
 - Real-time games may request scheduled ticks through the optional game-module tick hooks.
+- A stall, deadlock or stuck game is not a bug when the host can resolve it, for example by giving the turn to someone else or by skipping past it. The same applies to disconnects and to players being kicked or leaving mid-game: when the host can recover the game, no automatic handling is needed. Only a state the host cannot get out of, other than by aborting, counts as an issue.
 - The backend stores results for real users when a game finishes; bot results are excluded.
 
 ## Games
