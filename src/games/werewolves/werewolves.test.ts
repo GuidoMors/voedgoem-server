@@ -211,6 +211,8 @@ test("multiple mayor candidates keep speeches and election", () => {
   assert.equal(state.mayorId, null);
   assert.deepEqual(state.mayorCandidates, ["sniffer", "p1"]);
   assert.equal(state.steps[0].kind, "mayor-speeches");
+  const sniffer = state.seats.sniffer.username;
+  assert.ok(state.events.includes(`Players run for mayor: ${state.seats.sniffer.order < state.seats.p1.order ? `${sniffer}, Alice` : `Alice, ${sniffer}`}`));
 });
 
 test("a victorious Fool mayor must appoint another active player during the victory step", () => {
@@ -575,13 +577,17 @@ test("Cupido's confirmed assignment immediately wakes both lovers privately befo
     const snapshot = werewolves.snapshot(state, id, new Set());
     assert.equal((snapshot.privatePrompt as { kind: string }).kind, "lovers-meet");
     assert.deepEqual(snapshot.lovers, ["sniffer", "target"]);
-    assert.equal(snapshot.canAct, false);
+    assert.equal(snapshot.canAct, true);
   }
   for (const id of ["cupido", "spectator"]) {
     const snapshot = werewolves.snapshot(state, id, new Set());
     assert.equal(snapshot.privatePrompt, null);
     assert.equal(snapshot.lovers, null);
     assert.equal((snapshot.publicStep as { kind: string }).kind, "night");
+  }
+  assert.ok("error" in (werewolves.handle(state, gm, { type: "confirm_step" }, context) as object));
+  for (const id of ["sniffer", "target"]) {
+    assert.equal(werewolves.handle(state, { ...host, userId: id, isHost: false }, { type: "select_action", value: { acknowledged: true } }, context), "save");
   }
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
   assert.equal(state.steps[0].kind, "sniffer-check");
@@ -789,12 +795,12 @@ test("Sniffer result is private and acknowledgement never auto-advances", () => 
   assert.equal(state.steps[0].id, "wolves");
 });
 
-test("Sniffer acknowledgement is required and later-night checks reveal Werewolf roles", () => {
-  const state = snifferGame(false, true);
+test("Sniffer acknowledgement is required and later-night checks reveal the target's role", () => {
+  const state = snifferGame(false, false);
   const gm = { ...host, userId: "gm", isHost: false };
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
   assert.equal(state.steps[0].kind, "sniffer-result");
-  assert.equal(state.steps[0].data?.role, "wise-wolf");
+  assert.equal(state.steps[0].data?.role, "seer");
   assert.equal(state.steps[0].required, true);
   const before = structuredClone(state);
   assert.deepEqual(werewolves.handle(state, gm, { type: "confirm_step" }, context), { error: "Wait for the Sniffer to confirm seeing the result." });
@@ -804,18 +810,48 @@ test("Sniffer acknowledgement is required and later-night checks reveal Werewolf
   assert.equal(state.steps[0].id, "wolves");
 });
 
-test("first-night Werewolf checks show thumbs-down before reconsidering", () => {
-  const state = snifferGame(true, true);
+test("the Sniffer cannot check Werewolves, including themself", () => {
+  for (const firstNight of [true, false]) {
+    const state = snifferGame(firstNight, true);
+    delete state.submissions.sniff;
+    state.seats.villager = { id: "villager", username: "Villager", order: 2, alive: true, role: "seer" };
+    const gm = { ...host, userId: "gm", isHost: false };
+    const sniffer = { ...host, userId: "sniffer", isHost: false };
+
+    for (const viewer of ["sniffer", "gm"]) {
+      const view = werewolves.snapshot(state, viewer, new Set());
+      const data = viewer === "gm"
+        ? (view.currentStep as { data: { eligibleTargetIds: string[] } }).data
+        : (view.privatePrompt as { data: { eligibleTargetIds: string[] } }).data;
+      assert.deepEqual(data.eligibleTargetIds, ["villager"]);
+    }
+    for (const targetId of ["target", "sniffer"]) {
+      assert.match(String((werewolves.handle(state, sniffer, { type: "select_action", value: { targetId } }, context) as { error: string }).error), /cannot check a Werewolf|another player/);
+      assert.match(String((werewolves.handle(state, gm, { type: "gm_action", value: { targetId } }, context) as { error: string }).error), /cannot check a Werewolf|another player/);
+    }
+    assert.equal(werewolves.handle(state, sniffer, { type: "select_action", value: { targetId: "villager" } }, context), "save");
+    assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+    assert.equal(state.steps[0].kind, "sniffer-result");
+    assert.deepEqual(state.steps[0].data, { result: "role", role: "seer", targetId: "villager" });
+    assert.equal(state.steps.some(step => step.kind === "sniffer-check"), false);
+  }
+});
+
+test("the Seer cannot check themself", () => {
+  const state = playing();
+  state.mayorId = "seer";
+  state.seats = {
+    seer: { id: "seer", username: "Sam", role: "seer", alive: true, order: 0 },
+    p1: { id: "p1", username: "Alice", role: "hunter", alive: true, order: 1 }
+  };
+  state.steps = [{ id: "look", kind: "seer-check", phase: "night", day: 3, actorMode: "role", role: "seer", actorId: "seer", required: true, prompt: "Look" }];
   const gm = { ...host, userId: "gm", isHost: false };
+  const seer = { ...host, userId: "seer", username: "Sam", isHost: false };
+  assert.match(String((werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "seer" } }, context) as { error: string }).error), /another player/);
+  assert.equal(werewolves.handle(state, seer, { type: "select_action", value: { targetId: "seer" } }, context), "save");
+  assert.match(String((werewolves.handle(state, gm, { type: "confirm_step" }, context) as { error: string }).error), /another player/);
+  assert.equal(werewolves.handle(state, seer, { type: "select_action", value: { targetId: "p1" } }, context), "save");
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
-  assert.equal(state.steps[0].kind, "sniffer-result");
-  assert.deepEqual(state.steps[0].data, { result: "thumbs-down", targetId: "target" });
-  assert.equal(state.steps[1].kind, "sniffer-check");
-  assert.deepEqual(werewolves.handle(state, gm, { type: "confirm_step" }, context), { error: "Wait for the Sniffer to confirm seeing the result." });
-  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { acknowledged: true } }, context), "save");
-  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
-  assert.equal(state.steps[0].kind, "sniffer-check");
-  assert.equal(state.steps[0].required, true);
 });
 
 test("only participating wolves see the pack's roles during target selection", () => {
@@ -1026,24 +1062,18 @@ test("GM and player can both toggle private result acknowledgement", () => {
   }
 });
 
-test("Little Girl privately learns current-night destinations and acknowledges the listening step", () => {
+test("Little Girl privately learns where a player went and who visited them, and acknowledges the result", () => {
   for (const visited of [true, false]) {
     const state = snifferGame(false, false);
     state.seats.sniffer.role = "little-girl";
+    state.seats.other = { id: "other", username: "Other", order: 2, alive: true, role: "hunter" };
     state.steps[0] = { ...state.steps[0], kind: "little-girl-check", role: "little-girl" };
-    state.nightVisitors = visited ? ["target"] : [];
-    state.stepHistory = [{
-      step: { ...state.steps[0], id: "seer", kind: "seer-check", actorId: "target", role: "seer" },
-      chosen: { targetId: "sniffer" }, submissions: {}, override: null, names: {}
-    }, {
-      step: { ...state.steps[0], id: "old", day: 2, kind: "seer-check", actorId: "target" },
-      chosen: { targetId: "target" }, submissions: {}, override: null, names: {}
-    }];
+    state.nightVisits = visited ? [{ from: "target", to: "other" }, { from: "other", to: "target" }] : [];
     const gm = { ...host, userId: "gm", isHost: false };
     assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
     const result = state.steps[0];
     assert.equal(result.kind, "little-girl-result");
-    assert.deepEqual(result.data, { targetId: "target", visited, visitedIds: visited ? ["sniffer"] : [] });
+    assert.deepEqual(result.data, { targetId: "target", wentToIds: visited ? ["other"] : [], visitedByIds: visited ? ["other"] : [] });
     const own = werewolves.snapshot(state, "sniffer", new Set());
     assert.deepEqual((own.privatePrompt as { data: unknown }).data, result.data);
     assert.equal(werewolves.snapshot(state, "target", new Set()).privatePrompt, null);
@@ -1237,4 +1267,198 @@ test("a determined lynch result cannot be changed by the GM or a stale override"
   assert.equal(state.steps[0].kind, "pretend-role");
   assert.equal(state.steps[0].role, "judge");
   assert.equal(state.steps[1].targetId, "target");
+});
+
+test("the Wise Wolf warns the Werewolves when they target the Wolfchild", () => {
+  for (const [targetRole, warned] of [["wolfchild", true], ["seer", false]] as const) {
+    const state = playing();
+    state.seats = {
+      wolf: { id: "wolf", username: "Wolf", role: "wise-wolf", alive: true, order: 0 },
+      target: { id: "target", username: "Target", role: targetRole, alive: true, order: 1 },
+      other: { id: "other", username: "Other", role: "seer", alive: true, order: 2 }
+    };
+    state.steps = [{ id: "wolves", phase: "night", day: 3, kind: "wolf-target", prompt: "Choose", actorMode: "wolves" }];
+    state.submissions = { wolves: { wolf: { targetId: "target" } } };
+    assert.equal(werewolves.snapshot(state, "wolf", new Set()).wolfWarning, warned);
+    const gmStep = werewolves.snapshot(state, "gm", new Set()).currentStep as { wiseWolfWarning?: boolean };
+    assert.equal(gmStep.wiseWolfWarning, warned);
+  }
+});
+
+test("mayor election voters default to abstaining and abstentions are not counted", () => {
+  const state = playing();
+  state.mayorId = null;
+  state.seats = {
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 0 },
+    p2: { id: "p2", username: "Bob", role: "wise-wolf", alive: true, order: 1 },
+    p3: { id: "p3", username: "Cara", role: "hunter", alive: true, order: 2 }
+  };
+  state.mayorCandidates = ["p1", "p2"];
+  state.steps = [{ id: "elect", kind: "mayor-election", actorMode: "living", phase: "before-first-night", day: 1, prompt: "Vote", required: true }];
+  const gm = { ...host, userId: "gm", isHost: false };
+
+  const view = werewolves.snapshot(state, "p3", new Set());
+  assert.deepEqual(view.action, { abstain: true, userId: "p3" });
+
+  assert.match(String((werewolves.handle(state, gm, { type: "confirm_step" }, context) as { error: string }).error), /no unique mayor/);
+
+  const alice = { ...host, userId: "p1", username: "Alice", isHost: false };
+  assert.equal(werewolves.handle(state, alice, { type: "select_action", value: { targetId: "p2" } }, context), "save");
+  const bob = { ...host, userId: "p2", username: "Bob", isHost: false };
+  assert.equal(werewolves.handle(state, bob, { type: "select_action", value: { abstain: true } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.equal(state.mayorId, "p2");
+});
+
+test("both lovers confirm the lovers-meet step before the GM can continue", () => {
+  const state = playing();
+  state.seats = {
+    a: { id: "a", username: "Ann", role: "seer", alive: true, order: 0 },
+    b: { id: "b", username: "Ben", role: "hunter", alive: true, order: 1 },
+    c: { id: "c", username: "Cas", role: "wise-wolf", alive: true, order: 2 }
+  };
+  state.lovers = ["a", "b"];
+  state.steps = [
+    { id: "meet", kind: "lovers-meet", actorMode: "gm", phase: "night", day: 1, prompt: "Wake the lovers" },
+    { id: "next", kind: "discussion", actorMode: "gm", phase: "day", day: 1, prompt: "Discuss" }
+  ];
+  const gm = { ...host, userId: "gm", isHost: false };
+  const player = (userId: string) => ({ ...host, userId, username: userId, isHost: false });
+
+  assert.equal(werewolves.snapshot(state, "a", new Set()).canAct, true);
+  assert.equal(werewolves.snapshot(state, "c", new Set()).canAct, false);
+  assert.equal(werewolves.handle(state, player("c"), { type: "select_action", value: { acknowledged: true } }, context), "ignore");
+  assert.ok("error" in (werewolves.handle(state, player("a"), { type: "select_action", value: { targetId: "b" } }, context) as object));
+
+  assert.equal(werewolves.handle(state, player("a"), { type: "select_action", value: { acknowledged: true } }, context), "save");
+  assert.match(String((werewolves.handle(state, gm, { type: "confirm_step" }, context) as { error: string }).error), /both lovers/);
+
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { forUserId: "b", vote: { acknowledged: true } } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.equal(state.steps.some(step => step.id === "meet"), false);
+});
+
+test("step history does not nest earlier history, so the stored state stays small", () => {
+  const state = playing();
+  state.mayorId = "p1";
+  state.seats = {
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 0 },
+    p2: { id: "p2", username: "Bob", role: "wise-wolf", alive: true, order: 1 }
+  };
+  state.steps = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, kind: "discussion", actorMode: "gm" as const, phase: "day" as const, day: 3, prompt: `Talk ${i}` }));
+  const gm = { ...host, userId: "gm", isHost: false };
+  for (let i = 0; i < 12; i++) assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.equal(state.stepHistory?.length, 12);
+  assert.ok(state.stepHistory!.every(entry => entry.before && entry.before.stepHistory === undefined));
+  assert.ok(JSON.stringify(state).length < 200_000);
+  const gmHistory = werewolves.snapshot(state, "gm", new Set()).stepHistory as Record<string, unknown>[];
+  assert.ok(gmHistory.every(entry => !("before" in entry)));
+
+  const nested = structuredClone(state);
+  nested.stepHistory![5].before!.stepHistory = structuredClone(nested.stepHistory!.slice(0, 5));
+  werewolves.migrate?.(nested);
+  assert.equal(nested.stepHistory![5].before!.stepHistory, undefined);
+});
+
+test("the Guard cannot check themself", () => {
+  const state = playing();
+  state.mayorId = "p1";
+  state.seats = {
+    guard: { id: "guard", username: "Gus", role: "guard", alive: true, order: 0 },
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 1 },
+    p2: { id: "p2", username: "Bob", role: "wise-wolf", alive: true, order: 2 }
+  };
+  state.steps = [{ id: "check", kind: "guard-check", phase: "night", day: 3, actorMode: "role", role: "guard", actorId: "guard", required: true, prompt: "Check" }];
+  const gm = { ...host, userId: "gm", isHost: false };
+  assert.match(String((werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "guard" } }, context) as { error: string }).error), /another player/);
+  const guard = { ...host, userId: "guard", username: "Gus", isHost: false };
+  assert.equal(werewolves.handle(state, guard, { type: "select_action", value: { targetId: "guard" } }, context), "save");
+  assert.match(String((werewolves.handle(state, gm, { type: "confirm_step" }, context) as { error: string }).error), /another player/);
+  assert.equal(werewolves.handle(state, guard, { type: "select_action", value: { targetId: "p1" } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+});
+
+test("night actions do not add village events", () => {
+  const state = playing();
+  state.mayorId = "cupido";
+  state.seats = {
+    cupido: { id: "cupido", username: "Cupido", role: "cupido", alive: true, order: 0 },
+    child: { id: "child", username: "Child", role: "wolfchild", alive: true, order: 1 },
+    wolf: { id: "wolf", username: "Wolf", role: "wise-wolf", alive: true, order: 2 },
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 3 }
+  };
+  state.steps = [
+    { id: "love", kind: "lovers", phase: "night", day: 3, actorMode: "role", role: "cupido", actorId: "cupido", required: true, prompt: "Choose lovers" },
+    { id: "imitate", kind: "wolfchild-target", phase: "night", day: 3, actorMode: "role", role: "wolfchild", actorId: "child", required: true, prompt: "Imitate" },
+    { id: "wolves", kind: "wolf-target", phase: "night", day: 3, actorMode: "wolves", required: true, prompt: "Attack" }
+  ];
+  const events = [...state.events];
+  const gm = { ...host, userId: "gm", isHost: false };
+  const confirmUntil = (kind: string) => {
+    for (let i = 0; i < 10 && state.steps[0]?.kind !== kind; i++) {
+      const step = state.steps[0];
+      if (step.kind === "lovers-meet") for (const id of state.lovers ?? []) werewolves.handle(state, gm, { type: "gm_action", value: { forUserId: id, vote: { acknowledged: true } } }, context);
+      if (step.kind === "feeling-watched") werewolves.handle(state, gm, { type: "gm_action", value: { acknowledged: true } }, context);
+      assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+    }
+  };
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { targetIds: ["cupido", "p1"] } }, context), "save");
+  confirmUntil("wolfchild-target");
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "p1" } }, context), "save");
+  confirmUntil("wolf-target");
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { pass: true } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.events, events);
+});
+
+test("the Little Girl cannot check herself", () => {
+  const state = playing();
+  state.mayorId = "girl";
+  state.seats = {
+    girl: { id: "girl", username: "Lily", role: "little-girl", alive: true, order: 0 },
+    p1: { id: "p1", username: "Alice", role: "seer", alive: true, order: 1 }
+  };
+  state.steps = [{ id: "peek", kind: "little-girl-check", phase: "night", day: 3, actorMode: "role", role: "little-girl", actorId: "girl", required: true, prompt: "Peek" }];
+  const gm = { ...host, userId: "gm", isHost: false };
+  const girl = { ...host, userId: "girl", username: "Lily", isHost: false };
+  assert.match(String((werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "girl" } }, context) as { error: string }).error), /another player/);
+  assert.equal(werewolves.handle(state, girl, { type: "select_action", value: { targetId: "girl" } }, context), "save");
+  assert.match(String((werewolves.handle(state, gm, { type: "confirm_step" }, context) as { error: string }).error), /another player/);
+  assert.equal(werewolves.handle(state, girl, { type: "select_action", value: { targetId: "p1" } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+});
+
+test("night actions are recorded as visits for the Little Girl", () => {
+  const state = playing();
+  state.mayorId = "seer";
+  state.seats = {
+    seer: { id: "seer", username: "Sam", role: "seer", alive: true, order: 0 },
+    knight: { id: "knight", username: "Kai", role: "old-knight", alive: true, order: 1 },
+    wolf: { id: "wolf", username: "Wolf", role: "wise-wolf", alive: true, order: 2 },
+    alice: { id: "alice", username: "Alice", role: "hunter", alive: true, order: 3 },
+    girl: { id: "girl", username: "Lily", role: "little-girl", alive: true, order: 4 }
+  };
+  state.steps = [
+    { id: "protect", kind: "old-knight-target", phase: "night", day: 3, actorMode: "role", role: "old-knight", actorId: "knight", required: true, prompt: "Protect" },
+    { id: "look", kind: "seer-check", phase: "night", day: 3, actorMode: "role", role: "seer", actorId: "seer", required: true, prompt: "Look" },
+    { id: "wolves", kind: "wolf-target", phase: "night", day: 3, actorMode: "wolves", required: true, prompt: "Attack" },
+    { id: "peek", kind: "little-girl-check", phase: "night", day: 3, actorMode: "role", role: "little-girl", actorId: "girl", required: true, prompt: "Peek" }
+  ];
+  const gm = { ...host, userId: "gm", isHost: false };
+  const choose = (value: Record<string, unknown>) => {
+    assert.equal(werewolves.handle(state, gm, { type: "gm_action", value }, context), "save");
+    assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+    if (state.steps[0]?.kind === "seer-result") {
+      werewolves.handle(state, gm, { type: "gm_action", value: { acknowledged: true } }, context);
+      assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+    }
+  };
+  choose({ targetId: "alice" });
+  choose({ targetId: "alice" });
+  choose({ targetId: "seer" });
+  assert.deepEqual(state.nightVisits, [{ from: "knight", to: "alice" }, { from: "seer", to: "alice" }, { from: "wolf", to: "seer" }]);
+  choose({ targetId: "seer" });
+  const result = state.steps[0];
+  assert.equal(result.kind, "little-girl-result");
+  assert.deepEqual(result.data, { targetId: "seer", wentToIds: ["alice"], visitedByIds: ["wolf"] });
 });
