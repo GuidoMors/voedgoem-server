@@ -121,9 +121,11 @@ export class Lobby extends DurableObject<Env> {
   private async runTick() {
     const state = this.state;
     if (!state) return;
-    const outcome = this.module().tick?.(state.data);
-    if (outcome === "save") await this.commit();
-    else if (outcome === "volatile") this.broadcastThrottled();
+    const game = this.module();
+    const botOutcome = game.realtimeBots ? this.runAutoBots(state) : "ignore";
+    const outcome = game.tick?.(state.data, () => new Set(this.connectedUserIds().keys()));
+    if (outcome === "save" || botOutcome === "save") await this.commit();
+    else if (outcome === "volatile" || botOutcome === "volatile") this.broadcastThrottled();
     this.scheduleTick();
   }
 
@@ -677,10 +679,11 @@ export class Lobby extends DurableObject<Env> {
 
   // Saves, stores a just-finished game's results for statistics (humans only), then broadcasts.
   // Lets autopiloted bots keep moving until none of them has anything left to do.
-  private runAutoBots(state: State) {
+  private runAutoBots(state: State): "ignore" | "volatile" | "save" {
     const game = this.module();
     const bots = state.bots ?? [];
-    if (!state.autoBots || !game.botMove || !bots.length) return;
+    if (!state.autoBots || !game.botMove || !bots.length) return "ignore";
+    let result: "ignore" | "volatile" | "save" = "ignore";
     const connected = new Map(this.connectedUserIds());
     for (const bot of bots) connected.set(bot.id, bot.username);
     for (let step = 0; step < 500; step++) {
@@ -689,10 +692,13 @@ export class Lobby extends DurableObject<Env> {
         const move = game.botMove(state.data, bot.id, { forcePass: bot.forcePass !== false });
         if (!move) continue;
         const outcome = game.handle(state.data, { userId: bot.id, username: bot.username, isHost: false, isAdmin: false }, move, { connected });
-        if (outcome === "save" || outcome === "volatile") moved = true;
+        if (outcome !== "save" && outcome !== "volatile") continue;
+        moved = true;
+        if (outcome === "save" || result === "ignore") result = outcome;
       }
-      if (!moved) return;
+      if (!moved) break;
     }
+    return result;
   }
 
   private async commit() {
@@ -766,7 +772,8 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private broadcastThrottled() {
-    const gap = this.module().volatileMs ?? VOLATILE_BROADCAST_MS;
+    const { volatileMs = VOLATILE_BROADCAST_MS } = this.module();
+    const gap = typeof volatileMs === "function" ? volatileMs(this.state?.data) : volatileMs;
     const wait = gap - (Date.now() - this.lastVolatileBroadcast);
     if (wait <= 0) {
       this.broadcast();

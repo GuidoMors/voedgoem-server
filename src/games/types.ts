@@ -77,9 +77,12 @@ export interface GameModule<S> {
   participants(state: S): Set<string>;
   // Optional real-time loop: ms until the next tick, or null when nothing needs ticking right now.
   tickMs?(state: S): number | null;
-  tick?(state: S): Outcome;
+  // connected() lists who is in the lobby right now, test bots included.
+  tick?(state: S, connected?: () => Set<string>): Outcome;
   // Minimum gap between "volatile" broadcasts (default 100).
-  volatileMs?: number;
+  volatileMs?: number | ((state: S) => number);
+  // Autopiloted bots are also asked for a move on every tick; botMove() must then pace itself.
+  realtimeBots?: boolean;
   // Returns the finished game's per-player results once, then marks them as recorded.
   takeResult?(state: S): GameResult | null;
   snapshot(state: S, viewerId: string, connected: Set<string>): Record<string, unknown>;

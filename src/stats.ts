@@ -44,7 +44,8 @@ export const GAME_STATS: Record<string, StatDef[]> = {
   ],
   tetris: [
     games,
-    winRate,
+    // Games without an opponent (role "alone") have no winner, so they do not count toward the win rate.
+    { key: "winRate", label: "Win rate", format: "percent", sql: rate(`"role" <> 'alone'`, `"role" <> 'alone'`) },
     { key: "bestScore", label: "Best score", format: "number", sql: `MAX("score")` },
     { key: "avgScore", label: "Average score", format: "number", sql: `ROUND(AVG("score"))` },
     { key: "lines", label: "Lines cleared", format: "number", sql: `SUM("extra")` }
