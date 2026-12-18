@@ -75,8 +75,8 @@ export const GAME_STATS: Record<string, StatDef[]> = {
   werewolves: [
     games,
     winRate,
-    { key: "werewolfRate", label: "Win rate as Werewolf", format: "percent", sql: rate(`"role" IN ('big-bad-wolf', 'cloaked-wolf', 'wise-wolf', 'throatcutter', 'sniffer')`, `"role" IN ('big-bad-wolf', 'cloaked-wolf', 'wise-wolf', 'throatcutter', 'sniffer')`) },
-    { key: "villagerRate", label: "Win rate as Villager", format: "percent", sql: rate(`"role" IN ('cupido', 'elder', 'hunter', 'alchemist', 'old-knight', 'judge', 'little-girl', 'guard', 'bearman', 'seer')`, `"role" IN ('cupido', 'elder', 'hunter', 'alchemist', 'old-knight', 'judge', 'little-girl', 'guard', 'bearman', 'seer')`) },
+    { key: "werewolfRate", label: "Win rate as Werewolf", format: "percent", sql: rate(`"role" IN ('werewolf', 'big-bad-wolf', 'cloaked-wolf', 'wise-wolf', 'throatcutter', 'defiler', 'sniffer')`, `"role" IN ('werewolf', 'big-bad-wolf', 'cloaked-wolf', 'wise-wolf', 'throatcutter', 'defiler', 'sniffer')`) },
+    { key: "villagerRate", label: "Win rate as Villager", format: "percent", sql: rate(`"role" IN ('villager', 'cupido', 'elder', 'hunter', 'alchemist', 'old-knight', 'judge', 'little-girl', 'guard', 'bearman', 'seer')`, `"role" IN ('villager', 'cupido', 'elder', 'hunter', 'alchemist', 'old-knight', 'judge', 'little-girl', 'guard', 'bearman', 'seer')`) },
     { key: "foolRate", label: "Win rate as Fool", format: "percent", sql: rate(`"role" = 'fool'`, `"role" = 'fool'`) }
   ],
   "pass-time": [

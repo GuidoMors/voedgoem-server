@@ -1,14 +1,15 @@
 import type { GameModule } from "../types";
 
 type RoleId =
-  | "big-bad-wolf" | "cloaked-wolf" | "wise-wolf" | "throatcutter" | "sniffer"
+  | "werewolf" | "villager"
+  | "big-bad-wolf" | "cloaked-wolf" | "wise-wolf" | "throatcutter" | "defiler" | "sniffer"
   | "wolfchild" | "fool" | "cupido" | "elder" | "hunter" | "alchemist"
   | "old-knight" | "judge" | "little-girl" | "guard" | "bearman" | "seer";
 type Faction = "werewolf" | "villager" | "neutral";
 type Phase = "lobby" | "playing" | "results";
 type StepPhase = "before-first-night" | "night" | "day";
-type ActorMode = "gm" | "role" | "wolves" | "living" | "mayor" | "hunter" | "judge" | "voter" | "executioner";
-type MoonCard = "ghost" | "executioner" | "strict-sentence" | "mistrust" | "in-need-of-aid" | "buried" | "good-manners";
+type ActorMode = "gm" | "role" | "wolves" | "living" | "mayor" | "hunter" | "judge" | "voter" | "executioner" | "ghost";
+type MoonCard = "ghost" | "executioner" | "strict-sentence" | "mistrust" | "in-need-of-aid" | "buried" | "good-manners" | "guardian-spirit" | "final-sentence" | "convening-court";
 type ActionValue = Record<string, unknown>;
 
 interface Seat {
@@ -56,7 +57,11 @@ interface WerewolvesState {
     rolePool: RoleId[];
     wolfCount: number;
     skipLynch: boolean;
+    /** Roles stay secret when players die; the Buried Moon card has the same effect, so it is left out then. */
+    hideRolesOnDeath: boolean;
     moonCards: boolean;
+    /** The Moon cards that can be offered when Moon cards are enabled. */
+    moonPool: MoonCard[];
   };
   steps: Step[];
   stepHistory?: { step: Step; submissions: Record<string, ActionValue>; override: ActionValue | null; chosen: ActionValue | null; names: Record<string, string>; before?: WerewolvesState }[];
@@ -82,6 +87,17 @@ interface WerewolvesState {
     wolfKnightVictim: string | null;
   };
   throatcutterUsed: boolean;
+  /** The Defiler and the players they marked on the first night; public once smellyRevealed is set. */
+  smellyIds: string[];
+  smellyRevealed: boolean;
+  /** The Ghost Moon card: the symbols a dead player sent to the village. Public, also on later days. */
+  ghostMessage: { ghostId: string; symbols: RoleId[] } | null;
+  /** The Guardian Spirit Moon card: the dead player who can give tips this night, and their tip for the current step. */
+  guardianSpirit: { ghostId: string; tip: { stepId: string; targetId: string } | null } | null;
+  /** Convening Court: the last two suspects of the lynch vote, and who speaks for each of them. */
+  court: { suspects: string[]; advocates: Record<string, string> } | null;
+  /** The Moon cards this lobby knows; cards added to the app later are turned on once. */
+  knownMoonCards: MoonCard[];
   bigBadUsed: boolean;
   potionAvailable: boolean;
   poisonAvailable: boolean;
@@ -107,16 +123,18 @@ interface WerewolvesState {
 }
 
 const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; rule: string; details: string[] }> = {
+  werewolf: { name: "Werewolf", faction: "werewolf", icon: "werewolf.svg", rule: "Wakes with the pack each night to choose a victim.", details: [] },
   "big-bad-wolf": { name: "Big Bad Wolf", faction: "werewolf", icon: "big-bad-wolf.svg", rule: "Can reveal themselves to kill a player.", details: [
-    "Only during the day, before voting starts.",
+    "Each day before voting, chooses Pass or KILL.",
     "Only once per game.",
-    "When they reveal themselves, everyone sees that they are the Big Bad Wolf.",
-    "The chosen player dies immediately."
+    "Choosing KILL reveals them to everyone as the Big Bad Wolf.",
+    "After the reveal, they choose another player, who dies immediately."
   ] },
   "cloaked-wolf": { name: "Cloaked Wolf", faction: "werewolf", icon: "cloaked-wolf.svg", rule: "Hidden from the village's detection roles.", details: [
     "The Guard's dog does not detect them.",
     "They never make the Bearman's bear growl.",
-    "The Seer gets a thumbs-down instead of their role."
+    "The Seer gets a thumbs-down instead of their role.",
+    "The Little Girl does not see them leave or visit anyone."
   ] },
   "wise-wolf": { name: "Wise Wolf", faction: "werewolf", icon: "wise-wolf.svg", rule: "Warns the Werewolves when their target is risky.", details: [
     "Warns about the Old Knight, the player the Old Knight protects, the Hunter, the Elder, and the Wolfchild.",
@@ -128,12 +146,17 @@ const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; 
     "Only Villager-aligned players can be silenced, including a Wolfchild whose imitated player is still alive.",
     "The silenced player is announced at dawn. They cannot speak that day, but may still vote."
   ] },
+  defiler: { name: "Defiler", faction: "werewolf", icon: "defiler.svg", rule: "Makes themself and two other players smelly.", details: [
+    "Only on the first night: points at two other players, who may be Werewolves.",
+    "The next morning, everyone learns which three players are smelly, but not which one is the Defiler.",
+    "They stay visibly smelly for the rest of the game."
+  ] },
   sniffer: { name: "Sniffer", faction: "werewolf", icon: "sniffer.svg", rule: "Checks one player's role each night.", details: [
     "Wakes alone, before the Werewolves.",
     "Cannot check Werewolves, including themself."
   ] },
   wolfchild: { name: "Wolfchild", faction: "neutral", icon: "wolfdog.svg", rule: "Turns into a Werewolf when the player they imitate dies.", details: [
-    "On the first night, chooses one player to imitate.",
+    "On the first night, chooses one other player to imitate; cannot choose themself.",
     "Counts as a Villager while that player is alive.",
     "Stays the Wolfchild; they do not copy the imitated player's role.",
     "The imitated player learns that a Wolfchild is imitating them, but not who.",
@@ -146,6 +169,7 @@ const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; 
     "Loses if killed by the Werewolves.",
     "May talk, but must keep their eyes closed at night."
   ] },
+  villager: { name: "Villager", faction: "villager", icon: "villager.svg", rule: "Has no special ability.", details: [] },
   cupido: { name: "Cupido", faction: "villager", icon: "cupido.svg", rule: "Makes two players fall in love.", details: [
     "First night only.",
     "The lovers wake up and meet each other privately.",
@@ -180,9 +204,11 @@ const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; 
     "The Judge reveals their role and becomes mayor.",
     "The lynch vote then starts over from the beginning."
   ] },
-  "little-girl": { name: "Little Girl", faction: "villager", icon: "little-girl.svg", rule: "Learns who a player went to at night, and who went to them.", details: [
+  "little-girl": { name: "Little Girl", faction: "villager", icon: "little-girl.svg", rule: "Learns who a player went to at night, and one player who went to them.", details: [
     "Chooses one other player each night; cannot check herself.",
     "Sees both sides in one result: who that player visited, and who visited that player.",
+    "If several players visited that player, she sees only one of them, picked at random.",
+    "She never sees the Cloaked Wolf leave or visit anyone.",
     "Visits are the Werewolves' attack, the Old Knight protecting, the Guard, Seer or Sniffer checking someone, the Throatcutter silencing, and the Alchemist's potion or poison."
   ] },
   guard: { name: "Guard", faction: "villager", icon: "guard.svg", rule: "Their dog sniffs out Werewolves near a player.", details: [
@@ -192,8 +218,8 @@ const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; 
     "The Cloaked Wolf is not detected."
   ] },
   bearman: { name: "Bearman", faction: "villager", icon: "bearman.svg", rule: "Their bear growls when a Werewolf sits next to them.", details: [
-    "Checked every morning, after the night's deaths.",
-    "Growls if either closest living neighbour is a Werewolf; dead players are skipped.",
+    "Checked every morning, just before the night's deaths are revealed.",
+    "Growls if either closest living neighbour is a Werewolf; dead players, including those who died that night, are skipped.",
     "Everyone hears whether the bear growls.",
     "The Cloaked Wolf does not cause a growl."
   ] },
@@ -204,13 +230,35 @@ const ROLE_INFO: Record<RoleId, { name: string; faction: Faction; icon: string; 
 };
 
 const ROLE_IDS = Object.keys(ROLE_INFO) as RoleId[];
+/** Plain roles without abilities; the role pool may hold several copies of these. */
+const PLAIN_ROLES: RoleId[] = ["werewolf", "villager"];
+const DEFAULT_ROLE_POOL = ROLE_IDS.filter(role => !PLAIN_ROLES.includes(role));
+/** Keeps every copy of a plain role and the first copy of every other role. */
+function normalizeRolePool(pool: RoleId[]) {
+  const seen = new Set<RoleId>();
+  return pool.filter(role => {
+    if (!ROLE_IDS.includes(role)) return false;
+    if (PLAIN_ROLES.includes(role)) return true;
+    if (seen.has(role)) return false;
+    seen.add(role);
+    return true;
+  });
+}
 const roleCard = (role: RoleId) => ({
   id: role,
   ...ROLE_INFO[role],
   iconPath: `/content/werewolf/${ROLE_INFO[role].icon}`
 });
 const WOLF_ROLES = ROLE_IDS.filter(role => ROLE_INFO[role].faction === "werewolf");
-const MOON_CARDS: MoonCard[] = ["ghost", "executioner", "strict-sentence", "mistrust", "in-need-of-aid", "buried", "good-manners"];
+const MOON_CARDS: MoonCard[] = ["ghost", "executioner", "strict-sentence", "mistrust", "in-need-of-aid", "buried", "good-manners", "guardian-spirit", "final-sentence", "convening-court"];
+/** The cards that existed before lobbies kept track of which cards they know. */
+const FIRST_MOON_CARDS = MOON_CARDS.slice(0, 7);
+/** Convening Court needs two suspects, two advocates and at least one more player. */
+const MIN_COURT_PLAYERS = 5;
+/** Keeps each known Moon card once, in catalogue order. */
+const normalizeMoonPool = (pool: unknown): MoonCard[] => Array.isArray(pool) ? MOON_CARDS.filter(card => pool.includes(card)) : [...MOON_CARDS];
+/** A ghost's message holds one to this many role symbols; a symbol may be repeated. */
+const MAX_GHOST_SYMBOLS = 5;
 const MOON_NAMES: Record<MoonCard, string> = {
   ghost: "Ghost",
   executioner: "Executioner",
@@ -218,23 +266,35 @@ const MOON_NAMES: Record<MoonCard, string> = {
   mistrust: "Mistrust",
   "in-need-of-aid": "In Need of Aid",
   buried: "Buried",
-  "good-manners": "Good Manners"
+  "good-manners": "Good Manners",
+  "guardian-spirit": "Guardian Spirit",
+  "final-sentence": "Final Sentence",
+  "convening-court": "Convening Court"
 };
 const MOON_RULES: Record<MoonCard, string> = {
-  ghost: "Offered only after a death. The ghost of the first player killed visits town and points at one player; the meaning is for the players to interpret.",
-  executioner: "Everyone votes for an executioner; the mayor breaks ties. The chosen executioner alone chooses and carries out a lynching.",
-  "strict-sentence": "If the first lynched player is not a Werewolf, immediately hold a second lynch.",
-  mistrust: "Everyone secretly votes for up to their two closest friends. Any living player who receives no votes is lynched that evening.",
+  ghost: "The ghost of a person of the mayor's choosing sends a cryptic message to the village: a combination of 1 to 5 role symbols.",
+  executioner: "Everyone votes for an executioner; the mayor breaks ties. The chosen executioner alone chooses and carries out the lynching.",
+  "strict-sentence": "If the player lynched this day is not a Werewolf, immediately lynch a second person.",
+  mistrust: "Everyone secretly votes for one or two closest friends. Any living player who receives no votes is lynched.",
   "in-need-of-aid": "The mayor sends one player away for the rest of the day and following night. They cannot vote, use night powers, or be targeted.",
   buried: "From this point onward, the village is not told the identities of dead players.",
-  "good-manners": "Each player gets one uninterrupted speaking turn. The GM records interruptions; an interrupter cannot vote, and the mayor controls their vote."
+  "good-manners": "Each player gets one uninterrupted speaking turn. Before the lynch vote the GM records who interrupted; an interrupter cannot vote, and the mayor controls their lynch vote.",
+  "guardian-spirit": "The mayor picks a ghost among the dead who aids the village. During the coming night, the ghost can tip off the Seer, Little Girl, Old Knight and Guard about whom to choose.",
+  "final-sentence": "If the player lynched this day is not a Werewolf, the mayor dies.",
+  "convening-court": "When two suspects remain in the lynch vote, each chooses an advocate to plead their case. Then everyone except the suspects votes on who is lynched. The mayor breaks ties, even as a suspect."
 };
+/** When a card can be offered or which part of the day it replaces; cards without one show nothing. */
+const MOON_CONDITIONS: Partial<Record<MoonCard, string>> = {
+  ghost: "Offered only if someone is dead.",
+  executioner: "Replaces the lynch vote.",
+  mistrust: "Replaces the lynch vote.",
+  "good-manners": "Replaces the discussion.",
+  "guardian-spirit": "Offered only if someone is dead, and the Seer, Little Girl, Old Knight or Guard is in the pool and not dead.",
+  "convening-court": "Replaces the lynch vote. Offered only with 5 or more players alive."
+};
+const moonCardInfo = (card: MoonCard) => ({ id: card, name: MOON_NAMES[card], rule: MOON_RULES[card], condition: MOON_CONDITIONS[card] });
 const RULES = [
-  "Every player secretly gets a role. The Werewolves try to kill the Villagers; the Villagers try to find and lynch the Werewolves. The Game Master (GM) has no role and runs the game.",
-  "Before the first night, the village elects a mayor, who names the town.",
-  "At night, everyone closes their eyes. The GM wakes the roles one by one, and the Werewolves wake together to agree on a player to kill.",
-  "During the day, the GM reveals who died. The village discusses who to suspect, then votes: starting with the mayor, each voter spares a player, who then spares the next, until one player is left. That player is lynched.",
-  "The Villagers win when no Werewolves are left; the Werewolves win when no Villagers are left. Lovers and the Fool can win in their own way."
+  "Every player secretly gets a role. Most roles have a special power, but they are also either a werewolf (red), a villager (yellow), or neutral (grey). You don't know from other players what role they are. The werewolves kill a villager each night, and they win if all villagers are dead. The villagers vote to lynch a player each day, and they win if all werewolves are dead."
 ];
 
 const randomInt = (max: number) => {
@@ -243,6 +303,10 @@ const randomInt = (max: number) => {
   do crypto.getRandomValues(buffer); while (buffer[0] >= limit);
   return buffer[0] % max;
 };
+
+const BIG_BAD_WOLF_PROMPT = "The Big Bad Wolf may reveal their role and kill a player!";
+const DAWN_PROMPT = "It's dawn! Wake the players up.";
+const NIGHT_DEATHS_PROMPT = "Get ready to reveal player deaths at random.";
 
 function shuffle<T>(values: T[]): T[] {
   for (let i = values.length - 1; i > 0; i--) {
@@ -258,6 +322,8 @@ const aliveSeats = (state: WerewolvesState) => Object.values(state.seats).filter
 const seat = (state: WerewolvesState, id: unknown) => typeof id === "string" ? state.seats[id] : undefined;
 const roleOf = (state: WerewolvesState, id: string) => state.seats[id]?.role;
 const isAlive = (state: WerewolvesState, id: unknown) => !!seat(state, id)?.alive && !retiredFool(state, id);
+/** Dead, as opposed to a victorious Fool who is merely out of play. */
+const isDead = (state: WerewolvesState, id: unknown) => seat(state, id)?.alive === false && !retiredFool(state, id);
 const isAbsent = (state: WerewolvesState, id: string) => {
   if (state.absentId !== id) return false;
   if (state.absentThroughNight >= state.day) return true;
@@ -284,6 +350,12 @@ function factionOf(state: WerewolvesState, id: string): Faction {
   if (role === "wolfchild") return isWolfAligned(state, id) ? "werewolf" : "villager";
   return role ? ROLE_INFO[role].faction : "neutral";
 }
+
+/** Causes of death that give away the role or team of the player who died. */
+const REVEALING_CAUSES = ["Old Knight's Last Stand", "Old Knight's Revenge"];
+/** The cause as the village may know it: one that gives away a secret role stays vague. */
+const publicDeathCause = (state: WerewolvesState, userId: string, reason: string, roleHidden: boolean) =>
+  roleHidden && REVEALING_CAUSES.includes(reason) ? "killed during the night" : deathCause(state, userId, reason);
 
 function deathCause(state: WerewolvesState, userId: string, reason: string) {
   const partnerId = reason === "heartbreak" && state.lovers?.includes(userId)
@@ -365,11 +437,13 @@ function startNight(state: WerewolvesState) {
     if (packRole) night.push(pretendRoleStep(state, packRole, "Pretend to wake the Werewolves and let them choose a target.", "night"));
   }
   if (!state.throatcutterUsed) pushRoleStep(state, night, "throatcutter", "silence-target", "The Throatcutter may silence one player for the next day or pass.", "night", { optional: true });
+  if (state.firstNight) pushRoleStep(state, night, "defiler", "defiler-mark", "The Defiler points at two other players. All three of them become smelly.", "night");
   if (state.potionAvailable || state.poisonAvailable) {
     pushRoleStep(state, night, "alchemist", "alchemist-actions", "The Alchemist may use either or both remaining potions, then confirm.", "night");
   }
   pushRoleStep(state, night, "little-girl", "little-girl-check", "The Little Girl chooses a player. Report whether they visited anyone tonight.", "night");
-  night.push(step(state, "day", "night-deaths", "At dawn, wake everyone up, and reveal these deaths in a random order.", "gm"));
+  night.push(step(state, "day", "dawn", DAWN_PROMPT, "gm"));
+  night.push(step(state, "day", "night-deaths", NIGHT_DEATHS_PROMPT, "gm"));
   for (const pending of night) if (pending.kind === "night-deaths") pending.phase = "day";
   state.steps = night;
 }
@@ -437,9 +511,36 @@ function dawnBearmanStep(state: WerewolvesState): Step | null {
   return null;
 }
 
+/** Seat order, so the list does not give away who the Defiler is. */
+function smellyNames(state: WerewolvesState) {
+  const names = Object.values(state.seats).filter(player => state.smellyIds.includes(player.id))
+    .sort((a, b) => a.order - b.order).map(player => player.username);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join("");
+}
+
+/** How many players the Defiler must point at: two, or everyone else in a tiny village. */
+const defilerMarkCount = (state: WerewolvesState, actorId?: string) =>
+  Math.min(2, aliveSeats(state).filter(player => player.id !== actorId && !isAbsent(state, player.id)).length);
+
+/** Whether the choice so far is fine but still misses a player; it can be saved, not confirmed. */
+function incompleteDefilerMark(state: WerewolvesState, current: Step, value: ActionValue) {
+  if (current.kind !== "defiler-mark" || !Array.isArray(value.targetIds)) return false;
+  const ids = value.targetIds;
+  return ids.length < defilerMarkCount(state, current.actorId)
+    && ids.every(id => id !== current.actorId && isAlive(state, id) && !isAbsent(state, String(id)));
+}
+
 function bearmanReport(state: WerewolvesState) {
   const bearmanId = roleHolderId(state, "bearman");
-  const neighbors = bearmanId ? ([-1, 1] as const).map(direction => circularNeighbor(state, bearmanId, direction)) : [];
+  // The bear reacts after the night's deaths, so tonight's victims no longer count as neighbours.
+  const dying = new Set(state.steps.some(item => item.kind === "night-deaths")
+    ? nightDeathOutcome(state).deaths.map(death => death.id)
+    : []);
+  const living = aliveSeats(state).filter(player => player.id === bearmanId || !dying.has(player.id));
+  const index = bearmanId ? living.findIndex(player => player.id === bearmanId) : -1;
+  const neighbors = index >= 0 && living.length > 1
+    ? ([-1, 1] as const).map(direction => living[(index + direction + living.length) % living.length])
+    : [];
   const wolfIds = neighbors.flatMap(player => player && isWolfAligned(state, player.id) && player.role !== "cloaked-wolf" ? [player.id] : []);
   const reasons = neighbors.map((player, index) => {
     const side = index === 0 ? "Left" : "Right";
@@ -461,7 +562,8 @@ function ensureThroatcutterReveal(state: WerewolvesState) {
     || state.steps.some(item => item.kind === "throatcutter-result")) return;
   const targetId = state.silencedId;
   const cutterId = state.actions.silence.cutterId;
-  const dawn = state.steps.findIndex(item => item.kind === "night-deaths");
+  const dawnStep = state.steps.findIndex(item => item.kind === "dawn");
+  const dawn = dawnStep >= 0 ? dawnStep : state.steps.findIndex(item => item.kind === "night-deaths");
   const resultStep = step(
     state,
     dawn >= 0 ? "night" : "day",
@@ -519,11 +621,14 @@ function roleResult(state: WerewolvesState, step: Step, value: ActionValue) {
     }
     case "little-girl-check": {
       const names = (ids: string[]) => [...new Set(ids)].filter(id => !!state.seats[id]);
-      const visits = state.nightVisits ?? [];
+      // The Cloaked Wolf's visits are hidden from her, both leaving and arriving.
+      const visits = (state.nightVisits ?? []).filter(visit => state.seats[visit.from]?.role !== "cloaked-wolf");
+      // She sees only one visitor, picked at random, even when several players visited.
+      const visitors = names(visits.filter(visit => visit.to === targetId).map(visit => visit.from));
       const revealed = {
         targetId,
         wentToIds: names(visits.filter(visit => visit.from === targetId).map(visit => visit.to)),
-        visitedByIds: names(visits.filter(visit => visit.to === targetId).map(visit => visit.from))
+        visitedByIds: visitors.length ? [visitors[randomInt(visitors.length)]] : []
       };
       state.privateResults[actorId][step.kind] = revealed;
       return revealed;
@@ -531,8 +636,35 @@ function roleResult(state: WerewolvesState, step: Step, value: ActionValue) {
   }
 }
 
+/** The night choices a Guardian Spirit can give a tip for, with the role that makes them. */
+const SPIRIT_STEPS: Record<string, RoleId> = {
+  "old-knight-target": "old-knight",
+  "guard-check": "guard",
+  "seer-check": "seer",
+  "little-girl-check": "little-girl"
+};
+
+/** The choice the Guardian Spirit can give a tip for right now: the same options the role itself has. */
+function spiritTurn(state: WerewolvesState) {
+  const current = getStep(state);
+  const spirit = state.guardianSpirit;
+  if (state.phase !== "playing" || !spirit || !current?.actorId || current.phase !== "night" || !SPIRIT_STEPS[current.kind]) return null;
+  const actorId = current.actorId;
+  return {
+    stepId: current.id,
+    role: SPIRIT_STEPS[current.kind],
+    optionIds: aliveSeats(state).filter(player => !validateValue(state, current, { targetId: player.id }, actorId)).map(player => player.id),
+    targetId: spirit.tip?.stepId === current.id ? spirit.tip.targetId : null
+  };
+}
+
 function moonEligibility(state: WerewolvesState): MoonCard[] {
-  return state.moonDeck.filter(card => card !== "ghost" || state.deaths.length > 0);
+  const someoneDead = state.deaths.some(death => isDead(state, death.userId));
+  // A role that is in the pool but was not dealt counts too, so that the offer does not give that away.
+  const someoneToTip = !state.villagerAbilitiesLost
+    && Object.values(SPIRIT_STEPS).some(role => state.settings.rolePool.includes(role) && (roleAlive(state, role) || undraftedRole(state, role)));
+  return state.moonDeck.filter(card => card === "ghost" ? someoneDead : card === "guardian-spirit" ? someoneDead && someoneToTip
+    : card === "convening-court" ? aliveSeats(state).length >= MIN_COURT_PLAYERS : true);
 }
 
 function currentWolfSubmissions(state: WerewolvesState, step: Step) {
@@ -547,7 +679,7 @@ function requireRecord(value: unknown): ActionValue | null {
 }
 
 function validateDraft(value: ActionValue): string | null {
-  const booleanFields = new Set(["candidate", "usePotion", "usePoison", "pass", "skip", "reveal", "acknowledged", "abstain"]);
+  const booleanFields = new Set(["candidate", "usePotion", "usePoison", "pass", "skip", "reveal", "acknowledged", "abstain", "kill"]);
   const stringFields = new Set(["targetId", "saveTarget", "poisonTarget", "card", "name", "userId"]);
   for (const [key, field] of Object.entries(value)) {
     if (booleanFields.has(key)) {
@@ -556,6 +688,8 @@ function validateDraft(value: ActionValue): string | null {
       if (typeof field !== "string" || field.length > (key === "name" ? 60 : 128)) return "Choice text is invalid or too long.";
     } else if (key === "targetIds") {
       if (!Array.isArray(field) || field.length > 2 || field.some(id => typeof id !== "string" || id.length > 128)) return "Player selections are invalid.";
+    } else if (key === "symbols") {
+      if (!Array.isArray(field) || field.length > MAX_GHOST_SYMBOLS || field.some(role => !ROLE_IDS.includes(role))) return "The message symbols are invalid.";
     } else {
       return "The choice contains an unsupported field.";
     }
@@ -608,6 +742,24 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
       if (!Array.isArray(ids) || ids.length !== 2 || ids[0] === ids[1] || !ids.every(id => isAlive(state, id) && !isAbsent(state, String(id)))) return "Choose two distinct living players.";
       break;
     }
+    case "defiler-mark": {
+      const ids = Array.isArray(value.targetIds) ? value.targetIds : [];
+      const count = defilerMarkCount(state, step.actorId);
+      if (ids.length !== count || new Set(ids).size !== ids.length
+        || !ids.every(id => id !== step.actorId && isAlive(state, id) && !isAbsent(state, String(id)))) return `The Defiler must point at ${count} other living player${count === 1 ? "" : "s"}.`;
+      break;
+    }
+    case "ghost-choice":
+    case "spirit-choice":
+      if (!isDead(state, targetId)) return "Choose a dead player as the ghost.";
+      break;
+    case "ghost-message": {
+      const symbols = value.symbols;
+      if (!Array.isArray(symbols) || symbols.length < 1 || symbols.length > MAX_GHOST_SYMBOLS || !symbols.every(role => ROLE_IDS.includes(role))) {
+        return `The ghost's message must be 1 to ${MAX_GHOST_SYMBOLS} role symbols.`;
+      }
+      break;
+    }
     case "wolfchild-target":
     case "old-knight-target":
     case "guard-check":
@@ -615,14 +767,13 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
     case "sniffer-check":
     case "little-girl-check":
     case "silence-target":
-    case "ghost-choice":
     case "aid-target":
     case "hunter-shot":
     case "executioner-lynch":
     case "lynch-spare":
       if (value.pass === true && (step.kind === "hunter-shot" || step.kind === "silence-target")) break;
       {
-        const error = hasTarget(["old-knight-target", "guard-check", "seer-check", "little-girl-check", "hunter-shot", "lynch-spare"].includes(step.kind));
+        const error = hasTarget(["wolfchild-target", "old-knight-target", "guard-check", "seer-check", "little-girl-check", "hunter-shot", "lynch-spare"].includes(step.kind));
         if (error) return error;
       }
       if (step.kind === "silence-target" && targetId && factionOf(state, targetId) !== "villager") return "The Throatcutter can only target Villager-aligned players.";
@@ -632,6 +783,7 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
         if (!remaining.includes(targetId ?? "") || targetId === step.voterId) return "Choose another player still in the lynch vote.";
       }
       if (step.kind === "old-knight-target" && targetId === step.actorId) return "The Old Knight cannot protect themself.";
+      if (step.kind === "aid-target" && targetId && targetId === state.mayorId) return "The mayor cannot send themselves away.";
       if (step.kind === "seer-check" && targetId === step.actorId) return "The Seer must view another player.";
       if (step.kind === "hunter-shot" && targetId === step.actorId) return "The Hunter must shoot another player.";
       if (step.kind === "lynch-spare" && step.voterId !== actorId && !state.interruptedIds.includes(step.voterId ?? "")) return "Only the player whose turn it is may choose.";
@@ -655,11 +807,13 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
       break;
     }
     case "big-bad-wolf":
-      if (value.pass === true) break;
+      if (value.pass === true || value.kill === true) break;
+      // Games started before the Pass/KILL choice stored the target on this step.
       if (typeof value.targetId === "string") return hasTarget();
       if (Object.keys(value).length === 0) break;
-      return "Choose a living player or pass.";
-      break;
+      return "Choose Pass or KILL.";
+    case "big-bad-wolf-kill":
+      return hasTarget(true);
     case "skip-vote":
       if (typeof value.skip !== "boolean") return "Vote yes or no on skipping the lynch.";
       break;
@@ -675,20 +829,29 @@ function validateValue(state: WerewolvesState, step: Step, value: ActionValue, a
     case "executioner-tie":
       if (!Array.isArray(step.data?.candidates) || !step.data.candidates.includes(value.targetId)) return "Choose one of the tied executioner candidates.";
       break;
+    case "court-advocate":
+      if (!Array.isArray(step.data?.candidates) || !step.data.candidates.includes(targetId)) return "Choose an advocate who is not a suspect and does not represent the other suspect.";
+      return hasTarget();
+    case "court-vote":
+    case "court-tie":
+      if (!Array.isArray(step.data?.candidates) || !step.data.candidates.includes(targetId)) return "Choose one of the two suspects.";
+      break;
     case "mistrust-vote":
       {
         const available = aliveVoters(state).filter(player => player.id !== actorId);
-        const expected = Math.min(2, available.length);
-        if (!Array.isArray(value.targetIds) || value.targetIds.length !== expected || new Set(value.targetIds).size !== expected
-          || !value.targetIds.every(id => available.some(player => player.id === id))) return `Choose ${expected} distinct living player(s) other than yourself.`;
+        const ids = Array.isArray(value.targetIds) ? value.targetIds : [];
+        if (ids.length < 1 || ids.length > 2 || new Set(ids).size !== ids.length
+          || !ids.every(id => available.some(player => player.id === id))) return "Choose one or two living players other than yourself.";
       }
       break;
     case "judge-intervention":
       if (typeof value.reveal !== "boolean") return "Choose whether to reveal your Judge role.";
       break;
-    case "good-manners-violation":
-      if (!isAlive(state, value.userId)) return "Choose a living player.";
+    case "good-manners-violation": {
+      const ids = Array.isArray(value.targetIds) ? value.targetIds : typeof value.userId === "string" ? [value.userId] : [];
+      if (new Set(ids).size !== ids.length || !ids.every(id => isAlive(state, id))) return "Choose living players who interrupted, or nobody.";
       break;
+    }
     case "lynch-result":
       if (!isAlive(state, targetId)) return "The lynch target is no longer alive.";
       break;
@@ -707,11 +870,15 @@ function actorsForStep(state: WerewolvesState, current: Step): string[] {
     case "wolves":
       return aliveSeats(state).filter(player => isWolfAligned(state, player.id) && !isAbsent(state, player.id)).map(player => player.id);
     case "living":
-      return aliveVoters(state).map(player => player.id);
+      // Under Good Manners, interrupters lose their vote in group votes.
+      return aliveVoters(state).filter(player => !state.interruptedIds.includes(player.id)
+        // The suspects do not vote on their own case.
+        && !(current.kind === "court-vote" && state.court?.suspects.includes(player.id))).map(player => player.id);
     case "mayor":
       return state.mayorId && isAlive(state, state.mayorId) && !isAbsent(state, state.mayorId) ? [state.mayorId] : [];
     case "hunter":
     case "judge":
+    case "ghost":
       return current.actorId ? [current.actorId] : [];
     case "voter":
       return current.voterId ? [current.voterId] : [];
@@ -721,6 +888,11 @@ function actorsForStep(state: WerewolvesState, current: Step): string[] {
       return [];
   }
 }
+
+/** Deselecting everything in a multiple choice means that no choice has been made yet. */
+const isEmptyChoice = (current: Step, value: ActionValue) =>
+  (current.kind === "mistrust-vote" && Array.isArray(value.targetIds) && value.targetIds.length === 0)
+  || (current.kind === "ghost-message" && Array.isArray(value.symbols) && value.symbols.length === 0);
 
 function submissionsForStep(state: WerewolvesState, current: Step): Record<string, ActionValue> {
   const submissions = state.submissions[current.id] ?? {};
@@ -738,12 +910,19 @@ function submissionsForStep(state: WerewolvesState, current: Step): Record<strin
 function activeRoleActionsAllowed(state: WerewolvesState, actorId: string, current: Step) {
   if (current.kind === "throatcutter-result") return current.actorId === actorId && isAlive(state, actorId);
   if (current.kind === "feeling-watched") return current.actorId === actorId && isAlive(state, actorId);
-  if (current.actorMode === "hunter") return current.actorId === actorId;
+  if (current.actorMode === "hunter" || current.actorMode === "ghost") return current.actorId === actorId;
   if (current.kind === "lovers-meet") return actorsForStep(state, current).includes(actorId);
   if (!isAlive(state, actorId) || isAbsent(state, actorId)) return false;
+  // Under Good Manners, the mayor makes an interrupter's lynch choice for them.
+  if (current.actorMode === "voter" && current.voterId && state.interruptedIds.includes(current.voterId)) return actorId === state.mayorId;
   if (current.actorMode === "wolves") return isWolfAligned(state, actorId);
   if (current.actorMode === "role") return current.actorId === actorId && roleOf(state, actorId) === current.role;
   return actorsForStep(state, current).includes(actorId);
+}
+
+/** Whether today's Strict Sentence second lynch has already been called. */
+function strictSecondLynch(state: WerewolvesState) {
+  return (state.actions.strictSecondLynch as { day?: number } | undefined)?.day === state.day;
 }
 
 function beginLynch(state: WerewolvesState) {
@@ -769,8 +948,37 @@ function beginLynch(state: WerewolvesState) {
   }));
 }
 
+/** The next suspect without an advocate chooses one; after that the advocates plead. */
+function courtStep(state: WerewolvesState): Step {
+  const court = state.court!;
+  const name = (id: string) => state.seats[id]?.username ?? "A player";
+  const suspect = court.suspects.find(id => !court.advocates[id]);
+  if (suspect) return step(state, "day", "court-advocate", `${name(suspect)} is a suspect and chooses an advocate to represent them in court.`, "voter", {
+    required: true,
+    voterId: suspect,
+    data: { candidates: aliveVoters(state).map(player => player.id).filter(id => !court.suspects.includes(id) && !Object.values(court.advocates).includes(id)) }
+  });
+  return step(state, "day", "court-plea", `Give each advocate a moment to plead their client's case: ${court.suspects.map(id => `${name(court.advocates[id])} for ${name(id)}`).join(", then ")}.`, "gm");
+}
+
+function queueLynchResult(state: WerewolvesState, targetId: string, prompt: string) {
+  state.steps.unshift(step(state, "day", "lynch-result", prompt, "gm", { required: true, targetId, data: { targetId } }));
+}
+
+/** Final Sentence: the mayor dies after a lynched player who is not a Werewolf, unless that player was the mayor. */
+function finalSentenceSteps(state: WerewolvesState, victimId: string): Step[] {
+  if (state.currentMoon !== "final-sentence" || isWolfAligned(state, victimId) || !state.mayorId || state.mayorId === victimId) return [];
+  return [step(state, "day", "final-sentence", `Final Sentence: ${state.seats[victimId]?.username ?? "The lynched player"} was not a Werewolf, so the mayor, ${state.seats[state.mayorId]?.username ?? "unknown"}, dies.`, "gm", { targetId: state.mayorId })];
+}
+
 function appendNextLynchStep(state: WerewolvesState, previousSparedId: string) {
   const remaining = state.lynchRemaining;
+  if (state.currentMoon === "convening-court" && remaining.length === 2) {
+    state.court = { suspects: [...remaining], advocates: {} };
+    addEvent(state, `${remaining.map(id => state.seats[id]?.username ?? "A player").join(" and ")} are the suspects in court.`);
+    state.steps.unshift(courtStep(state));
+    return;
+  }
   if (remaining.length <= 1) {
     const targetId = remaining[0] ?? null;
     state.steps.unshift(step(state, "day", "lynch-result", "The last player is selected for lynching.", "gm", {
@@ -801,6 +1009,14 @@ function queueDeathEntries(state: WerewolvesState, entries: { id: string; reason
   state.steps.unshift(...fresh.map(entry => step(state, "day", "death-reveal",
     `${state.seats[entry.id]?.username ?? "A player"} is to be revealed as killed (${entry.reason}).`,
     "gm", { targetId: entry.id, data: { reason: entry.reason } })));
+}
+
+/** Queue the Big Bad Wolf's victim for an immediate reveal, followed by a win check. */
+function queueBigBadKill(state: WerewolvesState, targetId: string | null) {
+  if (!targetId) return;
+  queueDeaths(state, [targetId], "Big Bad Wolf");
+  const deathSteps = state.steps.filter(item => item.kind === "death-reveal").length;
+  state.steps.splice(deathSteps, 0, step(state, "day", "day-check-after-big-bad", "Check whether the Big Bad Wolf's kill ends the game.", "gm"));
 }
 
 function hasPendingDeathAction(state: WerewolvesState) {
@@ -845,7 +1061,14 @@ function replayHistory(state: WerewolvesState, historyStepId: string, value: Act
   state.stepHistory = replayed;
   for (let i = index; i < entries.length; i++) {
     const entry = entries[i];
-    const stepIndex = state.steps.findIndex(step => step.id === entry.step.id);
+    let stepIndex = state.steps.findIndex(step => step.id === entry.step.id);
+    if (stepIndex < 0 && ["ghost-choice", "ghost-message", "spirit-choice", "court-advocate", "court-plea", "court-vote", "court-tie", "final-sentence"].includes(entry.step.kind)) {
+      // Replaying an earlier choice queues these steps anew. The old choice only still counts for the same
+      // ghost; otherwise the new step stays pending, or there is none because another Moon card was chosen.
+      stepIndex = state.steps.findIndex(step => step.kind === entry.step.kind && step.actorId === entry.step.actorId
+        && step.voterId === entry.step.voterId && step.targetId === entry.step.targetId);
+      if (stepIndex < 0) continue;
+    }
     const current = stepIndex >= 0 ? state.steps[stepIndex] : structuredClone(entry.step);
     if (stepIndex >= 0) state.steps.splice(stepIndex, 1);
     const saved = i === index ? {} : structuredClone(entry.submissions);
@@ -910,11 +1133,14 @@ function lynchOutcome(state: WerewolvesState, targetId: string | null) {
   const role = target.role;
   const judgeId = roleAlive(state, "judge") ? roleHolderId(state, "judge") : null;
   const following: string[] = [];
+  const sentence = isWolfAligned(state, targetId) ? []
+    : state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === null ? ["Hold a second lynch"]
+    : state.currentMoon === "final-sentence" && state.mayorId !== targetId ? ["The mayor dies (Final Sentence)"] : [];
   if (role === "fool") {
     following.push("Reveal Jester as the Fool");
     following.push("Announce the Fool's individual victory");
     if (state.mayorId === targetId) following.push("Choose a successor mayor");
-    if (state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false) following.push("Hold a second lynch");
+    following.push(...sentence);
     following.push("Check faction win conditions");
   } else {
     if (judgeId && !state.judgeUsed) {
@@ -925,7 +1151,7 @@ function lynchOutcome(state: WerewolvesState, targetId: string | null) {
     if (role === "hunter") following.push("Trigger the Hunter's death shot");
     if (state.lovers?.includes(targetId)) following.push("Trigger lover heartbreak");
     if (role === "elder") following.push("Apply Elder ability loss");
-    if (state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false) following.push("Hold a second lynch");
+    following.push(...sentence);
     following.push("Check faction win conditions");
   }
   return {
@@ -1248,6 +1474,23 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       savePrivateAction(state, current, action);
       break;
     }
+    case "defiler-mark":
+      state.smellyIds = [current.actorId, ...(Array.isArray(chosen.targetIds) ? chosen.targetIds : [])].filter((id): id is string => typeof id === "string");
+      savePrivateAction(state, current, chosen);
+      break;
+    case "smelly-reveal":
+      state.smellyRevealed = true;
+      addEvent(state, `${smellyNames(state)} ${state.smellyIds.length === 1 ? "is" : "are"} smelly!`);
+      break;
+    case "dawn": {
+      // The Bearman reports, then the smell is noticed, before the night's deaths are revealed.
+      if (state.smellyIds.length && !state.smellyRevealed) {
+        state.steps.unshift(step(state, "day", "smelly-reveal", `Announce the smelly players: ${smellyNames(state)}. Do not say who the Defiler is.`, "gm"));
+      }
+      const bearmanStep = dawnBearmanStep(state);
+      if (bearmanStep) state.steps.unshift(bearmanStep);
+      break;
+    }
     case "night-deaths": {
       const outcome = nightDeathOutcome(state);
       const summary = [...outcome.summary, ...outcome.notes];
@@ -1262,27 +1505,34 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
         : "No deaths will be revealed this morning.");
       state.actions.nightResolutionSummary = { events: summary };
       queueDeathEntries(state, resolvedDeaths);
-      const bearmanStep = dawnBearmanStep(state);
-      if (bearmanStep) state.steps.unshift(bearmanStep);
       if (state.absentId && state.absentThroughNight < state.day) state.absentId = null;
       state.steps.push(...daySteps(state));
       break;
     }
-    case "big-bad-wolf":
-      if (chosen.pass === true || typeof chosen.targetId !== "string") break;
+    case "big-bad-wolf": {
+      const legacyTarget = typeof chosen.targetId === "string";
+      if (chosen.kill !== true && !legacyTarget) break;
       state.bigBadUsed = true;
       if (current.actorId && state.seats[current.actorId]) state.seats[current.actorId].publiclyRevealed = true;
       state.actions[current.kind] = { ...chosen, userId: current.actorId };
       savePrivateAction(state, current, chosen);
-      addEvent(state, "The Big Bad Wolf reveals their role.");
-      queueDeaths(state, targetId ? [targetId] : [], "Big Bad Wolf");
-      if (targetId) {
-        const deathSteps = state.steps.filter(item => item.kind === "death-reveal").length;
-        state.steps.splice(deathSteps, 0, step(state, "day", "day-check-after-big-bad", "Check whether the Big Bad Wolf's kill ends the game.", "gm"));
+      addEvent(state, `${state.seats[current.actorId ?? ""]?.username ?? "A player"} reveals themselves as the Big Bad Wolf!`);
+      if (!legacyTarget) {
+        state.steps.unshift(step(state, "day", "big-bad-wolf-kill", "The Big Bad Wolf, now revealed to everyone, chooses a player to kill.", "role", {
+          role: "big-bad-wolf", actorId: current.actorId, required: true
+        }));
+        break;
       }
+      queueBigBadKill(state, targetId);
+      break;
+    }
+    case "big-bad-wolf-kill":
+      state.actions[current.kind] = { ...chosen, userId: current.actorId };
+      savePrivateAction(state, current, chosen);
+      queueBigBadKill(state, targetId);
       break;
     case "skip-vote": {
-      const allSkip = Object.values(submissions).length > 0 && aliveVoters(state).every(player => submissions[player.id]?.skip === true);
+      const allSkip = Object.values(submissions).length > 0 && actorsForStep(state, current).every(id => submissions[id]?.skip === true);
       state.actions[current.kind] = { allSkip };
       if (allSkip) {
         addEvent(state, "Every living player votes to skip the lynch.");
@@ -1306,26 +1556,64 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       addEvent(state, `The mayor chooses the Moon card ${MOON_NAMES[card]}.`);
       if (card === "buried") state.buried = true;
       if (card === "good-manners") state.goodManners = true;
-      if (card === "ghost") state.steps.unshift(step(state, "day", "ghost-choice", "The first player's ghost points at one player. The GM records the choice.", "gm", { required: true }));
-      if (card === "executioner") state.steps.unshift(step(state, "day", "executioner-vote", "Each living player votes to choose the executioner.", "living", { required: true }));
-      if (card === "mistrust") state.steps.unshift(step(state, "day", "mistrust-vote", "Each player secretly votes for their two closest friends.", "living", { required: true }));
+      if (card === "ghost") state.steps.unshift(step(state, "day", "ghost-choice", "The mayor chooses which dead player's ghost sends a message to the village.", "mayor", { required: true }));
+      if (card === "guardian-spirit") state.steps.unshift(step(state, "day", "spirit-choice", "The mayor chooses which dead player aids the village as Guardian Spirit.", "mayor", { required: true }));
+      // These cards replace the lynch vote; they start when the lynch would.
+      if (card === "executioner" || card === "mistrust" || card === "convening-court") {
+        state.executionerId = null;
+        const lynch = state.steps.find(item => item.kind === "lynch-start");
+        if (lynch) lynch.prompt = card === "executioner"
+          ? "Begin the Executioner lynch: everyone votes for an executioner, who then chooses whom to lynch."
+          : card === "convening-court"
+          ? "Begin the lynch vote. When two suspects remain, the Convening Court decides between them."
+          : "Begin the Mistrust vote: everyone secretly chooses one or two closest friends; players with no votes are lynched.";
+      }
+      if (card === "good-manners") {
+        // The speaking round takes the place of the open discussion.
+        const discussion = state.steps.find(item => item.kind === "discussion");
+        if (discussion) discussion.prompt = "Good Manners: instead of an open discussion, give each player one uninterrupted turn to speak. Remember who interrupts.";
+        const beforeVote = state.steps.findIndex(item => item.kind === "skip-vote" || item.kind === "lynch-start");
+        const record = step(state, "day", "good-manners-violation", "Good Manners: record every player who interrupted today. They cannot vote, and the mayor controls their lynch vote.", "gm");
+        state.steps.splice(beforeVote < 0 ? state.steps.length : beforeVote, 0, record);
+      }
       if (card === "in-need-of-aid") state.steps.unshift(step(state, "day", "aid-target", "The mayor chooses a player to leave for the rest of today and the following night.", "mayor", { required: true }));
-      if (card === "strict-sentence" || card === "buried" || card === "good-manners") {
+      if (card === "strict-sentence" || card === "final-sentence" || card === "buried" || card === "good-manners") {
         state.steps.unshift(step(state, "day", "moon-applied", `Apply ${MOON_NAMES[card]}.`, "gm"));
       }
       break;
     }
-    case "ghost-choice":
-      state.actions[current.kind] = { ...chosen };
-      addEvent(state, `The first player's ghost points at ${state.seats[targetId ?? ""]?.username ?? "a player"}.`);
+    case "ghost-choice": {
+      if (!targetId || !isDead(state, targetId)) return "Choose a dead player as the ghost.";
+      const name = state.seats[targetId].username;
+      addEvent(state, `The mayor calls upon the ghost of ${name}.`);
+      state.steps.unshift(step(state, "day", "ghost-message", `The ghost of ${name} sends a cryptic message to the village: 1 to ${MAX_GHOST_SYMBOLS} role symbols.`, "ghost", { actorId: targetId, required: true }));
+      break;
+    }
+    case "spirit-choice":
+      if (!targetId || !isDead(state, targetId)) return "Choose a dead player as the ghost.";
+      state.guardianSpirit = { ghostId: targetId, tip: null };
+      addEvent(state, `The mayor calls upon ${state.seats[targetId].username} as Guardian Spirit for the coming night.`);
+      break;
+    case "ghost-message":
+      if (!current.actorId || !Array.isArray(chosen.symbols)) return "The ghost must choose a message.";
+      state.ghostMessage = { ghostId: current.actorId, symbols: [...chosen.symbols] as RoleId[] };
+      addEvent(state, `The ghost of ${state.seats[current.actorId]?.username ?? "a player"} sends a message: ${state.ghostMessage.symbols.map(role => ROLE_INFO[role].name).join(" · ")}.`);
       break;
     case "executioner-vote": {
+      if (targetId) {
+        // The GM chose the executioner directly.
+        state.executionerId = targetId;
+        state.steps.unshift(step(state, "day", "executioner-lynch", "The executioner chooses and carries out the lynching.", "executioner", { actorId: targetId, required: true }));
+        break;
+      }
       const counts = new Map<string, number>();
       Object.values(submissions).forEach(vote => {
         if (typeof vote.targetId === "string") counts.set(vote.targetId, (counts.get(vote.targetId) ?? 0) + 1);
       });
       const top = Math.max(0, ...counts.values());
-      const leaders = [...counts].filter(([, count]) => count === top).map(([id]) => id);
+      const voted = [...counts].filter(([, count]) => count === top).map(([id]) => id);
+      // With no votes at all, the mayor may choose any player.
+      const leaders = voted.length ? voted : aliveVoters(state).map(player => player.id);
       if (leaders.length === 1) {
         state.executionerId = leaders[0];
         state.steps.unshift(step(state, "day", "executioner-lynch", "The executioner chooses and carries out the lynching.", "executioner", { actorId: state.executionerId, required: true }));
@@ -1354,9 +1642,7 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       const victims = aliveVoters(state).filter(player => (counts.get(player.id) ?? 0) === 0).map(player => player.id);
       addEvent(state, `${victims.length} player(s) received no Mistrust votes.`);
       state.actions.mistrustPending = { victims: shuffle(victims) };
-      const discussionIndex = state.steps.findIndex(item => item.kind === "discussion");
-      const resolve = step(state, "day", "mistrust-resolve", "At evening, lynch the players who received no Mistrust votes.", "gm");
-      state.steps.splice(discussionIndex < 0 ? 0 : discussionIndex + 1, 0, resolve);
+      state.steps.unshift(step(state, "day", "mistrust-resolve", "Lynch the players who received no Mistrust votes.", "gm"));
       break;
     }
     case "aid-target":
@@ -1364,11 +1650,73 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       state.absentThroughNight = state.day;
       addEvent(state, `${state.seats[targetId ?? ""]?.username ?? "A player"} leaves town for today and the following night.`);
       break;
-    case "good-manners-violation":
-      if (targetId) state.interruptedIds = [...new Set([...state.interruptedIds, targetId])];
+    case "good-manners-violation": {
+      const ids = (Array.isArray(chosen.targetIds) ? chosen.targetIds : typeof chosen.userId === "string" ? [chosen.userId] : [])
+        .filter((id): id is string => typeof id === "string" && isAlive(state, id));
+      state.interruptedIds = [...new Set([...state.interruptedIds, ...ids])];
+      state.actions[current.kind] = { targetIds: ids };
+      const names = ids.map(id => state.seats[id]?.username ?? "A player").join(", ");
+      addEvent(state, ids.length ? `${names} interrupted and lose their vote; the mayor controls their lynch vote.` : "Nobody interrupted.");
       break;
+    }
     case "lynch-start":
+      if (state.currentMoon === "executioner") {
+        // A Judge restart sends the lynch back to the executioner already chosen today.
+        state.steps.unshift(state.executionerId && isAlive(state, state.executionerId)
+          ? step(state, "day", "executioner-lynch", "The executioner chooses and carries out the lynching.", "executioner", { actorId: state.executionerId, required: true })
+          : step(state, "day", "executioner-vote", "Each living player votes to choose the executioner.", "living", { required: true }));
+        break;
+      }
+      if (state.currentMoon === "mistrust") {
+        state.steps.unshift(step(state, "day", "mistrust-vote", "Each player secretly votes for one or two closest friends.", "living", { required: true }));
+        break;
+      }
+      state.court = null;
+      if (state.currentMoon === "convening-court" && aliveSeats(state).length < MIN_COURT_PLAYERS) {
+        state.currentMoon = null;
+        addEvent(state, `The Convening Court is cancelled: fewer than ${MIN_COURT_PLAYERS} players are alive. A normal lynch vote follows.`);
+      }
       beginLynch(state);
+      break;
+    case "court-advocate":
+      if (!state.court || !current.voterId || !targetId) return "The suspect must choose an advocate.";
+      state.court.advocates[current.voterId] = targetId;
+      addEvent(state, `${state.seats[targetId].username} represents ${state.seats[current.voterId].username} in court.`);
+      state.steps.unshift(courtStep(state));
+      break;
+    case "court-plea":
+      if (!state.court) break;
+      state.steps.unshift(step(state, "day", "court-vote", "Everyone except the two suspects votes on which suspect is lynched.", "living", {
+        required: true, data: { candidates: [...state.court.suspects] }
+      }));
+      break;
+    case "court-vote": {
+      if (!state.court) break;
+      const votes = Object.values(submissions).map(vote => vote.targetId);
+      const [first, second] = state.court.suspects.map(id => ({ id, name: state.seats[id]?.username ?? "A player", count: votes.filter(vote => vote === id).length }));
+      const tally = `${first.name} ${first.count}, ${second.name} ${second.count}`;
+      if (!targetId && first.count === second.count) {
+        addEvent(state, `The court is tied (${tally}); the mayor decides.`);
+        state.steps.unshift(step(state, "day", "court-tie", "The court is tied. The mayor decides which suspect is lynched.", "mayor", {
+          required: true, data: { candidates: [...state.court.suspects] }
+        }));
+        break;
+      }
+      const convicted = targetId ?? (first.count > second.count ? first.id : second.id);
+      addEvent(state, `The court convicts ${state.seats[convicted]?.username ?? "a suspect"}${targetId ? "" : ` (${tally})`}.`);
+      queueLynchResult(state, convicted, "The court has convicted a suspect, who is selected for lynching.");
+      break;
+    }
+    case "court-tie":
+      if (!targetId) return "The mayor must choose a suspect.";
+      addEvent(state, `The mayor breaks the tie: the court convicts ${state.seats[targetId].username}.`);
+      queueLynchResult(state, targetId, "The mayor has convicted a suspect, who is selected for lynching.");
+      break;
+    case "final-sentence":
+      if (current.targetId) {
+        addEvent(state, "Final Sentence: the lynched player was not a Werewolf, so the mayor dies.");
+        queueDeaths(state, [current.targetId], "Final Sentence");
+      }
       break;
     case "lynch-spare":
       if (targetId) {
@@ -1386,9 +1734,10 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
           step(state, "day", "fool-win", `Tell everyone that ${fool.username}, the Fool, has won individually and is now out of play.${state.mayorId === fool.id ? " The Fool must choose a new mayor before continuing." : ""}`, state.mayorId === fool.id ? "role" : "gm", {
             actorId: fool.id, role: "fool", required: state.mayorId === fool.id
           }),
-          ...(state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false
-          ? [step(state, "day", "strict-sentence-check", "Strict Sentence requires an immediate second lynch because the first selected player was not a Werewolf.", "gm")]
-          : []), step(state, "day", "day-check-after-lynch", "Check whether either faction has won.", "gm"));
+          ...(state.currentMoon === "strict-sentence" && state.strictFirstWasWolf === false && !strictSecondLynch(state)
+          ? [step(state, "day", "day-check-after-first-lynch", "Check whether either faction has won before the second lynch.", "gm"),
+            step(state, "day", "strict-sentence-check", "Strict Sentence requires an immediate second lynch because the first selected player was not a Werewolf.", "gm")]
+          : [...finalSentenceSteps(state, fool.id), step(state, "day", "day-check-after-lynch", "Check whether either faction has won.", "gm")]));
       } else {
         const judgeId = roleAlive(state, "judge") ? roleHolderId(state, "judge") : undefined;
         if (judgeId && !state.judgeUsed) {
@@ -1440,15 +1789,18 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
         const firstLynch = state.strictFirstWasWolf === null;
         const wasWolf = isWolfAligned(state, victim);
         if (firstLynch) state.strictFirstWasWolf = wasWolf;
+        const finalSentence = finalSentenceSteps(state, victim);
         queueDeaths(state, [victim], "lynching");
+        // Strict Sentence: check for a win first, then hold the second lynch.
         state.steps.push(...(firstLynch && state.currentMoon === "strict-sentence" && !wasWolf
-          ? [step(state, "day", "strict-sentence-check", "Strict Sentence requires an immediate second lynch because the first player was not a Werewolf.", "gm")]
-          : []));
-        state.steps.push(step(state, "day", "day-check-after-lynch", "Check whether either faction has won.", "gm"));
+          ? [step(state, "day", "day-check-after-first-lynch", "Check whether either faction has won before the second lynch.", "gm"),
+            step(state, "day", "strict-sentence-check", "Strict Sentence requires an immediate second lynch because the first player was not a Werewolf.", "gm")]
+          : [...finalSentence, step(state, "day", "day-check-after-lynch", "Check whether either faction has won.", "gm")]));
       }
       break;
     }
     case "strict-sentence-check":
+      state.actions.strictSecondLynch = { day: state.day };
       state.steps.unshift(step(state, "day", "lynch-start", "Hold the second lynch under Strict Sentence.", "gm"));
       break;
     case "death-reveal": {
@@ -1461,12 +1813,14 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       const death = { userId: victim.id, reason, order: state.deaths.length, revealedRole: state.buried ? undefined : victim.role, factionAtDeath };
       state.deaths.push(death);
       if (!state.buried) victim.publiclyRevealed = true;
-      addEvent(state, `${victim.username} dies (${deathCause(state, victim.id, reason)})${state.buried ? "." : ` as the ${victim.role ? ROLE_INFO[victim.role].name : "unknown role"}.`}`);
+      addEvent(state, `${victim.username} dies (${publicDeathCause(state, victim.id, reason, state.buried)})${state.buried ? "." : ` as the ${victim.role ? ROLE_INFO[victim.role].name : "unknown role"}.`}`);
       if (victim.id === state.mayorId) state.mayorId = null;
+      // A mayor who already died, for example of heartbreak, cannot die again by the Final Sentence.
+      state.steps = state.steps.filter(item => item.kind !== "final-sentence" || item.targetId !== victim.id);
       if (victim.role === "elder" && reason !== "Werewolves") {
         state.villagerAbilitiesLost = true;
         state.actions.elderAbilityLost = { value: true };
-        addEvent(state, "The Elder dies by another cause; Villager role abilities are lost.");
+        addEvent(state, state.buried ? "Villager role abilities are lost." : "The Elder dies by another cause; Villager role abilities are lost.");
       }
       const nested: Step[] = [];
       if (state.lovers?.includes(victim.id)) {
@@ -1488,11 +1842,13 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
     case "day-check":
     case "day-check-after-lynch":
     case "day-check-after-big-bad":
+    case "day-check-after-first-lynch":
     case "day-check-after-mistrust":
       state.actions.lastWinCheck = getWinCheck(state);
       checkWin(state);
       if (state.phase === "results") break;
-      if (current.kind === "day-check-after-lynch") {
+      if (current.kind === "day-check") drawMoonOffers(state);
+      if (current.kind === "day-check-after-lynch" || current.kind === "day-check-after-mistrust") {
         state.day++;
         state.firstNight = false;
         state.silencedId = null;
@@ -1518,8 +1874,9 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
       const victims = state.actions.mistrustPending?.victims;
       if (Array.isArray(victims)) queueDeaths(state, victims as string[], "Mistrust");
       delete state.actions.mistrustPending;
-      const deathSteps = state.steps.filter(item => item.kind === "death-reveal").length;
-      state.steps.splice(deathSteps, 0, step(state, "day", "day-check-after-mistrust", "Check whether the Mistrust lynches end the game.", "gm"));
+      // Mistrust replaces the lynch, so its check ends the day like the lynch check would.
+      state.steps.splice(state.steps.filter(item => item.kind === "death-reveal").length, 0,
+        step(state, "day", "day-check-after-mistrust", "Check whether the Mistrust lynches end the game.", "gm"));
       break;
     }
     case "day-end":
@@ -1537,29 +1894,51 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
   return null;
 }
 
+/** Draws today's Moon cards. Runs after the night's deaths, so that the Ghost can come for a player who just died. */
+function drawMoonOffers(state: WerewolvesState) {
+  const offer = state.steps.find(item => item.kind === "moon-offer" && item.day === state.day);
+  if (!offer) return;
+  state.moonOffers = shuffle(moonEligibility(state)).slice(0, 2);
+  offer.optional = state.moonOffers.length === 0;
+  offer.required = state.moonOffers.length > 0;
+  // Kept on the step so the GM can still see the offer when editing this choice later.
+  offer.data = { offers: [...state.moonOffers] };
+}
+
 function daySteps(state: WerewolvesState): Step[] {
   state.nightActive = false;
   delete state.actions.bearman;
   const day = state.day;
-  state.moonOffers = state.settings.moonCards ? shuffle(moonEligibility(state)).slice(0, 3) : [];
+  state.moonOffers = [];
+  state.guardianSpirit = null;
   const result = [step(state, "day", "day-check", "Check whether either faction has won and show the GM why play continues.", "gm")];
-  if (state.settings.moonCards) result.push(step(state, "day", "moon-offer", "Offer up to three eligible Moon cards; the mayor chooses one.", "mayor", {
-    optional: state.moonOffers.length === 0,
-    required: state.moonOffers.length > 0
-  }));
+  if (state.settings.moonCards) result.push(step(state, "day", "moon-offer", "Offer up to two eligible Moon cards; the mayor chooses one.", "mayor"));
   result.push(step(state, "day", "discussion", "Let the players discuss. Advance when discussion is no longer productive or time is up.", "gm"));
   if (!state.bigBadUsed) {
-    pushRoleStep(state, result, "big-bad-wolf", "big-bad-wolf", "The Big Bad Wolf may reveal their role and kill a player before voting, or pass.", "day", { required: false, optional: true });
+    pushRoleStep(state, result, "big-bad-wolf", "big-bad-wolf", BIG_BAD_WOLF_PROMPT, "day", { required: false, optional: true });
   }
   if (state.settings.skipLynch) result.push(step(state, "day", "skip-vote", "All living players vote whether to skip lynching. The lynch is skipped only if every living player votes yes.", "living", { required: true }));
   result.push(step(state, "day", "lynch-start", "Begin the lynch vote.", "gm"));
   return result.map(item => ({ ...item, day }));
 }
 
+/** The dawn steps still to come, starting at the current step when it is one of them. */
+function dawnForecast(state: WerewolvesState, currentKind?: string): string[] {
+  const items: [string, string][] = [
+    ["dawn", "Wake everyone up at dawn"],
+    ...(!bearmanDiedDuringNight(state) && bearmanActive(state) ? [["bearman-growl", "Report the Bearman's growl"] as [string, string]]
+      : !bearmanDiedDuringNight(state) && undraftedRole(state, "bearman") ? [["bearman-growl", "Pretend: Bearman's report"] as [string, string]] : []),
+    ...((state.smellyIds.length && !state.smellyRevealed) || (state.steps.some(item => item.kind === "defiler-mark"))
+      ? [["smelly-reveal", "Reveal the smelly players"] as [string, string]] : []),
+    ["night-deaths", "Reveal night deaths"]
+  ];
+  const start = items.findIndex(([kind]) => kind === currentKind);
+  return items.slice(Math.max(0, start)).map(([, label]) => label);
+}
+
 function dayForecast(state: WerewolvesState): string[] {
   return [
     "Check faction win conditions",
-    ...(!bearmanDiedDuringNight(state) && bearmanActive(state) ? ["Report the Bearman's growl"] : !bearmanDiedDuringNight(state) && undraftedRole(state, "bearman") ? ["Pretend: Bearman's report"] : []),
     ...(state.settings.moonCards ? ["Mayor chooses an eligible Moon card"] : []),
     "Discussion",
     ...(!state.bigBadUsed && (roleAlive(state, "big-bad-wolf") || undraftedRole(state, "big-bad-wolf")) ? [undraftedRole(state, "big-bad-wolf") ? "Pretend: Big Bad Wolf may act before voting" : "Big Bad Wolf may act before voting"] : []),
@@ -1578,6 +1957,8 @@ function nightForecast(state: WerewolvesState): string[] {
   if (aliveSeats(state).some(player => isWolfAligned(state, player.id) && !isAbsent(state, player.id))) forecast.push("Werewolves: agree on a target");
   else if (undraftedPackRole(state)) forecast.push("Pretend: Werewolves agree on a target");
   if (aliveRole("throatcutter") && !state.throatcutterUsed) forecast.push("Throatcutter: optional silence");
+  // Only the very first night is still to come while the mayor is being chosen.
+  if (aliveRole("defiler") && state.steps[0]?.phase === "before-first-night") forecast.push("Defiler: mark two smelly players");
   if (aliveRole("alchemist") && (state.potionAvailable || state.poisonAvailable)) forecast.push("Alchemist: optional potion and/or poison");
   if (aliveRole("little-girl")) forecast.push("Little Girl: check whether a player visited", "Little Girl: privately reveal visits and acknowledge");
   return forecast.filter(text => {
@@ -1631,17 +2012,22 @@ function startGame(state: WerewolvesState) {
   state.nightVisits = [];
   state.night = { wolfTarget: null, oldKnightTarget: null, oldKnightVictim: null, alchemistSaveTarget: null, poisonTarget: null, wolfKnightVictim: null };
   state.throatcutterUsed = false;
+  state.smellyIds = [];
+  state.smellyRevealed = false;
+  state.ghostMessage = null;
+  state.guardianSpirit = null;
+  state.court = null;
   state.bigBadUsed = false;
   state.potionAvailable = true;
   state.poisonAvailable = true;
   state.silencedId = null;
   state.absentId = null;
   state.absentThroughNight = 0;
-  state.buried = false;
+  state.buried = state.settings.hideRolesOnDeath;
   state.goodManners = false;
   state.villagerAbilitiesLost = false;
   state.interruptedIds = [];
-  state.moonDeck = shuffle([...MOON_CARDS]);
+  state.moonDeck = shuffle(state.settings.moonPool.filter(card => card !== "buried" || !state.settings.hideRolesOnDeath));
   state.moonOffers = [];
   state.currentMoon = null;
   state.executionerId = null;
@@ -1675,7 +2061,7 @@ export const werewolves: GameModule<WerewolvesState> = {
     seats: {},
     gmId: null,
     gmName: null,
-    settings: { rolePool: [...ROLE_IDS], wolfCount: 3, skipLynch: false, moonCards: false },
+    settings: { rolePool: [...DEFAULT_ROLE_POOL], wolfCount: 3, skipLynch: false, hideRolesOnDeath: false, moonCards: false, moonPool: [...MOON_CARDS] },
     steps: [],
     submissions: {},
     overrides: {},
@@ -1691,6 +2077,12 @@ export const werewolves: GameModule<WerewolvesState> = {
     nightVisits: [],
     night: { wolfTarget: null, oldKnightTarget: null, oldKnightVictim: null, alchemistSaveTarget: null, poisonTarget: null, wolfKnightVictim: null },
     throatcutterUsed: false,
+    smellyIds: [],
+    smellyRevealed: false,
+    ghostMessage: null,
+    guardianSpirit: null,
+    court: null,
+    knownMoonCards: [...MOON_CARDS],
     bigBadUsed: false,
     potionAvailable: true,
     poisonAvailable: true,
@@ -1716,6 +2108,8 @@ export const werewolves: GameModule<WerewolvesState> = {
 
   migrate(state) {
     const fresh = werewolves.create();
+    // Read before the defaults are filled in below.
+    const knownMoonCards = state.knownMoonCards ?? FIRST_MOON_CARDS;
     for (const key of Object.keys(fresh) as (keyof WerewolvesState)[]) {
       if (state[key] === undefined) (state as any)[key] = fresh[key];
     }
@@ -1725,25 +2119,48 @@ export const werewolves: GameModule<WerewolvesState> = {
     }
     if (!Array.isArray(state.steps)) state.steps = [];
     for (const pending of state.steps) {
-      if (pending.kind === "night-deaths") pending.phase = "day";
+      if (pending.kind === "night-deaths") {
+        pending.phase = "day";
+        pending.prompt = NIGHT_DEATHS_PROMPT;
+      }
+      if (pending.kind === "big-bad-wolf") pending.prompt = BIG_BAD_WOLF_PROMPT;
+    }
+    // Older games went from the night straight to night-deaths; add the separate dawn step.
+    const pendingDeaths = state.steps.findIndex(pending => pending.kind === "night-deaths");
+    const dawnDone = pendingDeaths >= 0 && (state.stepHistory ?? [])
+      .some(entry => entry.step.kind === "dawn" && entry.step.day === state.steps[pendingDeaths].day);
+    if (pendingDeaths >= 0 && !dawnDone && !state.steps.slice(0, pendingDeaths).some(pending => pending.kind === "dawn")) {
+      state.steps.splice(pendingDeaths, 0, step(state, "day", "dawn", DAWN_PROMPT, "gm"));
     }
     // Older games only tracked who went out at night, not where; that list is replaced by nightVisits.
     delete (state as { nightVisitors?: unknown }).nightVisitors;
     // Older games nested the whole step history inside each history entry; drop those copies.
     for (const entry of state.stepHistory ?? []) {
-      if (entry.before) delete entry.before.stepHistory;
+      if (entry.before) {
+        delete entry.before.stepHistory;
+        // Replaying a step restores these settings, so older snapshots need the pool too.
+        if (entry.before.settings) entry.before.settings.moonPool = normalizeMoonPool(entry.before.settings.moonPool);
+      }
     }
     if (!state.submissions || typeof state.submissions !== "object") state.submissions = {};
     if (!state.overrides || typeof state.overrides !== "object") state.overrides = {};
     if (!state.actions || typeof state.actions !== "object") state.actions = {};
     if (!state.privateResults || typeof state.privateResults !== "object") state.privateResults = {};
     if (!Array.isArray(state.events)) state.events = [];
-    if (!Array.isArray(state.settings.rolePool)) state.settings.rolePool = [...ROLE_IDS];
-    state.settings.rolePool = [...new Set(state.settings.rolePool.filter((role: RoleId) => ROLE_IDS.includes(role)))];
+    if (!Array.isArray(state.settings.rolePool)) state.settings.rolePool = [...DEFAULT_ROLE_POOL];
+    state.settings.rolePool = normalizeRolePool(state.settings.rolePool);
+    if (!Array.isArray(state.smellyIds)) state.smellyIds = [];
+    state.smellyRevealed ??= false;
+    state.ghostMessage ??= null;
+    state.guardianSpirit ??= null;
     if (!Number.isInteger(state.settings.wolfCount) || state.settings.wolfCount < 0) state.settings.wolfCount = fresh.settings.wolfCount;
     state.settings.wolfCount = Math.min(state.settings.wolfCount, state.settings.rolePool.filter(role => WOLF_ROLES.includes(role)).length);
+    if (typeof state.settings.hideRolesOnDeath !== "boolean") state.settings.hideRolesOnDeath = fresh.settings.hideRolesOnDeath;
     if (typeof state.settings.skipLynch !== "boolean") state.settings.skipLynch = fresh.settings.skipLynch;
     if (typeof state.settings.moonCards !== "boolean") state.settings.moonCards = fresh.settings.moonCards;
+    if (Array.isArray(state.settings.moonPool)) state.settings.moonPool.push(...MOON_CARDS.filter(card => !knownMoonCards.includes(card)));
+    state.knownMoonCards = [...MOON_CARDS];
+    state.settings.moonPool = normalizeMoonPool(state.settings.moonPool);
     if (!state.night || typeof state.night !== "object") state.night = { ...fresh.night };
     for (const key of Object.keys(fresh.night) as (keyof WerewolvesState["night"])[]) {
       if (state.night[key] === undefined) (state.night as any)[key] = fresh.night[key];
@@ -1788,14 +2205,21 @@ export const werewolves: GameModule<WerewolvesState> = {
         const rolePool = message.rolePool;
         const wolfCount = message.wolfCount;
         if (!Array.isArray(rolePool) || rolePool.some(role => typeof role !== "string" || !ROLE_IDS.includes(role as RoleId))) return { error: "Choose only roles from the Werewolves role list." };
-        if (new Set(rolePool).size !== rolePool.length) return { error: "The role pool cannot contain duplicate roles." };
-        if (rolePool.length < Object.keys(state.seats).length) return { error: "The pool must contain at least one distinct role for every village player." };
+        if (normalizeRolePool(rolePool as RoleId[]).length !== rolePool.length) return { error: "Only Villagers and Werewolves can be in the pool more than once." };
+        if (rolePool.length < Object.keys(state.seats).length) return { error: "The pool must contain at least one role for every village player." };
         if (rolePool.length + (state.gmId ? 1 : 0) > werewolves.info.maxPlayers) return { error: "The role pool cannot exceed the 20 participant limit including the GM." };
         if (typeof wolfCount !== "number" || !Number.isInteger(wolfCount) || wolfCount < 0) return { error: "Choose a valid exact Werewolf count." };
         const availableWolves = rolePool.filter(role => WOLF_ROLES.includes(role as RoleId)).length;
         if (wolfCount > availableWolves) return { error: "The Werewolf count cannot exceed the number of Werewolf roles in the pool." };
         if (typeof message.skipLynch !== "boolean" || typeof message.moonCards !== "boolean") return { error: "Set both skip-lynch and Moon-card options." };
-        state.settings = { rolePool: rolePool as RoleId[], wolfCount, skipLynch: message.skipLynch, moonCards: message.moonCards };
+        // A client from before the Moon card pool leaves it out; keep the saved pool then.
+        const hideRolesOnDeath = message.hideRolesOnDeath ?? state.settings.hideRolesOnDeath;
+        if (typeof hideRolesOnDeath !== "boolean") return { error: "Set whether roles are shown on death." };
+        const chosenMoonPool = message.moonPool ?? state.settings.moonPool;
+        const moonPool = Array.isArray(chosenMoonPool) && hideRolesOnDeath ? chosenMoonPool.filter(card => card !== "buried") : chosenMoonPool;
+        if (!Array.isArray(moonPool) || moonPool.some(card => !MOON_CARDS.includes(card))) return { error: "Choose only cards from the Moon card list." };
+        if (message.moonCards && moonPool.length === 0) return { error: "Select at least one Moon card, or turn Moon cards off." };
+        state.settings = { rolePool: rolePool as RoleId[], wolfCount, skipLynch: message.skipLynch, hideRolesOnDeath, moonCards: message.moonCards, moonPool: normalizeMoonPool(moonPool) };
         return "save";
       }
       case "set_gm": {
@@ -1823,7 +2247,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!state.gmId) return { error: "An admin must assign a Game Master before the game can start." };
         if (state.gmId === actor.userId && Object.keys(state.seats).length === 0) return { error: "At least one village player is required." };
         if (Object.keys(state.seats).length === 0) return { error: "At least one village player is required." };
-        if (state.settings.rolePool.length < Object.keys(state.seats).length) return { error: "The role pool must contain enough distinct roles for all village players." };
+        if (state.settings.rolePool.length < Object.keys(state.seats).length) return { error: "The role pool must contain enough roles for all village players." };
         const availableWolves = state.settings.rolePool.filter(role => WOLF_ROLES.includes(role)).length;
         if (state.settings.wolfCount > availableWolves) return { error: "The role pool does not contain enough Werewolf roles." };
         if (state.settings.wolfCount > Object.keys(state.seats).length) return { error: "There must be at least one role-holding player for every configured Werewolf." };
@@ -1838,7 +2262,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!value) return { error: "Provide a current choice." };
         const draftError = validateDraft(value);
         if (draftError) return { error: draftError };
-        if (["sniffer-check", "sniffer-result", "seer-result", "guard-result", "little-girl-result", "feeling-watched", "throatcutter-result", "lovers-meet", "wolf-target", "fool-win", "silence-target"].includes(current.kind) || targetsRetiredFool(state, value)) {
+        if (["big-bad-wolf", "big-bad-wolf-kill", "sniffer-check", "sniffer-result", "seer-result", "guard-result", "little-girl-result", "feeling-watched", "throatcutter-result", "lovers-meet", "wolf-target", "fool-win", "silence-target", "ghost-choice", "ghost-message", "spirit-choice", "court-advocate", "court-vote", "court-tie"].includes(current.kind) && !isEmptyChoice(current, value) || targetsRetiredFool(state, value)) {
           const error = validateValue(state, current, value, actor.userId);
           if (error) return { error };
         }
@@ -1857,8 +2281,20 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!activeRoleActionsAllowed(state, actor.userId, current) && !substitutedByMayor) return "ignore";
         state.submissions[current.id] ??= {};
         const submitterId = groupSubstitute ?? (targetId && substitutedByMayor ? targetId : actor.userId);
-        state.submissions[current.id][submitterId] = { ...value, userId: submitterId };
+        if (isEmptyChoice(current, value)) delete state.submissions[current.id][submitterId];
+        else state.submissions[current.id][submitterId] = { ...value, userId: submitterId };
         delete state.overrides[current.id];
+        return "save";
+      }
+      case "spirit_tip": {
+        // Only a hint: the role still makes its own choice. The GM can pass the tip on for the ghost.
+        const turn = spiritTurn(state);
+        if (!turn || !state.guardianSpirit) return "ignore";
+        if (actor.userId !== state.guardianSpirit.ghostId && !canActAsGM(state, actor.userId)) return "ignore";
+        const targetId = message.targetId;
+        if (targetId === null) state.guardianSpirit.tip = null;
+        else if (typeof targetId === "string" && turn.optionIds.includes(targetId)) state.guardianSpirit.tip = { stepId: turn.stepId, targetId };
+        else return { error: "Choose one of the players the role can choose." };
         return "save";
       }
       case "gm_action": {
@@ -1871,6 +2307,10 @@ export const werewolves: GameModule<WerewolvesState> = {
           && typeof value.forUserId === "string") {
           const vote = requireRecord(value.vote);
           if (!vote || !actorsForStep(state, current).includes(value.forUserId)) return { error: "Choose a participant who must vote and provide their vote." };
+          if (isEmptyChoice(current, vote)) {
+            delete state.submissions[current.id]?.[value.forUserId];
+            return "save";
+          }
           const voteError = validateValue(state, current, vote, value.forUserId);
           if (voteError) return { error: voteError };
           state.submissions[current.id] ??= {};
@@ -1878,8 +2318,13 @@ export const werewolves: GameModule<WerewolvesState> = {
           delete state.overrides[current.id];
           return "save";
         }
+        if (isEmptyChoice(current, value)) {
+          delete state.submissions[current.id];
+          delete state.overrides[current.id];
+          return "save";
+        }
         const error = validateValue(state, current, value, current.actorId ?? current.voterId ?? state.gmId ?? actor.userId);
-        if (error && current.kind !== "mayor-election") return { error };
+        if (error && current.kind !== "mayor-election" && !incompleteDefilerMark(state, current, value)) return { error };
         if (current.kind === "mayor-election") {
           if (!isAlive(state, value.targetId)) return { error: "Choose a living player as mayor." };
           if (state.mayorCandidates.length && !state.mayorCandidates.includes(String(value.targetId))) return { error: "Choose a nominated candidate for mayor." };
@@ -1901,7 +2346,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         }
         const chosen = getSubmission(state, current);
         const saved = submissionsForStep(state, current);
-        if (chosen && (current.kind === "wolf-target" || current.kind === "fool-win" || current.kind === "silence-target" || targetsRetiredFool(state, chosen))) {
+        if (chosen && (current.kind === "wolf-target" || current.kind === "fool-win" || current.kind === "silence-target" || current.kind === "defiler-mark" || current.kind === "ghost-choice" || current.kind === "ghost-message" || current.kind === "spirit-choice" || targetsRetiredFool(state, chosen))) {
           const error = validateValue(state, current, chosen, current.actorId ?? current.voterId ?? actor.userId);
           if (error) return { error };
         }
@@ -1971,14 +2416,6 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (error) return { error };
         const replayError = replayHistory(state, historyStepId, value);
         return replayError ? { error: replayError } : "save";
-      }
-      case "record_violation": {
-        if (state.phase !== "playing" || !canActAsGM(state, actor.userId) || !state.goodManners || current?.kind !== "discussion") return "ignore";
-        const userId = message.userId;
-        if (!isAlive(state, userId)) return { error: "Choose a living player." };
-        state.interruptedIds = [...new Set([...state.interruptedIds, String(userId)])];
-        addEvent(state, `${state.seats[String(userId)].username} interrupts and loses their vote; the mayor controls it.`);
-        return "save";
       }
       case "abort": {
         if (!actor.isHost) return { error: "Only the host can exit the game." };
@@ -2078,6 +2515,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         throatCut: state.silencedId === player.id && state.actions.silence?.day === state.day
             && (isGM || player.id === viewerId || viewerId === state.actions.silence?.cutterId) && current?.phase === "day",
         absent: isAbsent(state, player.id),
+        smelly: state.smellyRevealed && state.smellyIds.includes(player.id),
         publiclyRevealed: !!player.publiclyRevealed
       };
       if (packVisible && player.alive && !isAbsent(state, player.id) && isWolfAligned(state, player.id)) {
@@ -2091,8 +2529,10 @@ export const werewolves: GameModule<WerewolvesState> = {
     });
     const ownPrivateResults = state.privateResults[viewerId] ?? {};
     const individualActor = current?.actorId ?? current?.voterId ?? (current?.actorMode === "mayor" ? state.mayorId : null);
+    // The mayor sees the choice they are making for an interrupter as their own.
+    const mayorProxy = current?.actorMode === "voter" && !!current.voterId && state.interruptedIds.includes(current.voterId) && viewerId === state.mayorId;
     const ownSubmission = current
-      ? current.actorMode !== "living" && current.actorMode !== "wolves" && individualActor === viewerId
+      ? current.actorMode !== "living" && current.actorMode !== "wolves" && (individualActor === viewerId || mayorProxy)
         ? getSubmission(state, current) ?? null
         : submissionsForStep(state, current)[viewerId] ?? null
       : null;
@@ -2103,17 +2543,30 @@ export const werewolves: GameModule<WerewolvesState> = {
       "day-check": "The GM checks whether the game continues.",
       "day-check-after-lynch": "The GM checks whether the game continues.",
       "day-check-after-big-bad": "The GM checks whether the game continues.",
+      "day-check-after-first-lynch": "The GM checks whether the game continues.",
+      "good-manners-violation": "The GM records who interrupted.",
+      dawn: "Dawn breaks. Everyone wakes up.",
+      "smelly-reveal": "Something smells foul in the village…",
       "bearman-growl": "The Bearman's dawn report.",
       "moon-offer": "The mayor chooses a Moon card.",
+      "ghost-choice": "The mayor chooses whose ghost will speak.",
+      "spirit-choice": "The mayor chooses a Guardian Spirit.",
+      "ghost-message": "A ghost is preparing a message for the village…",
       discussion: "Village discussion.",
       "skip-vote": "Vote whether to skip the lynch.",
       "lynch-start": "The lynch vote begins.",
+      "big-bad-wolf-kill": "The Big Bad Wolf chooses a victim.",
       "lynch-spare": "The village is voting.",
       "lynch-result": "The lynch result is ready.",
+      "court-advocate": "A suspect chooses an advocate.",
+      "court-plea": "The advocates plead their clients' cases.",
+      "court-vote": "The court votes on who is lynched.",
+      "court-tie": "The court is tied. The mayor decides.",
+      "final-sentence": "Final Sentence: the mayor pays for the lynching.",
       "fool-reveal": "The selected player reveals themselves as the Fool.",
       "fool-win": "The GM announces the Fool's individual victory. Play continues.",
       "death-reveal": "The GM is resolving a death.",
-      "night-deaths": "Dawn breaks. The GM resolves the night's events.",
+      "night-deaths": "The GM reveals the night's deaths.",
       "day-end": "The day is ending."
     };
     const publicStep = current
@@ -2134,14 +2587,11 @@ export const werewolves: GameModule<WerewolvesState> = {
       : null;
     const upcomingSteps = isGM && current
       ? current.phase === "night"
-        ? [{ phase: "day", steps: [
-            "Resolve and reveal night deaths at dawn",
-            ...dayForecast(state)
-          ] }]
+        ? [{ phase: "day", steps: [...dawnForecast(state), ...dayForecast(state)] }]
         : current.phase === "day"
           ? [
-              ...(["night-deaths", "throatcutter-result"].includes(current.kind)
-                ? [{ phase: "day", current: true, steps: ["Reveal night deaths", ...dayForecast(state)] }]
+              ...(["throatcutter-result", "dawn", "bearman-growl", "smelly-reveal", "night-deaths"].includes(current.kind)
+                ? [{ phase: "day", current: true, steps: [...dawnForecast(state, current.kind), ...dayForecast(state)] }]
                 : []),
               { phase: "night", steps: nightForecast(state) }
             ]
@@ -2158,6 +2608,8 @@ export const werewolves: GameModule<WerewolvesState> = {
       ? { ...item.data, eligibleTargetIds: aliveSeats(state).filter(player => !isAbsent(state, player.id) && factionOf(state, player.id) === "villager").map(player => player.id) }
       : item.kind === "sniffer-check"
         ? { ...item.data, eligibleTargetIds: aliveSeats(state).filter(player => !isAbsent(state, player.id) && !isWolfAligned(state, player.id)).map(player => player.id) }
+        // Whose turn it is, so the mayor can choose for an interrupter.
+        : item.kind === "lynch-spare" ? { ...item.data, voterId: item.voterId }
         : item.data;
     const gmSteps = isGM ? state.steps.map(item => ({
       ...item,
@@ -2172,14 +2624,14 @@ export const werewolves: GameModule<WerewolvesState> = {
         : privateStepData(item)
     })) : undefined;
     const currentWinCheck = current && [
-      "day-check", "day-check-after-lynch", "day-check-after-big-bad", "day-check-after-mistrust"
+      "day-check", "day-check-after-lynch", "day-check-after-big-bad", "day-check-after-first-lynch", "day-check-after-mistrust"
     ].includes(current.kind) ? getWinCheck(state) : undefined;
     const publicDeaths = state.deaths.map(death => {
       const player = state.seats[death.userId];
       return {
         userId: death.userId,
         username: player?.username,
-        reason: deathCause(state, death.userId, death.reason),
+        reason: publicDeathCause(state, death.userId, death.reason, !death.revealedRole && !isGM && state.phase !== "results"),
         role: death.revealedRole,
         order: death.order
       };
@@ -2195,13 +2647,14 @@ export const werewolves: GameModule<WerewolvesState> = {
       rules: {
         general: RULES,
         roles: ROLE_IDS.map(roleCard),
-        moonCards: MOON_CARDS.map(card => ({ id: card, name: MOON_NAMES[card], rule: MOON_RULES[card] }))
+        moonCards: MOON_CARDS.map(moonCardInfo)
       },
-      moonCatalog: MOON_CARDS.map(card => ({ id: card, name: MOON_NAMES[card], rule: MOON_RULES[card] })),
-      ghost: isGM && state.deaths.length ? {
-        id: state.deaths[0].userId,
-        username: state.seats[state.deaths[0].userId]?.username
-      } : undefined,
+      moonCatalog: MOON_CARDS.map(moonCardInfo),
+      guardianSpirit: state.guardianSpirit ? { id: state.guardianSpirit.ghostId, username: state.seats[state.guardianSpirit.ghostId]?.username } : null,
+      court: current?.kind.startsWith("court-") ? state.court : null,
+      // Private between the ghost, the role that is choosing, and the GM.
+      spiritTurn: isGM || viewerId === state.guardianSpirit?.ghostId || (!!current && current.actorId === viewerId) ? spiritTurn(state) : null,
+      ghostMessage: state.ghostMessage ? { ...state.ghostMessage, username: state.seats[state.ghostMessage.ghostId]?.username } : null,
       rolePool: state.settings.rolePool,
       wolfCount: state.settings.wolfCount,
       gm: state.gmId ? { id: state.gmId, username: state.gmName ?? "Game Master", connected: connected.has(state.gmId) } : null,
@@ -2267,6 +2720,7 @@ export const werewolves: GameModule<WerewolvesState> = {
       deaths: publicDeaths,
       events: state.events,
       buried: state.buried,
+      interruptedIds: state.interruptedIds,
       result: state.phase === "results" ? { winner: state.winner, winners: state.winners } : null,
       results: state.phase === "results" ? Object.values(state.seats).map(player => ({
         id: player.id,
