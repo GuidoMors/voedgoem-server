@@ -389,7 +389,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         headers: { "x-user-id": user.id }
       });
       if (!response.ok) throw response.status === 404
-        ? new HttpError(404, "You are not a member of this lobby.")
+        ? new HttpError(404, "You are not a member of this lobby, or you cannot leave while its game is running.")
         : new HttpError(502, "Could not leave the lobby.");
       return new Response(null, { status: 204 });
     }

@@ -45,7 +45,7 @@ test("lynch result snapshot describes the exact GM-only outcome", () => {
 });
 
 test("lynch voting continues until exactly one player remains unsaved", () => {
-  for (const count of [2, 4]) {
+  for (const count of [3, 4]) {
     for (const mayorId of ["p0", "p1"]) {
       const state = playing();
       state.seats = Object.fromEntries(Array.from({ length: count }, (_, i) => [
@@ -335,12 +335,12 @@ test("Wolfchild wins with the faction they belonged to at death, not their targe
   }
 });
 
-test("undrafted pool roles receive GM-only no-op night steps; excluded and dead roles do not", () => {
+test("undrafted pool roles receive GM-only no-op night steps; excluded and publicly dead roles do not", () => {
   const state = playing();
   state.settings.rolePool = ["wise-wolf", "seer", "cupido", "wolfchild", "old-knight", "guard", "sniffer", "throatcutter", "alchemist", "little-girl"];
   state.seats = {
     wolf: { id: "wolf", username: "Wolf", role: "wise-wolf", alive: true, order: 0 },
-    seer: { id: "seer", username: "Seer", role: "seer", alive: false, order: 1 },
+    seer: { id: "seer", username: "Seer", role: "seer", alive: false, publiclyRevealed: true, order: 1 },
     mayor: { id: "mayor", username: "Mayor", role: "elder", alive: true, order: 2 }
   };
   state.mayorId = "mayor";
@@ -378,7 +378,7 @@ test("undrafted pool roles receive GM-only no-op night steps; excluded and dead 
   }
 });
 
-test("undrafted daytime Bearman, Big Bad Wolf, and Judge steps are pretend only", () => {
+test("undrafted daytime Bearman and Judge steps are pretend only; the Big Bad Wolf never gets one", () => {
   const state = snifferGame(false, false);
   state.settings.moonCards = false;
   state.settings.rolePool = ["sniffer", "seer", "bearman", "big-bad-wolf", "judge"];
@@ -393,9 +393,9 @@ test("undrafted daytime Bearman, Big Bad Wolf, and Judge steps are pretend only"
   assert.equal(state.steps[1].kind, "night-deaths");
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
-  assert.deepEqual(state.steps.filter(step => step.kind === "pretend-role").map(step => step.role), ["big-bad-wolf"]);
+  assert.deepEqual(state.steps.filter(step => step.kind === "pretend-role").map(step => step.role), []);
   werewolves.migrate?.(state);
-  assert.deepEqual(state.steps.filter(step => step.kind === "pretend-role").map(step => step.role), ["big-bad-wolf"]);
+  assert.deepEqual(state.steps.filter(step => step.kind === "pretend-role").map(step => step.role), []);
   state.steps = [{ id: "lynch", kind: "lynch-result", phase: "day", day: 3, actorMode: "gm", prompt: "Lynch", targetId: "target" }];
   assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
   assert.equal(state.steps[0].kind, "pretend-role");
@@ -463,19 +463,19 @@ test("Big Bad Wolf KILL reveals them publicly, then adds a kill step", () => {
   assert.equal(state.steps.some(step => step.kind === "day-check-after-big-bad"), true);
 });
 
-test("pretend scheduling repeats nightly only for undrafted pool roles and never repeats first-night choices", () => {
-  for (const status of ["undrafted", "excluded", "dead"] as const) {
+test("pretend scheduling repeats nightly for undrafted and secretly dead pool roles and never repeats first-night choices", () => {
+  for (const status of ["undrafted", "excluded", "dead", "secretly-dead"] as const) {
     const state = playing();
     state.settings.rolePool = ["seer", "wise-wolf", "cupido", "wolfchild", ...(status === "excluded" ? [] : ["guard" as const])];
     state.seats = {
       mayor: { id: "mayor", username: "Mayor", role: "seer", alive: true, order: 0 }
     };
-    if (status === "dead") state.seats.guard = { id: "guard", username: "Guard", role: "guard", alive: false, order: 1 };
+    if (status === "dead" || status === "secretly-dead") state.seats.guard = { id: "guard", username: "Guard", role: "guard", alive: false, publiclyRevealed: status === "dead", order: 1 };
     state.mayorId = "mayor";
     state.steps = [{ id: "end", kind: "day-end", phase: "day", day: 3, actorMode: "gm", prompt: "End" }];
     const gm = { ...host, userId: "gm", isHost: false };
     assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
-    assert.equal(state.steps.some(step => step.role === "guard"), status === "undrafted");
+    assert.equal(state.steps.some(step => step.role === "guard"), status === "undrafted" || status === "secretly-dead");
     assert.equal(state.steps.some(step => step.role === "cupido" || step.role === "wolfchild"), false);
     assert.equal(state.steps.some(step => step.kind === "seer-check"), true);
     assert.equal(state.steps.some(step => step.kind === "pretend-role" && step.role === "wise-wolf"), true);
@@ -572,29 +572,180 @@ test("Throatcutter victim is private and must privately acknowledge the result",
   assert.equal(state.steps.some(step => step.kind === "throatcutter-result"), false);
 });
 
-test("editing an old Throatcutter choice does not leave it active on a later day", () => {
+test("rewinding undoes everything after a step and leaves it waiting with its choice", () => {
   const state = snifferGame(false, false);
-  state.day = 6;
-  state.seats.sniffer.role = "throatcutter";
-  state.silencedId = "target";
-  state.actions.silence = { targetId: "target", cutterId: "sniffer", day: 3 };
-  state.throatcutterUsed = true;
-  const oldStep = { id: "old-cut", kind: "silence-target", phase: "night", day: 3, actorMode: "role" as const, role: "throatcutter" as const, actorId: "sniffer", prompt: "Choose", optional: true };
-  state.stepHistory = [{
-    step: oldStep,
-    submissions: { sniffer: { targetId: "target", userId: "sniffer" } },
-    override: null,
-    chosen: { targetId: "target" },
-    names: { sniffer: "Sniffer", target: "Target" },
-    before: structuredClone(state)
-  }];
   const gm = { ...host, userId: "gm", isHost: false };
+  const send = (message: Record<string, unknown>, actor = gm) => werewolves.handle(state, actor, message, context);
+  state.seats.sniffer.role = "throatcutter";
   state.seats.alt = { id: "alt", username: "Alt", role: "seer", alive: true, order: 4 };
-  assert.equal(werewolves.handle(state, gm, { type: "edit_history", historyStepId: "old-cut", value: { targetId: "alt" } }, context), "save");
-  assert.equal(state.silencedId, null);
-  assert.equal(state.actions.silence?.day, 3);
-  assert.equal(state.actions.silence?.targetId, "alt");
-  assert.equal(state.stepHistory?.[0].override?.targetId, "alt");
+  state.steps = [
+    { id: "sleep", kind: "go-to-sleep", phase: "night", day: 3, actorMode: "gm", prompt: "Sleep" },
+    { id: "cut", kind: "silence-target", phase: "night", day: 3, actorMode: "role", role: "throatcutter", actorId: "sniffer", prompt: "Choose", optional: true },
+    { id: "wake", kind: "dawn", phase: "day", day: 3, actorMode: "gm", prompt: "Wake up" },
+    { id: "deaths", kind: "night-deaths", phase: "day", day: 3, actorMode: "gm", prompt: "Deaths" }
+  ];
+  assert.equal(send({ type: "confirm_step" }), "save");
+  assert.equal(send({ type: "gm_action", value: { targetId: "target" } }), "save");
+  const atCut = structuredClone(state);
+  assert.equal(send({ type: "confirm_step" }), "save");
+  assert.equal(state.silencedId, "target");
+  (state as unknown as Record<string, unknown>).addedLater = true;
+
+  assert.equal(send({ type: "rewind", historyStepId: "cut" }, { ...host, userId: "target", isHost: false }), "ignore");
+  assert.deepEqual(send({ type: "rewind", historyStepId: "nope" }), { error: "That step is not available." });
+  assert.equal(send({ type: "rewind", historyStepId: "cut" }), "save");
+  assert.deepEqual(state, atCut);
+
+  assert.equal(send({ type: "gm_action", value: { targetId: "alt" } }), "save");
+  assert.equal(send({ type: "confirm_step" }), "save");
+  assert.equal(state.silencedId, "alt");
+  assert.equal(state.steps.filter(step => step.kind === "throatcutter-result").length, 1);
+});
+
+test("only steps of the current and previous day can be rewound", () => {
+  const state = snifferGame(false, false);
+  const gm = { ...host, userId: "gm", isHost: false };
+  const { stepHistory: _history, ...rest } = state;
+  const entry = (day: number) => ({
+    step: { id: `old-${day}`, kind: "discussion", phase: "day" as const, day, actorMode: "gm" as const, prompt: "Talk" },
+    submissions: {}, override: null, chosen: null, names: {}, before: structuredClone(rest)
+  });
+  state.stepHistory = [entry(state.day - 2), entry(state.day - 1), entry(state.day)] as never;
+  werewolves.migrate?.(state);
+  const history = werewolves.snapshot(state, "gm", new Set()).stepHistory as { canRewind: boolean }[];
+  assert.deepEqual(history.map(item => item.canRewind), [false, true, true]);
+  assert.deepEqual(werewolves.handle(state, gm, { type: "rewind", historyStepId: `old-${state.day - 2}` }, context),
+    { error: "You can only go back to steps of the current and previous day." });
+});
+
+test("a Throatcutter's victim never receives the cutter's identity, also in saved games", () => {
+  const state = snifferGame(false, false);
+  state.seats.sniffer.role = "throatcutter";
+  state.privateResults = { target: { "throatcutter-result": { targetId: "target", cutterId: "sniffer" } } };
+  state.steps = [{ id: "result", kind: "throatcutter-result", phase: "night", day: 3, actorMode: "role", actorId: "target", prompt: "Cut", data: { targetId: "target", cutterId: "sniffer" } }];
+  werewolves.migrate?.(state);
+  const own = werewolves.snapshot(state, "target", new Set());
+  assert.equal(JSON.stringify([own.privateResults, own.privatePrompt]).includes("cutterId"), false);
+});
+
+test("nobody can be kicked while a game is running", () => {
+  const state = playing();
+  for (const id of ["gm", ...Object.keys(state.seats)]) assert.equal(werewolves.kick!(state, id), false);
+  assert.ok(state.gmId);
+});
+
+test("a no to skipping the lynch leaves exactly one lynch", () => {
+  const state = snifferGame(false, false);
+  const gm = { ...host, userId: "gm", isHost: false };
+  state.steps = [
+    { id: "skip", kind: "skip-vote", phase: "day", day: 3, actorMode: "living", prompt: "Skip?", required: true },
+    { id: "lynch", kind: "lynch-start", phase: "day", day: 3, actorMode: "gm", prompt: "Begin" }
+  ];
+  for (const player of Object.values(state.seats)) if (player.alive) {
+    assert.equal(werewolves.handle(state, { ...host, userId: player.id, isHost: false }, { type: "select_action", value: { skip: false } }, context), "save");
+  }
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.steps.map(step => step.kind), ["lynch-start"]);
+});
+
+test("with two players left the mayor is spared", () => {
+  for (const mayorId of ["p0", "p1"]) {
+    const state = playing();
+    state.seats = Object.fromEntries(["p0", "p1"].map((id, order) => [id, { id, username: id, order, alive: true, role: "seer" as const }]));
+    state.mayorId = mayorId;
+    state.steps = [{ id: "start", kind: "lynch-start", actorMode: "gm", phase: "day", day: 3, prompt: "Vote" }];
+    assert.equal(werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "confirm_step" }, context), "save");
+    assert.equal(state.steps[0].kind, "lynch-result");
+    assert.equal(state.steps[0].targetId, mayorId === "p0" ? "p1" : "p0");
+  }
+});
+
+test("an absent player can become mayor only when nobody else is left", () => {
+  const state = snifferGame(false, false);
+  const gm = { ...host, userId: "gm", isHost: false };
+  for (const player of Object.values(state.seats)) player.alive = ["target", "sniffer"].includes(player.id);
+  state.absentId = "target";
+  state.absentThroughNight = 99;
+  state.steps = [{ id: "mayor", kind: "new-mayor", phase: "day", day: 3, actorMode: "gm", prompt: "Mayor", required: true }];
+  const choose = () => werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "target" } }, context);
+  assert.equal(typeof choose(), "object");
+  state.seats.sniffer.alive = false;
+  assert.equal(choose(), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.equal(state.mayorId, "target");
+});
+
+test("the Big Bad Wolf's step looks like the discussion to everyone else", () => {
+  const state = snifferGame(false, false);
+  state.seats.sniffer.role = "big-bad-wolf";
+  state.steps = [{ id: "talk", kind: "discussion", phase: "day", day: 3, actorMode: "gm", prompt: "Talk" }];
+  const seen = () => werewolves.snapshot(state, "target", new Set());
+  const { id: _first, ...discussion } = seen().publicStep as Record<string, unknown>;
+  state.steps = [{ id: "bbw", kind: "big-bad-wolf", phase: "day", day: 3, actorMode: "role", role: "big-bad-wolf", actorId: "sniffer", prompt: "Choose", optional: true }];
+  const { id: _second, ...hidden } = seen().publicStep as Record<string, unknown>;
+  assert.deepEqual(hidden, discussion);
+  assert.equal(JSON.stringify(seen().publicStep).includes("ig Bad"), false);
+  assert.equal(seen().privatePrompt, null);
+});
+
+test("an absent player's role gets a pretend step unless their role is public", () => {
+  const night = (absentId: string, revealed = false) => {
+    const state = playing();
+    state.settings.rolePool = ["seer", "guard", "wise-wolf", "villager"];
+    state.seats = Object.fromEntries((["seer", "guard", "wise-wolf", "villager"] as const).map((role, order) =>
+      [role, { id: role, username: role, role, alive: true, order, publiclyRevealed: revealed && role === absentId }]));
+    state.mayorId = "villager";
+    state.absentId = absentId;
+    state.absentThroughNight = state.day;
+    state.steps = [{ id: "end", kind: "day-end", phase: "day", day: state.day, actorMode: "gm", prompt: "End" }];
+    assert.equal(werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "confirm_step" }, context), "save");
+    return state.steps;
+  };
+  const kinds = (steps: { kind: string }[]) => steps.map(step => step.kind);
+  const seerAway = night("seer");
+  assert.deepEqual(kinds(seerAway), ["go-to-sleep", "guard-check", "pretend-role", "wolf-target", "dawn", "night-deaths"]);
+  assert.equal(seerAway[2].role, "seer");
+  assert.match(seerAway[2].prompt, /is away/);
+  assert.deepEqual(kinds(night("seer", true)), ["go-to-sleep", "guard-check", "wolf-target", "dawn", "night-deaths"]);
+  const wolfAway = night("wise-wolf");
+  assert.deepEqual(kinds(wolfAway), ["go-to-sleep", "guard-check", "seer-check", "pretend-role", "dawn", "night-deaths"]);
+  assert.match(wolfAway[3].prompt, /Werewolves are away/);
+});
+
+test("a role with nobody left to choose does not block the game", () => {
+  for (const [kind, role] of [["old-knight-target", "old-knight"], ["guard-check", "guard"], ["seer-check", "seer"], ["little-girl-check", "little-girl"], ["big-bad-wolf-kill", "big-bad-wolf"]] as const) {
+    const state = playing();
+    state.seats = {
+      actor: { id: "actor", username: "Actor", role, alive: true, order: 0 },
+      away: { id: "away", username: "Away", role: "villager", alive: true, order: 1 }
+    };
+    state.mayorId = "actor";
+    state.steps = [
+      { id: "choice", kind, phase: "night", day: state.day, actorMode: "role", role, actorId: "actor", prompt: "Choose", required: true },
+      { id: "next", kind: "dawn", phase: "day", day: state.day, actorMode: "gm", prompt: "Next" }
+    ];
+    const confirm = () => werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "confirm_step" }, context);
+    assert.equal(typeof confirm(), "object", "someone can be chosen, so a choice is required");
+    state.absentId = "away";
+    state.absentThroughNight = state.day;
+    assert.equal((werewolves.snapshot(state, "gm", new Set()).currentStep as { optional?: boolean }).optional, true);
+    assert.equal(confirm(), "save", kind);
+    assert.equal(state.steps[0].id, "next", kind);
+  }
+});
+
+test("lost Villager powers are skipped instead of pretended", () => {
+  const state = playing();
+  state.settings.rolePool = ["seer", "guard", "wise-wolf", "bearman"];
+  state.villagerAbilitiesLost = true;
+  state.seats = {
+    seer: { id: "seer", username: "Seer", role: "seer", alive: true, order: 0 },
+    wolf: { id: "wolf", username: "Wolf", role: "wise-wolf", alive: true, order: 1 }
+  };
+  state.mayorId = "seer";
+  state.steps = [{ id: "end", kind: "day-end", phase: "day", day: 3, actorMode: "gm", prompt: "End" }];
+  assert.equal(werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.steps.map(step => step.kind), ["go-to-sleep", "wolf-target", "dawn", "night-deaths"]);
 });
 
 test("pending older games gain private Throatcutter acknowledgement but passes do not", () => {
@@ -1818,23 +1969,19 @@ test("Ghost: the GM can record both choices and clear the message again", () => 
   assert.deepEqual(state.ghostMessage, { ghostId: "x", symbols: ["fool"] });
 });
 
-test("Ghost: changing an earlier choice keeps the message only for the same ghost", () => {
+test("Ghost: going back to the mayor's choice asks for a new message", () => {
   const state = ghostDay();
   gmAct(state, { targetId: "x" });
   confirmStep(state);
   gmAct(state, { symbols: ["fool"] });
   confirmStep(state);
-  const edit = (kind: string, value: object) => werewolves.handle(state, moonGM, {
-    type: "edit_history", historyStepId: state.stepHistory!.find(entry => entry.step.kind === kind)!.step.id, value
-  }, context);
-
-  assert.equal(edit("ghost-message", { symbols: ["seer", "seer"] }), "save");
-  assert.deepEqual(state.ghostMessage?.symbols, ["seer", "seer"]);
-  assert.equal(edit("ghost-choice", { targetId: "x" }), "save");
-  assert.deepEqual(state.ghostMessage?.symbols, ["seer", "seer"]);
-  assert.deepEqual(state.steps.map(step => step.kind), ["discussion", "lynch-start"]);
-  assert.equal(edit("ghost-choice", { targetId: "y" }), "save");
+  assert.equal(werewolves.handle(state, moonGM, {
+    type: "rewind", historyStepId: state.stepHistory!.find(entry => entry.step.kind === "ghost-choice")!.step.id
+  }, context), "save");
   assert.equal(state.ghostMessage, null);
+  assert.equal(state.steps[0].kind, "ghost-choice");
+  gmAct(state, { targetId: "y" });
+  confirmStep(state);
   assert.deepEqual(state.steps.map(step => step.kind), ["ghost-message", "discussion", "lynch-start"]);
   assert.equal(state.steps[0].actorId, "y");
 });
@@ -1901,7 +2048,8 @@ test("Guardian Spirit: is offered only with someone dead and a role to tip", () 
   };
   assert.equal(offered(() => {}), true);
   assert.equal(offered(state => { delete state.seats.x; state.deaths = []; }), false);
-  assert.equal(offered(state => { state.seats.c.alive = false; }), false);
+  assert.equal(offered(state => { state.seats.c.alive = false; state.seats.c.publiclyRevealed = true; }), false);
+  assert.equal(offered(state => { state.seats.c.alive = false; }), true, "leaving it out would reveal that the Seer secretly died");
   assert.equal(offered(state => { state.seats.c.role = "villager"; }), true, "an undealt Seer is not dead");
   assert.equal(offered(state => { state.seats.c.role = "villager"; state.settings.rolePool[0] = "villager"; }), false);
   assert.equal(offered(state => { state.villagerAbilitiesLost = true; }), false);
@@ -2240,7 +2388,7 @@ test("Moon cards carry a condition only when they have one", () => {
     executioner: "Replaces the lynch vote.",
     mistrust: "Replaces the lynch vote.",
     "good-manners": "Replaces the discussion.",
-    "guardian-spirit": "Offered only if someone is dead, and the Seer, Little Girl, Old Knight or Guard is in the pool and not dead.",
+    "guardian-spirit": "Offered only if someone is dead, and the Seer, Little Girl, Old Knight or Guard is in the pool and not known to be dead.",
     "convening-court": "Replaces the lynch vote. Offered only with 5 or more players alive."
   });
 });
