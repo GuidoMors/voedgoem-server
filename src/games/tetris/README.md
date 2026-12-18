@@ -34,6 +34,10 @@ the lobby rules and snapshots.
 - `tick()` notices missing players. They have 30 seconds to return; then they are
   out and get no new pieces. Team pieces pause meanwhile, free-for-all pieces
   keep falling. The site's top Leave link only closes the page, so it counts too.
+- `again` and `exit` return to the lobby: `again` keeps everyone who is still
+  connected in their place and team, `exit` makes everyone a spectator. The host
+  can send them after a game, and the host or an admin during one; a game stopped
+  that way has no results or statistics.
 - Leave in the hub, a kick or removing a bot (`kick`) puts a player out at once.
   They stay in the results but are no longer a member of the lobby.
 

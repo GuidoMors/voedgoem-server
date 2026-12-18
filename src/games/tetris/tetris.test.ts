@@ -317,11 +317,20 @@ test("leaving mid-match puts you out but keeps you in the results", t => {
   assert.equal(tetris.takeResult!(state)!.players.length, 2);
 });
 
-test("the host or an admin can end a game early, others cannot", t => {
-  const state = playing(t, ["a", "b"]);
-  assert.equal(send(state, "b", { type: "abort" }), "ignore");
-  assert.equal(tetris.handle(state, actor("x", false, true), { type: "abort" }, context()), "save");
-  assert.equal(state.phase, "results");
+test("the host or an admin can stop a game, with everyone in place or as spectators", t => {
+  for (const by of [actor("a", true, false), actor("x", false, true)]) for (const type of ["again", "exit"]) {
+    const state = playing(t, ["a", "b"], 2, true);
+    assert.equal(send(state, "b", { type }, "a", "b"), "ignore");
+    assert.equal(state.phase, "playing");
+    assert.equal(tetris.handle(state, by, { type }, context("a", "b")), "save");
+    assert.equal(state.phase, "lobby");
+    assert.deepEqual(Object.values(state.players).map(player => player.id + player.team), type === "again" ? ["a0", "b1"] : []);
+    assert.deepEqual([state.teams, state.teamResults], [[], []]);
+    assert.deepEqual([state.teamCount, state.battleEnabled], [2, true], "the settings stay");
+    assert.equal(tetris.takeResult!(state), null, "nothing is recorded");
+    assert.equal(send(state, "a", { type }, "a", "b"), "ignore", "there is no game to leave");
+    t.mock.timers.reset();
+  }
 });
 
 test("the last one standing in a battle wins on reaching the highest score", t => {
@@ -358,24 +367,35 @@ test("a game without battle goes on until everybody is out", t => {
   assert.equal(state.phase, "playing");
 });
 
+function everyoneOut(state: TetrisState) {
+  for (const team of state.teams) team.alive = false;
+  tetris.tick!(state);
+  assert.equal(state.phase, "results");
+}
+
 test("games without an opponent have no winner", t => {
   for (const teams of [0, 1]) {
     const state = playing(t, teams ? ["a", "b"] : ["a"], teams);
-    send(state, "a", { type: "abort" });
+    everyoneOut(state);
     assert.ok(tetris.takeResult!(state)!.players.every(player => player.role === "alone" && !player.won));
     assert.equal(tetris.takeResult!(state), null, "results are recorded once");
     t.mock.timers.reset();
   }
 });
 
-test("play again keeps teams and drops players who left or are offline", t => {
+test("go again returns to the lobby with the same teams, without players who left or are offline", t => {
   const state = playing(t, ["a", "b", "c", "d"], 2);
   tetris.kick!(state, "c");
-  send(state, "a", { type: "abort" });
+  everyoneOut(state);
   assert.equal(send(state, "b", { type: "again" }, "a", "b", "c"), "ignore");
+  assert.equal(tetris.handle(state, actor("x", false, true), { type: "again" }, context("a", "b")), "ignore", "after a game only the host decides");
   assert.equal(send(state, "a", { type: "again" }, "a", "b", "c"), "save");
-  assert.equal(teamsOf(state), "a0 b1");
-  assert.equal(state.phase, "playing");
+  assert.equal(state.phase, "lobby");
+  assert.deepEqual(Object.values(state.players).map(player => [player.id, player.team, player.alive]), [["a", 0, true], ["b", 1, true]]);
+  send(state, "c", { type: "join" }, "a", "b", "c");
+  assert.ok(state.players.c.order > state.players.b.order, "newcomers come after those who stayed");
+  assert.equal(send(state, "a", { type: "start" }, "a", "b", "c"), "save");
+  assert.equal(teamsOf(state), "a0 b1 c0");
   assert.equal(state.round, 2);
   assert.equal(state.recorded, false);
 });

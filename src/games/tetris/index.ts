@@ -79,6 +79,20 @@ function finish(state: TetrisState) {
   }));
 }
 
+// Those who stay keep their place and team, everyone else becomes a spectator. The host's settings stay.
+function backToLobby(state: TetrisState, staying: Player[] = []) {
+  state.phase = "lobby";
+  for (const player of staying) player.alive = true;
+  state.players = Object.fromEntries(staying.map(player => [player.id, player]));
+  state.teams = [];
+  state.teamResults = [];
+  state.disconnects = {};
+  if (staying.length === 0) state.nextOrder = 0;
+}
+
+const mayReturn = (state: TetrisState, actor: { isHost: boolean; isAdmin: boolean }) =>
+  (state.phase === "results" && actor.isHost) || (state.phase === "playing" && (actor.isHost || actor.isAdmin));
+
 function finishIfOver(state: TetrisState) {
   if (state.phase !== "playing") return;
   const alive = state.teams.filter(team => team.alive);
@@ -263,17 +277,14 @@ export const tetris: GameModule<TetrisState> = {
         if (!actor.isHost || state.phase !== "lobby" || members(state).length === 0) return "ignore";
         start(state);
         break;
-      case "again": {
-        if (!actor.isHost || state.phase !== "results") return "ignore";
-        const staying = members(state).filter(player => context.connected.has(player.id));
-        if (staying.length === 0) return { error: "Nobody from this round is still here. Go back to the lobby instead." };
-        state.players = Object.fromEntries(staying.map(player => [player.id, player]));
-        start(state);
+      // Both work after a game and during one. A game stopped early has no results and no statistics.
+      case "again":
+        if (!mayReturn(state, actor)) return "ignore";
+        backToLobby(state, members(state).filter(player => context.connected.has(player.id)));
         break;
-      }
-      case "abort":
-        if ((!actor.isHost && !actor.isAdmin) || state.phase !== "playing") return "ignore";
-        finish(state);
+      case "exit":
+        if (!mayReturn(state, actor)) return "ignore";
+        backToLobby(state);
         break;
       case "input": {
         const { action, seq, serial } = message;
@@ -292,14 +303,6 @@ export const tetris: GameModule<TetrisState> = {
         finishIfOver(state);
         return outcomeOf(state, change === "none" && confirmed ? "moved" : change);
       }
-      case "exit":
-        if (!actor.isHost || state.phase !== "results") return "ignore";
-        state.phase = "lobby";
-        state.players = {};
-        state.teams = [];
-        state.teamResults = [];
-        state.nextOrder = 0;
-        break;
       default:
         return "ignore";
     }
