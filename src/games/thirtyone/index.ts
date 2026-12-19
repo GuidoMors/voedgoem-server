@@ -73,8 +73,7 @@ export const EASY_WORDS_PER_CARD = 4;
 export const HARD_WORDS_PER_CARD = 2;
 export const WORDS_PER_CARD = EASY_WORDS_PER_CARD + HARD_WORDS_PER_CARD;
 export const TURN_SECONDS = 31;
-export const DEFAULT_POINTS_TO_WIN = 31;
-export const MAX_POINTS_TO_WIN = 200;
+export const POINTS_TO_WIN = 31;
 export const GRACE_SECONDS = 3;
 const HISTORY_LIMIT = 30;
 // Clocks of server and clients differ a little; this keeps the captain from being rejected right at the end of the grace period.
@@ -214,12 +213,9 @@ function startGame(state: ThirtyOneState) {
   nextDescriber(state);
 }
 
-function validateDraftStart(state: ThirtyOneState, pointsToWin: unknown): string | null {
+function validateDraftStart(state: ThirtyOneState): string | null {
   for (const team of ["red", "blue"] as Team[]) {
     if (!captainOf(state, team)) return `The ${team} team needs a captain.`;
-  }
-  if (typeof pointsToWin !== "number" || !Number.isInteger(pointsToWin) || pointsToWin < 1 || pointsToWin > MAX_POINTS_TO_WIN) {
-    return `Points to win must be between 1 and ${MAX_POINTS_TO_WIN}.`;
   }
   return null;
 }
@@ -241,7 +237,7 @@ export const thirtyone: GameModule<ThirtyOneState> = {
   perViewer: true,
 
   create: () => ({
-    phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: DEFAULT_POINTS_TO_WIN, draftTurn: "red",
+    phase: "lobby", round: 0, nextOrder: 0, seats: {}, pointsToWin: POINTS_TO_WIN, draftTurn: "red",
     scores: { red: 0, blue: 0 }, turn: "red", turnPhase: "ready", describerId: null, easyDeck: [], hardDeck: [], card: [], marks: [], endsAt: 0, judgeAt: 0,
     rotation: { red: 0, blue: 0 }, history: [], winner: null,
     questionCatalog: [], questionCatalogLoaded: false, questions: {}, answers: {}, answerNames: {},
@@ -254,6 +250,8 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       if (state[key] === undefined) (state as any)[key] = fresh[key];
     }
     delete (state as ThirtyOneState & { deck?: number[] }).deck;
+    // The target used to be a host setting. A game that already started keeps the target it started with.
+    if (state.phase === "lobby") state.pointsToWin = POINTS_TO_WIN;
     if (state.phase === "playing" && state.card.length !== WORDS_PER_CARD) {
       drawCard(state);
       state.turnPhase = "ready";
@@ -377,9 +375,9 @@ export const thirtyone: GameModule<ThirtyOneState> = {
       }
       case "start": {
         if (!actor.isHost || state.phase !== "lobby") return "ignore";
-        const problem = validateDraftStart(state, message.pointsToWin);
+        const problem = validateDraftStart(state);
         if (problem) return { error: problem };
-        state.pointsToWin = message.pointsToWin as number;
+        state.pointsToWin = POINTS_TO_WIN;
         Object.keys(state.seats).forEach(id => assignQuestion(state, id));
         state.draftTurn = randomInt(2) === 0 ? "red" : "blue";
         state.phase = "draft";
