@@ -70,6 +70,8 @@ interface WerewolvesState {
   actions: Record<string, ActionValue>;
   privateResults: Record<string, Record<string, unknown>>;
   events: string[];
+  /** The day of each event, in the same order: 0 is before the first night, null is unknown (games from before this was kept). */
+  eventDays: (number | null)[];
   townName: string;
   mayorId: string | null;
   mayorCandidates: string[];
@@ -113,6 +115,8 @@ interface WerewolvesState {
   currentMoon: MoonCard | null;
   executionerId: string | null;
   lynchRemaining: string[];
+  /** Who spared whom in this lynch vote: the first voter, then everyone in the order they were spared. Missing in older games. */
+  lynchChain?: string[];
   lynchTarget: string | null;
   judgeUsed: boolean;
   strictFirstWasWolf: boolean | null;
@@ -364,9 +368,19 @@ function deathCause(state: WerewolvesState, userId: string, reason: string) {
   return partner ? `heartbreak — in love with ${partner.username}` : reason;
 }
 
+/** Keeps one day per event: drops the oldest days, or marks the oldest events as unknown. */
+function alignEventDays(state: WerewolvesState) {
+  const missing = state.events.length - state.eventDays.length;
+  if (missing > 0) state.eventDays.unshift(...Array.from({ length: missing }, () => null));
+  else if (missing < 0) state.eventDays.splice(0, -missing);
+}
+
 function addEvent(state: WerewolvesState, text: string) {
+  const nightCame = (state.stepHistory ?? []).some(entry => entry.step.phase !== "before-first-night");
   state.events.push(text);
+  state.eventDays.push(nightCame ? state.day : 0);
   if (state.events.length > 100) state.events.splice(0, state.events.length - 100);
+  alignEventDays(state);
 }
 
 function step(state: WerewolvesState, phase: StepPhase, kind: string, prompt: string, actorMode: ActorMode, options: Partial<Step> = {}): Step {
@@ -550,9 +564,12 @@ function dawnBearmanStep(state: WerewolvesState): Step | null {
 }
 
 /** Seat order, so the list does not give away who the Defiler is. */
+function smellySeatsInOrder(state: WerewolvesState) {
+  return Object.values(state.seats).filter(player => state.smellyIds.includes(player.id)).sort((a, b) => a.order - b.order);
+}
+
 function smellyNames(state: WerewolvesState) {
-  const names = Object.values(state.seats).filter(player => state.smellyIds.includes(player.id))
-    .sort((a, b) => a.order - b.order).map(player => player.username);
+  const names = smellySeatsInOrder(state).map(player => player.username);
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join("");
 }
 
@@ -932,9 +949,15 @@ function actorsForStep(state: WerewolvesState, current: Step): string[] {
   }
 }
 
-/** Deselecting everything in a multiple choice means that no choice has been made yet. */
+/** Steps where a player can take back the player they chose, until the GM confirms. */
+const CLEARABLE_STEPS = ["mayor-election", "new-mayor", "fool-win", "lovers", "wolfchild-target", "old-knight-target", "guard-check", "seer-check", "sniffer-check",
+  "little-girl-check", "wolf-target", "silence-target", "defiler-mark", "ghost-choice", "spirit-choice", "aid-target", "hunter-shot",
+  "executioner-lynch", "executioner-vote", "executioner-tie", "lynch-spare", "big-bad-wolf-kill", "court-advocate", "court-vote", "court-tie"];
+
+/** Deselecting everything means that no choice has been made yet. */
 const isEmptyChoice = (current: Step, value: ActionValue) =>
-  (current.kind === "mistrust-vote" && Array.isArray(value.targetIds) && value.targetIds.length === 0)
+  (CLEARABLE_STEPS.includes(current.kind) && Object.keys(value).every(key => key === "userId"))
+  || (current.kind === "mistrust-vote" && Array.isArray(value.targetIds) && value.targetIds.length === 0)
   || (current.kind === "ghost-message" && Array.isArray(value.symbols) && value.symbols.length === 0);
 
 function submissionsForStep(state: WerewolvesState, current: Step): Record<string, ActionValue> {
@@ -970,6 +993,7 @@ function strictSecondLynch(state: WerewolvesState) {
 
 function beginLynch(state: WerewolvesState) {
   state.lynchRemaining = aliveVoters(state).map(player => player.id);
+  state.lynchChain = [];
   if (state.lynchRemaining.length <= 1) {
     const targetId = state.lynchRemaining[0] ?? null;
     state.steps.unshift(step(state, "day", "lynch-result", "The last player is selected for lynching.", "gm", {
@@ -989,6 +1013,7 @@ function beginLynch(state: WerewolvesState) {
     state.steps.unshift(step(state, "day", "day-check-after-lynch", "Check the game outcome.", "gm"));
     return;
   }
+  state.lynchChain = [first];
   state.steps.unshift(step(state, "day", "lynch-spare", `${state.seats[first]?.username ?? "The mayor"} chooses someone to spare.`, "voter", {
     required: true,
     voterId: first,
@@ -1504,7 +1529,8 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
     case "dawn": {
       // The Bearman reports, then the smell is noticed, before the night's deaths are revealed.
       if (state.smellyIds.length && !state.smellyRevealed) {
-        state.steps.unshift(step(state, "day", "smelly-reveal", `Announce the smelly players: ${smellyNames(state)}. Do not say who the Defiler is.`, "gm"));
+        state.steps.unshift(step(state, "day", "smelly-reveal", `Announce the smelly players: ${smellyNames(state)}. Do not say who the Defiler is.`, "gm",
+          { data: { targetIds: smellySeatsInOrder(state).map(player => player.id) } }));
       }
       const bearmanStep = dawnBearmanStep(state);
       if (bearmanStep) state.steps.unshift(bearmanStep);
@@ -1742,10 +1768,13 @@ function resolveStep(state: WerewolvesState, current: Step, value: ActionValue |
     case "lynch-spare":
       if (targetId) {
         state.lynchRemaining = state.lynchRemaining.filter(id => id !== targetId);
+        state.lynchChain = [...(state.lynchChain ?? (current.voterId ? [current.voterId] : [])), targetId];
         appendNextLynchStep(state, targetId);
       }
       break;
     case "lynch-result":
+      // A later result without a vote, such as the Executioner's, must not show this chain.
+      state.lynchChain = [];
       state.lynchTarget = targetId ?? (typeof current.targetId === "string" ? current.targetId : null);
       if (state.lynchTarget && state.seats[state.lynchTarget]?.role === "fool") {
         const fool = state.seats[state.lynchTarget];
@@ -2026,6 +2055,7 @@ function startGame(state: WerewolvesState) {
   state.actions = {};
   state.privateResults = {};
   state.events = [];
+  state.eventDays = [];
   state.townName = "";
   state.mayorId = null;
   state.mayorCandidates = [];
@@ -2055,6 +2085,7 @@ function startGame(state: WerewolvesState) {
   state.currentMoon = null;
   state.executionerId = null;
   state.lynchRemaining = [];
+  state.lynchChain = [];
   state.lynchTarget = null;
   state.judgeUsed = false;
   state.strictFirstWasWolf = null;
@@ -2091,6 +2122,7 @@ export const werewolves: GameModule<WerewolvesState> = {
     actions: {},
     privateResults: {},
     events: [],
+    eventDays: [],
     townName: "",
     mayorId: null,
     mayorCandidates: [],
@@ -2204,6 +2236,8 @@ export const werewolves: GameModule<WerewolvesState> = {
       }
     }
     state.events = state.events.filter(event => !/throat cut|throatcut/i.test(event));
+    if (!Array.isArray(state.eventDays)) state.eventDays = [];
+    alignEventDays(state);
     state.steps = state.steps.filter(item => item.kind !== "throatcutter-reveal");
     skipUnavailableBearman(state);
     ensureThroatcutterReveal(state);
@@ -2345,7 +2379,8 @@ export const werewolves: GameModule<WerewolvesState> = {
           return "save";
         }
         if (isEmptyChoice(current, value)) {
-          delete state.submissions[current.id];
+          // Taking back the GM's own decision leaves the players' choices in place.
+          if (!state.overrides[current.id]) delete state.submissions[current.id];
           delete state.overrides[current.id];
           return "save";
         }
@@ -2698,6 +2733,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         || current.kind === "lovers-meet" && !!state.lovers?.includes(viewerId)))
         ? current ? { id: current.id, kind: current.kind, prompt: current.prompt, role: current.role ?? null, data: privateStepData(current) } : null
         : null,
+      lynchChain: current?.kind === "lynch-spare" || current?.kind === "lynch-result" ? state.lynchChain ?? [] : [],
       sparedPlayerIds: current?.kind === "lynch-spare"
         ? aliveVoters(state).filter(player => !state.lynchRemaining.includes(player.id)).map(player => player.id)
         : [],
@@ -2742,6 +2778,7 @@ export const werewolves: GameModule<WerewolvesState> = {
       resources: viewer?.role === "alchemist" || isGM ? { potion: state.potionAvailable, poison: state.poisonAvailable } : undefined,
       deaths: publicDeaths,
       events: state.events,
+      eventDays: state.eventDays,
       buried: state.buried,
       interruptedIds: state.interruptedIds,
       result: state.phase === "results" ? { winner: state.winner, winners: state.winners } : null,

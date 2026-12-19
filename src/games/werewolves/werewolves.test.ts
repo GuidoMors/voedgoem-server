@@ -56,8 +56,11 @@ test("lynch voting continues until exactly one player remains unsaved", () => {
       const gm = { ...host, userId: "gm", isHost: false };
       assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
       let votes = 0;
+      const chain: string[] = [];
       while (state.lynchRemaining.length > 1) {
         const current = state.steps[0];
+        chain.push(current.voterId!);
+        assert.deepEqual(werewolves.snapshot(state, "p0", new Set()).lynchChain, chain, "everyone sees who spared whom");
         assert.equal(current.kind, "lynch-spare");
         const targetId = state.lynchRemaining.find(id => id !== current.voterId)!;
         const player = { ...host, userId: current.voterId!, isHost: false };
@@ -66,11 +69,15 @@ test("lynch voting continues until exactly one player remains unsaved", () => {
         votes++;
       }
       assert.equal(votes, count - 1);
+      const spared = werewolves.snapshot(state, "p0", new Set()).lynchChain as string[];
+      assert.deepEqual(spared.slice(0, -1), chain, "the result still shows the whole chain");
+      assert.equal(spared.includes(state.lynchRemaining[0]) && state.lynchRemaining[0] !== chain[0], false);
       assert.equal(state.steps[0].kind, "lynch-result");
       assert.equal(state.steps[0].targetId, state.lynchRemaining[0]);
       assert.equal(state.steps[0].data?.targetId, state.lynchRemaining[0]);
       assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
       assert.equal(state.lynchTarget, state.lynchRemaining[0]);
+      assert.deepEqual(werewolves.snapshot(state, "p0", new Set()).lynchChain, []);
     }
   }
 });
@@ -2477,6 +2484,8 @@ test("the Defiler marks two others on the first night and all three are revealed
   assert.equal(confirmStep(state), "save");
   assert.deepEqual(state.steps.slice(0, 3).map(step => step.kind), ["bearman-growl", "smelly-reveal", "night-deaths"]);
   assert.equal(confirmStep(state), "save");
+  assert.deepEqual(state.steps[0].data, { targetIds: ["a", "d", "e"] }, "in seat order, so the Defiler does not stand out");
+  assert.equal("data" in (werewolves.snapshot(state, "b", new Set()).publicStep as object), false);
   for (const viewer of ["gm", "a", "d", "spectator"]) assert.deepEqual(smellySeats(state, viewer), [], "not public yet");
   assert.equal(JSON.stringify(werewolves.snapshot(state, "b", new Set()).publicStep).includes("A, D and E"), false);
   assert.equal(confirmStep(state), "save");
@@ -2512,4 +2521,47 @@ test("the Defiler has no step or reveal after the first night, and is only prete
   while (undealt.steps[0].kind !== "dawn") undealt.steps.shift();
   assert.equal(confirmStep(undealt), "save");
   assert.equal(undealt.steps.some(step => step.kind === "smelly-reveal"), false);
+});
+
+test("events keep the day they happened on", () => {
+  const state = playing();
+  state.events = ["An event from before days were kept"];
+  state.eventDays = undefined as unknown as (number | null)[];
+  werewolves.migrate!(state);
+  assert.deepEqual(state.eventDays, [null]);
+  const gm = { ...host, userId: "gm", isHost: false };
+  state.seats = { a: { id: "a", username: "A", order: 0, alive: true, role: "seer" }, b: { id: "b", username: "B", order: 1, alive: true, role: "werewolf" } };
+  state.mayorId = "a";
+  state.stepHistory = [];
+  state.steps = [{ id: "town", kind: "town-name", phase: "before-first-night", day: 1, actorMode: "mayor", prompt: "Name", required: true }];
+  state.day = 1;
+  state.submissions = { town: { a: { name: "Krommerijn", userId: "a" } } };
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  assert.deepEqual(state.eventDays, [null, 0], "before the first night");
+  state.stepHistory.push({ step: { id: "n", kind: "go-to-sleep", phase: "night", day: 1, actorMode: "gm", prompt: "" }, submissions: {}, override: null, chosen: null, names: {} });
+  state.steps = [{ id: "growl", kind: "bearman-growl", phase: "day", day: 1, actorMode: "gm", prompt: "" }];
+  state.seats.a.role = "bearman";
+  assert.equal(werewolves.handle(state, gm, { type: "confirm_step" }, context), "save");
+  const snapshot = werewolves.snapshot(state, "a", new Set()) as { events: string[]; eventDays: (number | null)[] };
+  assert.equal(snapshot.events.length, snapshot.eventDays.length);
+  assert.equal(snapshot.eventDays.at(-1), 1);
+});
+
+test("players can take back a chosen player, and the GM's decision leaves the pack's choices in place", () => {
+  const state = playing();
+  state.seats = {
+    wolf: { id: "wolf", username: "Wolf", order: 0, alive: true, role: "werewolf" },
+    seer: { id: "seer", username: "Seer", order: 1, alive: true, role: "seer" },
+    elder: { id: "elder", username: "Elder", order: 2, alive: true, role: "elder" }
+  };
+  state.steps = [{ id: "attack", kind: "wolf-target", phase: "night", day: 3, actorMode: "wolves", prompt: "", required: true }];
+  const wolf = { userId: "wolf", username: "Wolf", isHost: false, isAdmin: false };
+  const gm = { ...host, userId: "gm", isHost: false };
+  assert.equal(werewolves.handle(state, wolf, { type: "select_action", value: { targetId: "seer" } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: { targetId: "elder" } }, context), "save");
+  assert.equal(werewolves.handle(state, gm, { type: "gm_action", value: {} }, context), "save");
+  assert.equal(state.overrides.attack, undefined);
+  assert.equal(state.submissions.attack.wolf.targetId, "seer", "the pack's choice survives");
+  assert.equal(werewolves.handle(state, wolf, { type: "select_action", value: {} }, context), "save");
+  assert.equal(state.submissions.attack.wolf, undefined);
 });

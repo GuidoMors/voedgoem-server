@@ -38,7 +38,7 @@ After a Throatcutter uses their ability, a separate private acknowledgement step
 
 Visible role badges below village avatars use team colors: grey for the Fool, yellow for Villagers, and red for Werewolves. The Wolfchild's badge is yellow while their chosen player lives and red after that player dies.
 
-After the Wolfchild selects their imitation target, **feeling-watched** wakes that player alone and privately tells them they are being imitated, without identifying the Wolfchild. Shared **Seen it / Not yet** controls require acknowledgement before continuing. The target sees an orange border on their own card during this step. Afterwards, the Wolfchild and target see the border only with **Show secret role** enabled while the Wolfchild lives. The GM always sees the imitation border and lovers' pink borders, independent of player toggles. When both apply to one card, a pink border and orange outline show both relationships.
+After the Wolfchild selects their imitation target, **feeling-watched** wakes that player alone and privately tells them they are being imitated, without identifying the Wolfchild. Shared **Seen it / Not yet** controls require acknowledgement before continuing. The target reads it after **Reveal secrets**. The Wolfchild and target see the imitation mark on the house only with secrets revealed, while the Wolfchild lives. The GM always sees the imitation and lovers' marks.
 
 The GM's dawn death list includes each player's role icon. Deaths caused by Old Knight protection distinguish **Old Knight's Last Stand** (the Knight) from **Old Knight's Revenge** (the Werewolf); these causes carry through to death reveals and village events.
 
@@ -51,7 +51,7 @@ The Bearman's dawn report is skipped if the Bearman is dead or outside the role 
 
 The GM's dawn list previews only actual deaths using the same calculation as resolution. Unsuccessful Old Knight protection, potion saves, and an Elder surviving a Werewolf attack appear as small notes below the list, not as death entries.
 
-Cupido's confirmed assignment immediately queues **lovers-meet**: the GM wakes both lovers to meet, then puts them back to sleep. Each lover privately sees their partner and pink borders on both town cards during that step, even with secret roles hidden. Afterwards the partner text and borders appear only with **Show secret role** enabled. Other players and display screens never see these private indicators; the GM's private view retains them.
+Cupido's confirmed assignment immediately queues **lovers-meet**: the GM wakes both lovers to meet, then puts them back to sleep. Each lover is told that there is a private message and sees their partner, with hearts above both houses, only after **Reveal secrets**. Other players and display screens never see these private indicators; the GM's private view retains them.
 
 Roles in the pool but not dealt to a player receive GM-only **Pretend** steps at their normal action moments (including first-night roles, Alchemist, Bearman, Big Bad Wolf, and Judge intervention). These steps have no choices, player UI, private results, or gameplay effects; the GM pauses and confirms to continue. Roles outside the pool and assigned roles that have died remain skipped. Conditional abilities such as the Hunter's death shot still require their actual trigger.
 
@@ -72,3 +72,7 @@ A dead Wolfchild's alignment is frozen at death. They win with that faction, inc
 If the lynch target is the Fool, the GM confirms a separate public reveal step, followed by a step announcing the Fool's individual victory. The role stays visible to everyone, the Fool remains alive, and the normal post-lynch flow continues.
 
 During the victory step, a Fool who is mayor must choose another active player as successor (the GM can also record the choice). After victory, the Fool is marked **Won · Out of play**: they are treated as dead for targeting, voting, living neighbours, Wolfchild imitation, and other game mechanics, without a death record or losing their individual victory.
+
+`eventDays` in the snapshot holds the day of each village event, in the same order as `events`: 0 is before the first night, null is unknown (games from before this was kept). The frontend uses it to group the Chronicle by day. Keep both lists aligned by adding events only through `addEvent`.
+
+Players can take back a chosen player until the GM confirms: an empty choice in one of the `CLEARABLE_STEPS` removes the submission. When the GM clears their own decision, the players' recorded choices stay in place.
