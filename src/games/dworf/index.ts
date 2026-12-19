@@ -35,6 +35,23 @@ interface Goal {
   revealed: boolean;
 }
 
+// The public board right before an event, so clients can animate a turn that is already finished here.
+interface Frame {
+  tunnels: { cell: number; sides: string }[];
+  revealed: number[]; // goal indices
+  gems: number[];
+  monsters: number[];
+  monsterTypes: MonsterType[];
+  monsterNext: { from: number; to: number }[];
+  players: { id: string; cell: number | null; dead: boolean }[];
+}
+
+// Only holds what every viewer may know.
+type EventDetails =
+  | { type: "goal"; cell: number; goal: GoalType; monsterType: MonsterType | null }
+  | { type: "move"; index: number; monsterType: MonsterType; from: number; to: number; killed: string[]; chosen: boolean };
+export type DworfEvent = { id: number; before: Frame } & EventDetails;
+
 export interface DworfState {
   phase: Phase;
   round: number;
@@ -58,6 +75,9 @@ export interface DworfState {
   winner: Role | null;
   endReason: "gold" | "monster" | "tunnels" | "elimination" | null;
   recorded?: boolean;
+  events: DworfEvent[]; // the latest events, for animations
+  eventSeq: number; // never goes back, also not between games
+  handSize: number; // tunnel cards each dwarf refills to, fixed when the game starts
 }
 
 export const ROWS = 7;
@@ -66,7 +86,11 @@ export const LADDER = 3 * COLS + 3;
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 14;
 const HAND_SIZE = 3;
+// With 13 or 14 dwarves there are not enough tunnel cards to deal three each.
+const LARGE_GAME_PLAYERS = 13;
+const LARGE_GAME_HAND_SIZE = 2;
 const LOG_LIMIT = 40;
+const EVENT_LIMIT = 8;
 
 const GOAL_CELLS = [1 * COLS + 11, 3 * COLS + 11, 5 * COLS + 11];
 const GEM_CELLS = [1, 3, 5].flatMap(row => [row * COLS + 1, row * COLS + 7]);
@@ -82,7 +106,7 @@ const ABILITY_COUNTS: Record<AbilityType, number> = {
   lookGoal: 4, lookDwarf: 2, destroyTunnel: 4, destroyPickaxe: 3, fixPickaxe: 2, destroyLantern: 3, fixLantern: 2
 };
 
-// 38 tunnel cards. Cards can be turned 180 degrees but not 90.
+// 37 tunnel cards. Cards can be turned 180 degrees but not 90.
 const TUNNEL_CARDS: [string, number][] = [
   ["NS", 3], ["EW", 3], ["NESW", 5], ["NEW", 5], ["NES", 5],
   ["NE", 5], ["NW", 5], ["N", 3], ["E", 3]
@@ -186,6 +210,24 @@ function addLog(state: DworfState, line: string) {
   if (state.log.length > LOG_LIMIT) state.log.shift();
 }
 
+const tunnelList = (state: DworfState) => Object.entries(state.tunnels).map(([cell, sides]) => ({ cell: Number(cell), sides }));
+const monsterRoutes = (state: DworfState) => state.monsters.flatMap(from => monsterOptions(state, from).map(to => ({ from, to })));
+
+// Call this before changing the board.
+function addEvent(state: DworfState, event: EventDetails) {
+  const before: Frame = {
+    tunnels: tunnelList(state),
+    revealed: state.goals.flatMap((goal, index) => goal.revealed ? [index] : []),
+    gems: [...state.gems],
+    monsters: [...state.monsters],
+    monsterTypes: [...state.monsterTypes],
+    monsterNext: monsterRoutes(state),
+    players: state.players.map(({ id, cell, dead }) => ({ id, cell, dead }))
+  };
+  state.events.push({ ...event, id: ++state.eventSeq, before });
+  if (state.events.length > EVENT_LIMIT) state.events.shift();
+}
+
 function finish(state: DworfState, winner: Role, reason: "gold" | "monster" | "tunnels" | "elimination") {
   state.phase = "results";
   state.winner = winner;
@@ -219,6 +261,7 @@ function resetToLobby(state: DworfState) {
   state.deck = [];
   state.row = [];
   state.log = [];
+  state.events = [];
   state.step = "turn";
   state.winner = null;
   state.endReason = null;
@@ -231,6 +274,7 @@ function startGame(state: DworfState) {
 
   const abilities = shuffle((Object.keys(ABILITY_COUNTS) as AbilityType[]).flatMap(type => Array<AbilityType>(ABILITY_COUNTS[type]).fill(type)));
   const dealt = ABILITIES_DEALT[seats.length];
+  state.handSize = seats.length >= LARGE_GAME_PLAYERS ? LARGE_GAME_HAND_SIZE : HAND_SIZE;
   state.deck = shuffle(TUNNEL_CARDS.flatMap(([sides, count]) => Array<string>(count).fill(sides)));
 
   const goalTypes = shuffle<GoalType>(["gold", "monster", "monster"]);
@@ -244,7 +288,7 @@ function startGame(state: DworfState) {
   state.players = seats.map((seat, index) => ({
     id: seat.id, username: seat.username, role: roles[index],
     cell: null, dead: false,
-    tunnels: state.deck.splice(0, HAND_SIZE), abilities: abilities.splice(0, dealt),
+    tunnels: state.deck.splice(0, state.handSize), abilities: abilities.splice(0, dealt),
     pickaxeBroken: false, lanternBroken: false, knownGoals: {}, knownDwarves: {}
   }));
   // Cultists see the goals and each other before play starts.
@@ -261,6 +305,7 @@ function startGame(state: DworfState) {
   state.monsterQueue = [];
   state.monsterOptions = [];
   state.log = [];
+  state.events = [];
   state.winner = null;
   state.endReason = null;
   state.recorded = false;
@@ -332,13 +377,12 @@ function monsterOptions(state: DworfState, at: number): number[] {
 }
 
 // Returns true when the monster ends the game, either by reaching the ladder or eliminating every explorer.
-function moveMonster(state: DworfState, index: number, to: number): boolean {
+function moveMonster(state: DworfState, index: number, to: number, chosen = false): boolean {
+  const victims = state.players.filter(player => player.cell === to && !player.dead && player.role === "explorer");
+  addEvent(state, { type: "move", index, monsterType: state.monsterTypes[index], from: state.monsters[index], to, killed: victims.map(player => player.id), chosen });
   state.monsters[index] = to;
   addLog(state, "A monster crawls closer to the ladder.");
-  for (const player of state.players) {
-    if (player.cell !== to || player.dead || player.role !== "explorer") continue;
-    eliminatePlayer(state, player, `A monster devours ${player.username}.`);
-  }
+  for (const player of victims) eliminatePlayer(state, player, `A monster devours ${player.username}.`);
   if (!hasLivingExplorers(state)) {
     finish(state, "cultist", "elimination");
     return true;
@@ -350,6 +394,7 @@ function moveMonster(state: DworfState, index: number, to: number): boolean {
   return false;
 }
 
+// Moves dwarves off a tunnel that is about to be destroyed, away from monsters when possible.
 function evacuatePlayers(state: DworfState, cell: number): boolean {
   const sides = sidesAt(state, cell);
   if (!sides) return false;
@@ -364,16 +409,20 @@ function evacuatePlayers(state: DworfState, cell: number): boolean {
 
   for (const player of state.players) {
     if (player.cell !== cell || player.dead) continue;
-    const closer = distance === undefined ? [] : adjacent.filter(next => {
+    const safe = adjacent.filter(next => !state.monsters.includes(next));
+    const candidates = safe.length ? safe : adjacent;
+    const closer = distance === undefined ? [] : candidates.filter(next => {
       const nextDistance = reachable.get(next);
       return nextDistance !== undefined && nextDistance < distance;
     });
     const bestDistance = closer.length ? Math.min(...closer.map(next => reachable.get(next)!)) : undefined;
     const preferred = bestDistance === undefined ? [] : closer.filter(next => reachable.get(next) === bestDistance);
-    const destinations = preferred.length ? preferred : adjacent;
+    const destinations = preferred.length ? preferred : candidates;
     if (destinations.length) {
       player.cell = destinations[randomInt(destinations.length)];
-      addLog(state, `${player.username} escaped the destroyed tunnel.`);
+      if (player.role === "explorer" && state.monsters.includes(player.cell)) {
+        eliminatePlayer(state, player, `${player.username} fled the destroyed tunnel into a monster and was devoured.`);
+      } else addLog(state, `${player.username} escaped the destroyed tunnel.`);
     } else {
       eliminatePlayer(state, player, `${player.username} was trapped when the tunnel was destroyed.`);
     }
@@ -391,9 +440,9 @@ function allTunnelsPlayed(state: DworfState) {
 }
 
 // Ends the active dwarf's turn: refill the hand, move the monsters, then pass the turn on.
-function endTurn(state: DworfState) {
+function endTurn(state: DworfState, refill = true) {
   const player = current(state);
-  while (!player.dead && player.tunnels.length < HAND_SIZE && state.deck.length > 0) player.tunnels.push(state.deck.shift()!);
+  while (refill && !player.dead && player.tunnels.length < state.handSize && state.deck.length > 0) player.tunnels.push(state.deck.shift()!);
   state.step = "turn";
   state.monsterQueue = state.monsters.map((_, index) => index);
   moveMonsters(state);
@@ -412,6 +461,43 @@ function nextTurn(state: DworfState) {
   skipEmptyHands(state);
 }
 
+// Moves the waiting monster along one of its equally short routes.
+function chooseMonsterRoute(state: DworfState, cell: number) {
+  const index = state.monsterQueue.shift()!;
+  state.monsterOptions = [];
+  state.step = "turn";
+  if (!moveMonster(state, index, cell, true)) moveMonsters(state);
+}
+
+const randomRoute = (state: DworfState) => state.monsterOptions[randomInt(state.monsterOptions.length)];
+
+// Takes a dwarf out of a running game. Their tunnels go back into the draw pile and their abilities to The Shop.
+function removeFromGame(state: DworfState, player: Player) {
+  const wasCurrent = current(state) === player;
+  addLog(state, `${player.username} left the game.`);
+  state.deck = shuffle([...state.deck, ...player.tunnels]);
+  state.row.push(...player.abilities);
+  player.tunnels = [];
+  player.abilities = [];
+  player.cell = null;
+
+  const explorersLeft = state.players.some(item => item !== player && item.role === "explorer" && !item.dead);
+  if (!explorersLeft) finish(state, "cultist", "elimination");
+  else if (wasCurrent) {
+    // Finish their turn without them: monsters still move, at random where the routes tie.
+    if (state.step === "monster") chooseMonsterRoute(state, randomRoute(state));
+    else endTurn(state, false);
+    while (state.phase === "playing" && state.step === "monster" && current(state) === player) chooseMonsterRoute(state, randomRoute(state));
+  }
+
+  const index = state.players.indexOf(player);
+  state.players.splice(index, 1);
+  if (index < state.turn) state.turn--;
+  if (state.turn >= state.players.length) state.turn = 0;
+  // Everyone still playing may have been devoured or left while the turn was finished.
+  if (state.phase === "playing" && !hasLivingExplorers(state)) finish(state, "cultist", "elimination");
+}
+
 function revealGoals(state: DworfState, cell: number, sides: string): boolean {
   let gold = false;
   for (const side of SIDES) {
@@ -419,6 +505,8 @@ function revealGoals(state: DworfState, cell: number, sides: string): boolean {
     const next = neighbour(cell, side);
     const goal = next === null ? undefined : goalAt(state, next);
     if (!goal || goal.revealed) continue;
+    if (goal.type === "monster") goal.monsterType ??= MONSTER_TYPES[randomInt(MONSTER_TYPES.length)];
+    addEvent(state, { type: "goal", cell: goal.cell, goal: goal.type, monsterType: goal.monsterType });
     goal.revealed = true;
     if (goal.type === "gold") {
       gold = true;
@@ -426,11 +514,91 @@ function revealGoals(state: DworfState, cell: number, sides: string): boolean {
     } else {
       state.tunnels[goal.cell] = "NESW";
       state.monsters.push(goal.cell);
-      state.monsterTypes.push(goal.monsterType ?? MONSTER_TYPES[randomInt(MONSTER_TYPES.length)]);
+      state.monsterTypes.push(goal.monsterType!);
       addLog(state, "The tunnel opens a monster's lair!");
     }
   }
   return gold;
+}
+
+interface BotPlacement { index: number; rot: number; cell: number; score: number }
+
+// Every legal placement, scored by how far its open ends still are from the given goals (lower is closer).
+function botPlacements(state: DworfState, player: Player, targets: number[], avoid: number[]): BotPlacement[] {
+  const out: BotPlacement[] = [];
+  player.tunnels.forEach((card, index) => {
+    for (const [rot, cells] of Object.entries(placements(state, card))) {
+      const sides = orient(card, Number(rot));
+      for (const cell of cells) {
+        const ends = SIDES.flatMap(side => {
+          const next = sides.includes(side) ? neighbour(cell, side) : null;
+          return next === null || sidesAt(state, next) !== null ? [] : [next];
+        });
+        if (ends.some(end => avoid.includes(end))) continue;
+        const open = ends.filter(end => targets.includes(end) || !goalAt(state, end));
+        const score = Math.min(1000, ...open.flatMap(end => targets.map(goal => Math.abs(rowOf(end) - rowOf(goal)) + Math.abs(colOf(end) - colOf(goal)))));
+        out.push({ index, rot: Number(rot), cell, score });
+      }
+    }
+  });
+  return out;
+}
+
+// A simple test bot. It only uses what its own dwarf knows.
+function dworfBotMove(state: DworfState, botId: string): Record<string, unknown> | null {
+  if (state.phase !== "playing") return null;
+  const me = current(state);
+  if (me?.id !== botId) return null;
+  const pick = <T,>(items: T[]) => items[randomInt(items.length)];
+  const cultist = me.role === "cultist";
+  const others = state.players.filter(player => player !== me && !player.dead);
+  const known = (player: Player) => me.knownDwarves[player.id];
+  const friends = others.filter(player => known(player) === me.role);
+  // Cultists know each other, so everyone else is a foe. Explorers only act against proven cultists.
+  const foes = others.filter(player => cultist ? known(player) !== "cultist" : known(player) === "cultist");
+  const allies = friends.length ? friends : others.filter(player => !foes.includes(player));
+
+  if (state.step === "monster") return { type: "monster", cell: randomRoute(state) };
+  if (state.step === "gift") return state.row.length && allies.length ? { type: "gift", card: pick(state.row), target: pick(allies).id } : { type: "skipgift" };
+
+  const hidden = state.goals.flatMap((goal, index) => goal.revealed ? [] : [{ index, cell: goal.cell, type: me.knownGoals[index] }]);
+  const abilities: Record<string, unknown>[] = [];
+  for (const card of new Set(me.abilities)) {
+    const play = (extra: Record<string, unknown>) => abilities.push({ type: "ability", card, ...extra });
+    if (card === "lookGoal") {
+      const unknown = hidden.filter(goal => !goal.type);
+      if (unknown.length && !hidden.some(goal => goal.type === "gold")) play({ goal: pick(unknown).index });
+    } else if (card === "lookDwarf") {
+      const unknown = others.filter(player => !known(player));
+      if (!cultist && unknown.length) play({ target: pick(unknown).id });
+    } else if (card === "destroyTunnel") {
+      const monsters = state.monsters.filter(cell => state.tunnels[cell]);
+      const free = Object.keys(state.tunnels).map(Number).filter(cell => !state.monsters.includes(cell) && cell !== me.cell);
+      if (!cultist && monsters.length) return { type: "ability", card, cell: pick(monsters) };
+      // Once a monster is awake, cultists keep its path to the ladder intact.
+      if (cultist && !state.monsters.length && free.length >= 3) play({ cell: pick(free) });
+    } else {
+      const key = card === "destroyPickaxe" || card === "fixPickaxe" ? "pickaxeBroken" : "lanternBroken";
+      const breaks = card === "destroyPickaxe" || card === "destroyLantern";
+      const targets = (breaks ? foes : allies).filter(player => player[key] !== breaks);
+      if (targets.length) play({ target: pick(targets).id });
+    }
+  }
+
+  let place: BotPlacement | undefined;
+  if (!me.pickaxeBroken && !me.lanternBroken) {
+    const gold = hidden.filter(goal => goal.type === "gold");
+    const aims = cultist ? hidden.filter(goal => goal.type === "monster") : gold.length ? gold : hidden.filter(goal => goal.type !== "monster");
+    const avoid = hidden.filter(goal => goal.type === (cultist ? "gold" : "monster"));
+    const options = botPlacements(state, me, aims.map(goal => goal.cell), avoid.map(goal => goal.cell));
+    // Cultists sometimes block the way with the least useful tunnel instead.
+    const obstruct = cultist && (aims.length === 0 || randomInt(3) === 0);
+    const best = obstruct ? Math.max(...options.map(option => option.score)) : Math.min(...options.map(option => option.score));
+    if (options.length) place = pick(options.filter(option => option.score === best));
+  }
+  if (abilities.length && (!place || randomInt(3) === 0)) return pick(abilities);
+  if (place) return { type: "place", index: place.index, rot: place.rot, cell: place.cell };
+  return me.tunnels.length ? { type: "pass", index: randomInt(me.tunnels.length) } : { type: "pass" };
 }
 
 export const dworf: GameModule<DworfState> = {
@@ -444,7 +612,7 @@ export const dworf: GameModule<DworfState> = {
 
   create: () => ({
     phase: "lobby", round: 0, nextOrder: 0, seats: {}, players: [], turn: 0, step: "turn", deck: [], row: [], tunnels: {}, goals: [], gems: [], monsters: [], monsterTypes: [],
-    monsterQueue: [], monsterOptions: [], log: [], winner: null, endReason: null
+    monsterQueue: [], monsterOptions: [], log: [], winner: null, endReason: null, handSize: HAND_SIZE, events: [], eventSeq: 0
   }),
 
   migrate(state) {
@@ -537,6 +705,7 @@ export const dworf: GameModule<DworfState> = {
         const at = me.abilities.indexOf(card);
         if (at < 0) return "ignore";
         const target = playerOf(state, message.target);
+        if (target?.dead) return { error: `${target.username} has been eliminated.` };
         const spend = () => me.abilities.splice(at, 1);
 
         switch (card) {
@@ -606,6 +775,7 @@ export const dworf: GameModule<DworfState> = {
         const target = playerOf(state, message.target);
         const at = state.row.indexOf(message.card as AbilityType);
         if (!target || target.id === actor.userId || at < 0) return { error: "Pick a card and another dwarf." };
+        if (target.dead) return { error: `${target.username} has been eliminated.` };
         state.row.splice(at, 1);
         target.abilities.push(message.card as AbilityType);
         addLog(state, `${name} gave the ${ABILITY_NAMES[message.card as AbilityType]} card to ${target.username}.`);
@@ -620,16 +790,22 @@ export const dworf: GameModule<DworfState> = {
         if (!active || state.step !== "monster") return "ignore";
         const { cell } = message;
         if (typeof cell !== "number" || !state.monsterOptions.includes(cell)) return "ignore";
-        const index = state.monsterQueue.shift()!;
-        state.monsterOptions = [];
-        state.step = "turn";
-        if (moveMonster(state, index, cell)) return "save";
-        moveMonsters(state);
+        chooseMonsterRoute(state, cell);
         return "save";
       }
       case "forcepass": {
-        if (!actor.isHost || state.phase !== "playing" || state.step !== "turn") return "ignore";
+        if (!actor.isHost || state.phase !== "playing") return "ignore";
         const player = current(state);
+        if (state.step === "monster") {
+          addLog(state, `The host picked a random monster route for ${player.username}.`);
+          chooseMonsterRoute(state, randomRoute(state));
+          return "save";
+        }
+        if (state.step === "gift") {
+          addLog(state, `${player.username} was force-passed by the host and gave no card.`);
+          endTurn(state);
+          return "save";
+        }
         if (player.tunnels.length > 0) {
           const index = randomInt(player.tunnels.length);
           player.tunnels.splice(index, 1);
@@ -645,11 +821,7 @@ export const dworf: GameModule<DworfState> = {
         if (!actor.isHost || state.phase !== "playing" || context.connected.has(current(state).id)) return "ignore";
         const player = current(state);
         if (state.step === "monster") {
-          const index = state.monsterQueue.shift()!;
-          const cell = state.monsterOptions[randomInt(state.monsterOptions.length)];
-          state.monsterOptions = [];
-          state.step = "turn";
-          if (!moveMonster(state, index, cell)) moveMonsters(state);
+          chooseMonsterRoute(state, randomRoute(state));
         } else if (state.step === "gift") {
           endTurn(state);
         } else {
@@ -688,12 +860,15 @@ export const dworf: GameModule<DworfState> = {
 
   kick(state, userId) {
     const seated = state.seats[userId];
-    const playerIndex = state.players.findIndex(player => player.id === userId);
-    if (!seated && playerIndex < 0) return false;
-    if (seated) delete state.seats[userId];
-    if (playerIndex >= 0) state.players.splice(playerIndex, 1);
+    const player = state.players.find(item => item.id === userId);
+    if (!seated && !player) return false;
+    delete state.seats[userId];
+    if (player && state.phase === "playing") removeFromGame(state, player);
+    else if (player) state.players = state.players.filter(item => item !== player);
     return true;
   },
+
+  botMove: (state, botId) => dworfBotMove(state, botId),
 
   participants: state => new Set(state.phase === "lobby" ? Object.keys(state.seats) : state.players.map(player => player.id)),
 
@@ -738,7 +913,7 @@ export const dworf: GameModule<DworfState> = {
       })) : [],
       turnId: state.phase === "playing" ? current(state)?.id ?? null : null,
       step: state.step,
-      tunnels: Object.entries(state.tunnels).map(([cell, sides]) => ({ cell: Number(cell), sides })),
+      tunnels: tunnelList(state),
       goals: state.goals.map((goal, index) => {
         const knownType = me?.knownGoals[index];
         const visible = goal.revealed || showRoles || knownType !== undefined;
@@ -754,7 +929,10 @@ export const dworf: GameModule<DworfState> = {
       monsters: state.monsters,
       monsterTypes: state.monsterTypes,
       lastTurn: state.lastTurn ?? [],
-      monsterNext: state.phase === "playing" ? state.monsters.flatMap(from => monsterOptions(state, from).map(to => ({ from, to }))) : [],
+      monsterNext: state.phase === "playing" ? monsterRoutes(state) : [],
+      // The monster that waits for a choice between equally short routes.
+      monsterActive: state.step === "monster" ? state.monsterQueue[0] ?? null : null,
+      events: state.events,
       row: state.row,
       deckCount: state.deck.length,
       log: state.log,
