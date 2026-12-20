@@ -1,6 +1,6 @@
 export const COOKALOOR_RECIPES = [
   { name: "cookaloor special", ingredients: ["bun", "salad", "meat_cooked", "cheese_chopped", "bun", "sausage_cooked", "cucumber_chopped", "bun", "fries", "ketchup", "bun"], points: 400, difficulty: 6 },
-  { name: "the mess", ingredients: ["meat_cooked", "salad", "ketchup", "cheese_chopped", "fried", "ketchup", "meat_cooked"], points: 350, difficulty: 6 },
+  { name: "the mess", ingredients: ["meat_cooked", "salad", "ketchup", "cheese_chopped", "fries", "ketchup", "meat_cooked"], points: 350, difficulty: 6 },
   { name: "tomadog", ingredients: ["bun", "ketchup", "sausage_cooked", "ketchup", "tomato_chopped", "ketchup", "tomato", "ketchup", "bun"], points: 350, difficulty: 6 },
   { name: "you want fries with that?", ingredients: ["fries", "fries", "ketchup", "fries", "fries", "ketchup"], points: 330, difficulty: 6 },
   { name: "Salad a la carte", ingredients: ["salad", "cucumber_chopped", "salad", "cheese_chopped", "salad", "ketchup"], points: 300, difficulty: 6 },

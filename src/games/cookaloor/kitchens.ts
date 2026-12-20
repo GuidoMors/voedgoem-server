@@ -5,6 +5,8 @@ interface KitchenLayout {
   id: number;
   name: string;
   teamsize: number;
+  // Fewest chefs that can play this kitchen; 1 when omitted.
+  minPlayers?: number;
   grid: string[][];
 }
 
@@ -24,7 +26,7 @@ const tileCodes: Record<string, string> = {
 };
 
 export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
-  const starts: { x: number; y: number; team: number }[] = [];
+  const starts: { x: number; y: number; team: number; order?: number }[] = [];
   const impastaStarts: { x: number; y: number; order: number }[] = [];
   const preplaced: { x: number; y: number; ingredients: string[]; tool: string; progress: number; progressType: string }[] = [];
   const trays: { x: number; y: number; order: number }[] = [];
@@ -34,8 +36,8 @@ export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
       if (trayCount !== undefined && /^[0-9a-i]$/.test(spawn[1])) {
         impastaStarts.push({ x, y, order: parseInt(spawn[1], 36) });
       } else {
-        if (/^[0-9]$/.test(spawn[1])) starts.push({ x, y, team: 1 });
-        if (/^[a-i]$/.test(spawn[1])) starts.push({ x, y, team: 2 });
+        if (/^[0-9]$/.test(spawn[1])) starts.push({ x, y, team: 1, order: parseInt(spawn[1], 36) });
+        if (/^[a-i]$/.test(spawn[1])) starts.push({ x, y, team: 2, order: parseInt(spawn[1], 36) });
       }
       return "floor1";
     }
@@ -76,7 +78,11 @@ export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
       }));
     }
   }
-  return { id: layout.id, name: layout.name, teamsize: layout.teamsize, grid, starts, preplaced };
+  if (trayCount === undefined) starts.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  return {
+    id: layout.id, name: layout.name, teamsize: layout.teamsize, minPlayers: layout.minPlayers ?? 1, grid,
+    starts: starts.map(({ x, y, team }) => ({ x, y, team })), preplaced
+  };
 }
 
 export const COOKALOOR_KITCHENS = Object.fromEntries(

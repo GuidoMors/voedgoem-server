@@ -205,6 +205,7 @@ async function connectToLobby(request: Request, env: Env, user: SessionUser, id:
   headers.set("x-lobby-game", lobby.game);
   headers.set("x-lobby-name", lobby.name);
   headers.set("x-is-lobby-host", lobby.hostId === user.id ? "1" : "0");
+  headers.set("x-keeps-stable-fields", new URL(request.url).searchParams.get("stable") === "1" ? "1" : "0");
   const { passwordHash } = await env.DB.prepare(`SELECT "passwordHash" FROM "lobbies" WHERE "id" = ?1`)
     .bind(id).first<{ passwordHash: string | null }>() ?? { passwordHash: null };
   if (passwordHash) headers.set("x-lobby-password-hash", passwordHash);
@@ -257,7 +258,17 @@ async function route(request: Request, env: Env): Promise<Response> {
     const { results } = await env.DB.prepare(
       `SELECT "kitchenId", "score", "players" FROM "cookaloorHighScores"`
     ).all<{ kitchenId: string; score: number; players: string }>();
-    return json({ scores: results.map(row => ({ ...row, players: JSON.parse(row.players) })) });
+    const scores = results.map(row => ({ ...row, players: JSON.parse(row.players) as { id: string; username: string }[] }));
+    // High scorers are often not in the viewer's lobby, so their avatars come along with the score.
+    const ids = [...new Set(scores.flatMap(score => score.players.map(player => player.id)))];
+    const avatars = new Map<string, ReturnType<typeof parseStoredAvatar>>();
+    if (ids.length) {
+      const { results: users } = await env.DB.prepare(
+        `SELECT "id", "avatar" FROM "users" WHERE "id" IN (SELECT "value" FROM json_each(?1))`
+      ).bind(JSON.stringify(ids)).all<{ id: string; avatar: string | null }>();
+      for (const user of users) avatars.set(user.id, parseStoredAvatar(user.avatar));
+    }
+    return json({ scores: scores.map(score => ({ ...score, players: score.players.map(player => ({ ...player, avatar: avatars.get(player.id) ?? null })) })) });
   }
   if (method === "GET" && path === "/api/pass-time/clocks") {
     const { results } = await env.DB.prepare(`SELECT "id", "clock" FROM "passTimeClocks" WHERE "deleted" = 0 ORDER BY "createdAt", "id"`).all<{ id: string; clock: string }>();

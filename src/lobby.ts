@@ -19,6 +19,7 @@ import {
   isDisplaySocket,
   isLobbyAuthenticated,
   isParticipatingSocket,
+  omitSentFields,
   passwordFailure,
   removeBotMembership,
   shouldHandleLobbyPassword
@@ -68,6 +69,8 @@ interface Attachment {
   passwordHash?: string;
   passwordAttempts?: number;
   avatar?: Avatar;
+  // The client keeps stable snapshot fields itself, so they need not be repeated.
+  keepsStableFields?: boolean;
 }
 
 const isAuthenticated = (who: Attachment) => isLobbyAuthenticated(who);
@@ -86,6 +89,8 @@ export class Lobby extends DurableObject<Env> {
   private lifecycleCounters: LobbyLifecycleCounters = createLobbyLifecycleCounters();
   private chatMessages: ChatMessage[] = [];
   private lastChatByUser = new Map<string, number>();
+  // Stable snapshot fields each connection already has. Empty after a restart, so they are then sent again.
+  private sentFields = new WeakMap<WebSocket, Map<string, unknown>>();
   private lastVolatileBroadcast = 0;
   private volatileTimer: ReturnType<typeof setTimeout> | null = null;
   private drawingStore: DrawingTileStore | null = null;
@@ -375,6 +380,7 @@ export class Lobby extends DurableObject<Env> {
       connectionActivated: false,
       passwordHash: request.headers.get("x-is-lobby-host") === "1" ? undefined : passwordHash,
       avatar: avatar ?? undefined,
+      keepsStableFields: request.headers.get("x-keeps-stable-fields") === "1",
       passwordAttempts: 0
     } satisfies Attachment);
     if (passwordHash && request.headers.get("x-is-lobby-host") !== "1") {
@@ -882,6 +888,12 @@ export class Lobby extends DurableObject<Env> {
       autoBots: !!state.autoBots
     };
 
+    const encode = (ws: WebSocket, who: Attachment, snapshot: Record<string, unknown>) => {
+      if (!game.stableFields || !who.keepsStableFields) return JSON.stringify(snapshot);
+      let sent = this.sentFields.get(ws);
+      if (!sent) this.sentFields.set(ws, sent = new Map());
+      return JSON.stringify(omitSentFields(snapshot, game.stableFields, sent));
+    };
     let cached: string | null = null;
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === exclude || ws.readyState !== WebSocket.READY_STATE_OPEN) continue;
@@ -890,7 +902,7 @@ export class Lobby extends DurableObject<Env> {
       let data: string | null = null;
       if (isDisplaySocket(who)) {
         // Displays get the spectator view and never count as connected players.
-        data = JSON.stringify({ ...shared, ...game.snapshot(state.data, DISPLAY_VIEWER, connectedIds) });
+        data = encode(ws, who, { ...shared, ...game.snapshot(state.data, DISPLAY_VIEWER, connectedIds) });
       } else if (who?.isAdmin && state.bots?.length) {
         // Admins also receive each bot's own view so they can play as them.
         const botViews = botSnapshotsForAdmin(
@@ -898,12 +910,13 @@ export class Lobby extends DurableObject<Env> {
           state.bots,
           botId => game.snapshot(state.data, botId, connectedIds)
         );
-        data = JSON.stringify({ ...shared, ...game.snapshot(state.data, who.userId, connectedIds), botViews });
+        data = encode(ws, who, { ...shared, ...game.snapshot(state.data, who.userId, connectedIds), botViews });
       } else {
         data = cached;
         if (!data) {
-          data = JSON.stringify({ ...shared, ...game.snapshot(state.data, who?.userId ?? "", connectedIds) });
-          if (!game.perViewer) cached = data;
+          data = encode(ws, who, { ...shared, ...game.snapshot(state.data, who.userId, connectedIds) });
+          // Connections can differ in which stable fields they still need.
+          if (!game.perViewer && !game.stableFields) cached = data;
         }
       }
       try { ws.send(data); } catch { /* socket is going away */ }

@@ -2,13 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cookaloor } from "./index";
 import { readFileSync } from "node:fs";
-import { COOKALOOR_TRANSITIONS } from "./data.generated";
+import { COOKALOOR_INGREDIENTS, COOKALOOR_TRANSITIONS } from "./data.generated";
 import { COOKALOOR_RECIPES } from "./recipes";
-import { buildKitchen, COOKALOOR_KITCHENS } from "./kitchens";
+import { buildKitchen, COOKALOOR_KITCHENS, createImpastaKitchen, IMPASTA_LAYOUTS } from "./kitchens";
 import { IMPASTA_LAYOUT } from "./kitchen-layouts";
 import { applyCombinations } from "./transitions";
 
 const cook = { userId: "u1", username: "Ada", isHost: true };
+const rival = { userId: "rival", username: "Rival", isHost: false };
+
+// Takes the host's seat, and in versus also fills the other team so that the round can start.
+function joinKitchen(state: ReturnType<typeof cookaloor.create>) {
+  cookaloor.handle(state, cook, { type: "seat" });
+  if (state.mode === "versus") cookaloor.handle(state, rival, { type: "seat" });
+}
 
 test("all Cookaloor modes select recipes from the editable recipe list", () => {
   const names = COOKALOOR_RECIPES.map(recipe => recipe.name);
@@ -17,7 +24,7 @@ test("all Cookaloor modes select recipes from the editable recipe list", () => {
     for (const mode of ["cooperative", "versus"] as const) {
       const state = cookaloor.create();
       cookaloor.handle(state, cook, { type: "setMode", mode });
-      cookaloor.handle(state, cook, { type: "seat" });
+      joinKitchen(state);
       assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
       assert.ok(state.recipes.length > 0);
       assert.ok(state.recipes.every(recipe => recipe.name.startsWith("Editable: ")));
@@ -851,7 +858,7 @@ test("walking away from an open Impasta ban selection does not use the ban", () 
   const actor = { userId: regularId, username: regular.username, isHost: false };
   faceImpastaTile(state, regularId, "banbutton");
   assert.equal(cookaloor.handle(state, actor, { type: "act" }), "save");
-  assert.equal(cookaloor.handle(state, actor, { type: "move", direction: "down" }), "save");
+  assert.equal(cookaloor.handle(state, actor, { type: "move", direction: "down" }), "volatile");
   assert.equal(regular.banMenuOpen, false);
   assert.equal(regular.banUsed, false);
   faceImpastaTile(state, regularId, "banbutton");
@@ -1019,7 +1026,7 @@ test("banned chefs keep walking but cannot pick up items or use stations", () =>
   Object.assign(state.players[otherId], { x: spot.x + 5, y: spot.y });
   target.hands = { ingredients: ["tomato"], tool: "plate", progress: 0, progressType: "" };
   state.items = [];
-  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "right" }), "save");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "right" }), "volatile");
   target.banMenuOpen = true;
   target.slip = { ticks: 20, dx: 1, dy: 0 };
   assert.equal(cookaloor.handle(state, regularActor, { type: "ban", targetId }), "save");
@@ -1036,8 +1043,8 @@ test("banned chefs keep walking but cannot pick up items or use stations", () =>
   tickFor(state, 2);
   assert.ok(Math.abs(target.x - initialX - 2 * (18 / 64) * (14 / 28) * 0.85) < 1e-10,
     "held movement continues at the reduced speed immediately after a ban");
-  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "left" }), "save");
-  assert.equal(cookaloor.handle(state, targetActor, { type: "stop" }), "save");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "move", direction: "left" }), "volatile");
+  assert.equal(cookaloor.handle(state, targetActor, { type: "stop" }), "volatile");
   const items = structuredClone(state.items);
   Object.assign(target, { x: items[0].x - 1.25, y: items[0].y, direction: "right" });
   const allowed = structuredClone(state);
@@ -1140,7 +1147,7 @@ test("finished matches persist before hibernation and can return durably to the 
     await t.test(mode, () => {
       const state = cookaloor.create();
       cookaloor.handle(state, cook, { type: "setMode", mode });
-      cookaloor.handle(state, cook, { type: "seat" });
+      joinKitchen(state);
       startPlaying(state);
       state.lives[1] = 1;
       state.recipes[0].timer = 1;
@@ -1170,7 +1177,7 @@ test("finished matches persist before hibernation and can return durably to the 
       assert.equal(cookaloor.snapshot(lobby, cook.userId, new Set([cook.userId])).phase, "lobby");
       assert.equal(cookaloor.tick(lobby), "ignore");
       assert.equal(cookaloor.tickMs!(lobby), null);
-      assert.deepEqual(lobby.seats, [cook.userId]);
+      assert.deepEqual(lobby.seats, mode === "versus" ? [cook.userId, rival.userId] : [cook.userId]);
     });
   }
 });
@@ -1243,7 +1250,7 @@ test("cooperative high scores retain the starting humans and exclude bot-assiste
 
   const versus = cookaloor.create();
   cookaloor.handle(versus, cook, { type: "setMode", mode: "versus" });
-  cookaloor.handle(versus, cook, { type: "seat" });
+  joinKitchen(versus);
   startPlaying(versus);
   versus.phase = "results";
   assert.equal(cookaloor.takeResult!(versus)?.cookaloorHighScore, undefined);
@@ -1316,7 +1323,7 @@ test("vertical movement stops at the shifted foot collision bounds on either sid
 function slippingGame(mode: "cooperative" | "versus" = "cooperative") {
   const state = cookaloor.create();
   cookaloor.handle(state, cook, { type: "setMode", mode });
-  cookaloor.handle(state, cook, { type: "seat" });
+  joinKitchen(state);
   startPlaying(state);
   const grid = cookaloor.snapshot(state, cook.userId, new Set()).grid;
   const spot = grid.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y })))
@@ -1505,7 +1512,7 @@ test("the 4.5-second start countdown freezes gameplay and timers in both modes",
       t.mock.timers.enable({ apis: ["Date"], now: 0 });
       const state = cookaloor.create();
       cookaloor.handle(state, cook, { type: "setMode", mode });
-      cookaloor.handle(state, cook, { type: "seat" });
+      joinKitchen(state);
       cookaloor.handle(state, cook, { type: "start" });
       const player = state.players.u1;
       player.hands.ingredients = ["tomato"];
@@ -1532,7 +1539,8 @@ test("the 4.5-second start countdown freezes gameplay and timers in both modes",
       assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).countdownSeconds, 0);
       assert.equal(state.elapsed, 0);
       assert.equal(state.elapsedTicks, 0);
-      assert.ok(state.recipes.every(recipe => recipe.timer === 120));
+      const timers = mode === "cooperative" ? [120, 150, 180] : [120, 120, 120, 120];
+      assert.deepEqual(state.recipes.map(recipe => recipe.timer), timers);
       assert.deepEqual({ x: player.x, y: player.y, direction: player.direction }, position);
       assert.deepEqual(player.hands.ingredients, ["tomato"]);
       assert.deepEqual(player.movement, { up: false, down: false, left: false, right: false });
@@ -1540,10 +1548,10 @@ test("the 4.5-second start countdown freezes gameplay and timers in both modes",
       assert.equal(dispenser.returnTicks, 0);
       assert.equal(dispenser.charges, initialCharges);
       assert.equal(cookaloor.tickMs!(state), Math.round(1000 / 28));
-      assert.equal(cookaloor.handle(state, cook, { type: "move", direction: "right" }), "save");
+      assert.equal(cookaloor.handle(state, cook, { type: "move", direction: "right" }), "volatile");
       tickFor(state, 28);
       assert.equal(state.elapsed, 1);
-      assert.ok(state.recipes.every(recipe => recipe.timer === 119));
+      assert.deepEqual(state.recipes.map(recipe => recipe.timer), timers.map(timer => timer - 1));
       assert.equal(pan.progress, 1);
       assert.equal(dispenser.returnTicks, 28);
     });
@@ -2078,4 +2086,165 @@ test("pickup selects the nearest eligible stack even across target-cell boundari
   player.y = floor.y - 0.2;
   cookaloor.handle(state, cook, { type: "act" });
   assert.equal(state.items.length, 1);
+});
+
+test("every recipe uses known ingredients and can be made in every kitchen", () => {
+  const sources: Record<string, string[]> = {
+    sausage_cooked: ["sausage"], meat_cooked: ["meat"], fries: ["potato"], ketchup: ["tomato"], tomato_chopped: ["tomato"],
+    cheese_chopped: ["cheese"], cucumber_chopped: ["cucumber"], salad: ["cabbage", "tomato"]
+  };
+  const kitchens = [
+    ...Object.values(COOKALOOR_KITCHENS),
+    ...Object.keys(IMPASTA_LAYOUTS).map(id => createImpastaKitchen(6, id))
+  ];
+  for (const recipe of COOKALOOR_RECIPES) {
+    for (const ingredient of recipe.ingredients) {
+      assert.ok(ingredient in COOKALOOR_INGREDIENTS, `${recipe.name} uses unknown ingredient ${ingredient}`);
+      for (const kitchen of kitchens) {
+        for (const source of sources[ingredient] ?? [ingredient]) {
+          assert.ok(kitchen.grid.some(row => row.includes(`${source}dispenser`)), `${kitchen.name} cannot make ${recipe.name}`);
+        }
+      }
+    }
+  }
+});
+
+test("Twowork needs three chefs and puts the third one in the lower half", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: "twowork" });
+  cookaloor.handle(state, cook, { type: "seat" });
+  cookaloor.handle(state, { userId: "u2", username: "Bea", isHost: false }, { type: "seat" });
+  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "Twowork needs at least 3 chefs." });
+  cookaloor.handle(state, { userId: "u3", username: "Cas", isHost: false }, { type: "seat" });
+  assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+  assert.deepEqual(state.order.map(id => state.players[id].y < 8), [true, true, false]);
+});
+
+test("a chef who leaves during a round drops what they hold", () => {
+  const state = impastaGame();
+  const plates = () => state.items.filter(item => item.tool === "plate").length;
+  const before = plates();
+  const taken = state.items.find(item => item.tool === "plate")!;
+  state.items = state.items.filter(item => item !== taken);
+  state.players.u2.hands = { ingredients: ["bun"], tool: "plate", progress: 0, progressType: "" };
+  assert.equal(cookaloor.kick!(state, "u2"), true);
+  assert.equal(plates(), before);
+  assert.deepEqual(state.items.at(-1)!.ingredients, ["bun"]);
+});
+
+test("versus needs both teams, splits chefs evenly and can end in a draw", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "seat" });
+  for (const id of ["u2", "u3", "u4"]) cookaloor.handle(state, { userId: id, username: id, isHost: false }, { type: "seat" });
+  cookaloor.handle(state, cook, { type: "setMode", mode: "versus" });
+  assert.deepEqual(state.order.map(id => state.players[id].team), [1, 2, 1, 2]);
+  for (const id of ["u2", "u4"]) cookaloor.handle(state, { userId: id, username: id, isHost: false }, { type: "setTeam", team: 1 });
+  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "Both teams need at least one chef." });
+  cookaloor.handle(state, { userId: "u2", username: "u2", isHost: false }, { type: "setTeam", team: 2 });
+  startPlaying(state);
+  state.lives = { 1: 1, 2: 1 };
+  state.recipes.forEach(recipe => { recipe.timer = 1; });
+  tickFor(state, 28);
+  assert.equal(state.phase, "results");
+  assert.equal(state.winner, null);
+  assert.ok(cookaloor.takeResult!(state)!.players.every(player => !player.won));
+});
+
+test("versus recipes get harder every four minutes", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setMode", mode: "versus" });
+  joinKitchen(state);
+  startPlaying(state);
+  state.elapsed = 239;
+  tickFor(state, 28);
+  assert.equal(state.difficulty, 2);
+});
+
+test("only wrong dishes count as failed, and early dishes keep the normal maximum bonus", () => {
+  const { state, player } = stationGame("submitcounter1");
+  const recipe = state.recipes[2];
+  recipe.points = 100;
+  assert.equal(recipe.timer, 180);
+  state.recipes = [recipe];
+  player.hands = { ingredients: [...recipe.ingredients], tool: "plate", progress: 0, progressType: "" };
+  cookaloor.handle(state, cook, { type: "act" });
+  assert.deepEqual([state.scores[1], state.completed[1], state.failed[1]], [150, 1, 0]);
+  player.hands = { ingredients: ["poop"], tool: "plate", progress: 0, progressType: "" };
+  cookaloor.handle(state, cook, { type: "act" });
+  assert.equal(state.failed[1], 1);
+});
+
+test("new lobbies do not all start with the same orders, and recipe ids stay unique", () => {
+  const starts = new Set<string>();
+  for (let game = 0; game < 30; game++) {
+    const state = cookaloor.create();
+    cookaloor.handle(state, cook, { type: "seat" });
+    cookaloor.handle(state, cook, { type: "start" });
+    starts.add(state.recipes.map(recipe => recipe.name).join());
+    assert.equal(new Set(state.recipes.map(recipe => recipe.id)).size, 3);
+  }
+  assert.ok(starts.size > 1);
+});
+
+test("opposite directions cancel out and disconnected chefs stop walking", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "seat" });
+  startPlaying(state);
+  const player = state.players.u1;
+  Object.assign(player, { x: 10, y: 3 });
+  cookaloor.handle(state, cook, { type: "move", movement: { up: false, down: false, left: true, right: true } });
+  tickFor(state, 5);
+  assert.equal(player.x, 10);
+  cookaloor.handle(state, cook, { type: "move", movement: { up: false, down: false, left: false, right: true } });
+  for (let i = 0; i < 14; i++) cookaloor.tick!(state, () => new Set(["u1"]));
+  assert.ok(player.x > 11);
+  for (let i = 0; i < 7; i++) cookaloor.tick!(state, () => new Set());
+  const stopped = player.x;
+  for (let i = 0; i < 14; i++) cookaloor.tick!(state, () => new Set());
+  assert.equal(player.x, stopped);
+});
+
+test("food on a plate or in a pan is not chopped", () => {
+  for (const tool of ["plate", "pan"]) {
+    const { state, player, board } = choppingGame("tomato_chopped");
+    state.items.push({ id: "food", x: board.x, y: board.y, ingredients: ["tomato_chopped"], tool: null, progress: 0, progressType: "" });
+    player.hands = { ingredients: [], tool, progress: 0, progressType: "" };
+    cookaloor.handle(state, cook, { type: "act" });
+    tickFor(state, 10 * 28);
+    const food = state.items.find(item => item.id === "food")!;
+    assert.deepEqual([food.ingredients, food.tool], [["tomato_chopped"], tool]);
+  }
+});
+
+test("a running round is saved every five seconds", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "seat" });
+  startPlaying(state);
+  const start = state.elapsedTicks;
+  const saves = Array.from({ length: 10 * 28 }, () => cookaloor.tick!(state)).flatMap((outcome, i) => outcome === "save" ? [start + i + 1] : []);
+  assert.deepEqual(saves, [5 * 28, 10 * 28]);
+});
+
+test("results report a new high score only when the record is beaten", async () => {
+  const round = async (record: number | null | Error, score: number) => {
+    const state = cookaloor.create();
+    cookaloor.handle(state, cook, { type: "seat" });
+    const env = { DB: { prepare: () => ({ bind: () => ({ first: async () => {
+      if (record instanceof Error) throw record;
+      return record === null ? null : { score: record };
+    } }) }) } };
+    const log = console.error;
+    console.error = () => {};
+    try { await cookaloor.prepare!(state, cook as never, { type: "start" }, env as never); } finally { console.error = log; }
+    startPlaying(state);
+    state.scores[1] = score;
+    assert.equal(cookaloor.snapshot(state, "u1", new Set()).newHighScore, false, "not during the round");
+    state.phase = "results";
+    return cookaloor.snapshot(state, "u1", new Set()).newHighScore;
+  };
+  assert.equal(await round(200, 201), true);
+  assert.equal(await round(200, 200), false);
+  assert.equal(await round(null, 50), true);
+  assert.equal(await round(null, 0), false);
+  assert.equal(await round(new Error("offline"), 500), false);
 });

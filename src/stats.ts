@@ -30,10 +30,12 @@ export const GAME_STATS: Record<string, StatDef[]> = {
   ],
   cookaloor: [
     games,
-    winRate,
-    { key: "bestScore", label: "Best score", format: "number", sql: `MAX("score")` },
+    // Cooperative ("cook") rounds always end when the lives run out, so they do not count toward the win rate.
+    { key: "winRate", label: "Win rate", format: "percent", sql: rate(`"role" <> 'cook'`, `"role" <> 'cook'`) },
+    // Only cooperative rounds have points.
+    { key: "bestScore", label: "Best co-op score", format: "number", sql: `MAX(CASE WHEN "role" = 'cook' THEN "score" END)` },
     { key: "completedRecipes", label: "Recipes completed", format: "number", sql: `SUM("extra")` },
-    { key: "avgScore", label: "Average score", format: "number", sql: `ROUND(AVG("score"))` }
+    { key: "avgScore", label: "Average co-op score", format: "number", sql: `ROUND(AVG(CASE WHEN "role" = 'cook' THEN "score" END))` }
   ],
   codenames: [
     games,

@@ -16,7 +16,8 @@ import {
   botSnapshotsForAdmin,
   removeBotMembership,
   lobbySummaryFields,
-  humanResultPlayers
+  humanResultPlayers,
+  omitSentFields
 } from "./lobby-helpers";
 
 test("Drawing errors identify the affected player or controlled bot", () => {
@@ -155,4 +156,20 @@ test("lobby summary exposes aggregate counts without player details", () => {
     pendingResultCount: 3,
     lifecycle
   });
+});
+
+test("stable snapshot fields are sent once per connection and again when they change", () => {
+  const grid = [["floor1"]];
+  const sent = new Map<string, unknown>();
+  const snapshot = { grid, timer: 1, botViews: { "bot-1": { grid, role: "x" } } };
+  const first = omitSentFields(snapshot, ["grid"], sent);
+  assert.equal(first.grid, grid);
+  assert.equal(first.unchanged, undefined);
+  assert.deepEqual(first.botViews, { "bot-1": { role: "x" } });
+  const second = omitSentFields({ grid, timer: 2 }, ["grid"], sent);
+  assert.deepEqual(second, { timer: 2, unchanged: ["grid"] });
+  const changed = omitSentFields({ grid: [["table1"]], timer: 3 }, ["grid"], sent);
+  assert.deepEqual(changed.grid, [["table1"]]);
+  assert.deepEqual(omitSentFields({ grid }, ["grid"], new Map()).grid, grid, "another connection gets its own copy");
+  assert.equal(snapshot.grid, grid, "the original snapshot is untouched");
 });

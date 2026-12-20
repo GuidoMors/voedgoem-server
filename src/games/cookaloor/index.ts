@@ -75,8 +75,11 @@ interface CookaloorState {
   order: string[];
   seats: string[];
   highScorePlayers: { id: string; username: string }[] | null;
+  // The kitchen's record when the round started (0 without one); null when unknown.
+  previousHighScore: number | null;
   items: GroundItem[];
   itemSequence: number;
+  recipeSequence: number;
   submissionSequence: number;
   submissions: { id: number; x: number; y: number; success: boolean; points: number | null; expiresAt: number }[];
   dispensers: { x: number; y: number; tile: string; charges: number; pendingReturns: number; returnTicks: number }[];
@@ -104,7 +107,12 @@ interface CookaloorState {
   log: { action: Record<string, unknown>; seq: number }[];
 }
 
+// Movement is only broadcast; a running round is saved this often, and at once after every other action.
+const SAVE_INTERVAL_SECONDS = 5;
+const CONNECTION_CHECK_TICKS = 7;
+const FIRST_RECIPE_STAGGER_SECONDS = 30;
 const MAX_PLAYERS = 8;
+const MIN_IMPASTA_PLAYERS = 3;
 const MAX_IMPASTA_PLAYERS = 12;
 const MAX_IMPASTA_RECIPES = 7;
 const IMPASTA_RECIPE_COUNT = 6;
@@ -201,7 +209,7 @@ function kitchen(state: CookaloorState) {
 function playableKitchens(mode: Mode) {
   if (mode === "impasta") {
     return Object.entries(IMPASTA_KITCHENS)
-      .map(([id, kitchens]) => ({ id, name: kitchens[0].name, teamsize: kitchens[0].teamsize }));
+      .map(([id, kitchens]) => ({ id, name: kitchens[0].name, teamsize: kitchens[0].teamsize, minPlayers: MIN_IMPASTA_PLAYERS }));
   }
   return Object.entries(KITCHENS)
     .filter(([, value]) => {
@@ -211,11 +219,16 @@ function playableKitchens(mode: Mode) {
       if (mode === "versus") return hasTeamGates;
       return !hasTeamGates && value.grid.some(row => row.includes("table1"));
     })
-    .map(([id, value]) => ({ id, name: value.name, teamsize: value.teamsize }));
+    .map(([id, value]) => ({ id, name: value.name, teamsize: value.teamsize, minPlayers: mode === "versus" ? 2 : value.minPlayers }));
 }
 
 function maxPlayersForMode(mode: Mode) {
   return mode === "impasta" ? MAX_IMPASTA_PLAYERS : MAX_PLAYERS;
+}
+
+function smallestTeam(state: CookaloorState): 1 | 2 {
+  const players = Object.values(state.players);
+  return players.filter(player => player.team === 2).length < players.filter(player => player.team === 1).length ? 2 : 1;
 }
 
 function impastaImposterCount(playerCount: number) {
@@ -225,20 +238,20 @@ function impastaImposterCount(playerCount: number) {
   return 1;
 }
 
-function createRecipe(state: CookaloorState, team: 1 | 2): CookRecipe {
+function createRecipe(state: CookaloorState, team: 1 | 2, timer = RECIPE_DURATION): CookRecipe {
   const eligible = COOKALOOR_RECIPES.filter(recipe =>
     recipe.difficulty === state.difficulty
   );
   const pool = eligible.length ? eligible : COOKALOOR_RECIPES.filter(recipe => recipe.difficulty === 1);
-  const def = pool[random(state, pool.length)];
+  const def = pool[secureRandomIndex(pool.length)];
   return {
-    id: `r${state.rngSeed}-${state.recipes.length}-${team}`,
+    id: `recipe-${++state.recipeSequence}`,
     name: def.name,
     ingredients: [...def.ingredients],
     points: def.points,
     difficulty: def.difficulty,
     team,
-    timer: RECIPE_DURATION
+    timer
   };
 }
 
@@ -553,8 +566,10 @@ function movePlayers(state: CookaloorState) {
     }
     const movement = player.movement;
     if (!movement.up && !movement.down && !movement.left && !movement.right) continue;
-    const horizontal = movement.left ? -1 : movement.right ? 1 : 0;
-    const vertical = movement.up ? -1 : movement.down ? 1 : 0;
+    // Opposite directions cancel each other out.
+    const horizontal = Number(movement.right) - Number(movement.left);
+    const vertical = Number(movement.down) - Number(movement.up);
+    if (horizontal === 0 && vertical === 0) continue;
     const walkingStep = state.mode === "impasta" && player.banned ? step * 0.85 : step;
     let dx = horizontal * walkingStep;
     let dy = vertical * walkingStep;
@@ -574,6 +589,16 @@ function movePlayers(state: CookaloorState) {
   }
 }
 
+// Nobody is steering the chef of a player who lost connection.
+function stopDisconnectedPlayers(state: CookaloorState, connected: () => Set<string>) {
+  const moving = Object.values(state.players).filter(player => Object.values(player.movement).some(Boolean));
+  if (!moving.length) return;
+  const ids = connected();
+  for (const player of moving) {
+    if (!ids.has(player.id)) player.movement = { up: false, down: false, left: false, right: false };
+  }
+}
+
 function stopManualProcessing(state: CookaloorState, playerId: string) {
   let changed = false;
   for (const item of state.items) {
@@ -589,6 +614,8 @@ function beginProcessing(state: CookaloorState, item: GroundItem, player: CookPl
   const def = TILES[getTile(state, item.x, item.y)];
   if (!["chop", "cook", "clean"].includes(def?.action)) return;
   if (def.isForTools ? !item.tool : !item.ingredients.length) return;
+  // Food on a plate or in a pan is safe on the cutting board.
+  if (def.action === "chop" && item.tool) return;
   if (item.progressType !== def.action) item.progress = 0;
   item.progressType = def.action;
   if (def.progressType === "manual") item.processingPlayerId = player.id;
@@ -650,8 +677,8 @@ function updatePlateReturns(state: CookaloorState) {
   }
 }
 
-function replaceOnTeam(state: CookaloorState, team: 1 | 2) {
-  state.recipes.push(createRecipe(state, team));
+function replaceOnTeam(state: CookaloorState, team: 1 | 2, timer?: number) {
+  state.recipes.push(createRecipe(state, team, timer));
 }
 
 function expireRecipe(state: CookaloorState, recipe: CookRecipe) {
@@ -681,7 +708,7 @@ function submitStack(state: CookaloorState, player: CookPlayer, stack: GroundIte
     state.recipes = state.recipes.filter(recipe => recipe.id !== match.id);
     state.completed[team]++;
     if (state.mode === "cooperative") {
-      const bonus = 1 + 0.5 * (match.timer / RECIPE_DURATION);
+      const bonus = 1 + 0.5 * Math.min(1, match.timer / RECIPE_DURATION);
       points = Math.floor(match.points * bonus);
       state.scores[1] += points;
       replaceOnTeam(state, 1);
@@ -699,7 +726,7 @@ function submitStack(state: CookaloorState, player: CookPlayer, stack: GroundIte
     points,
     expiresAt: Date.now() + SUBMISSION_EFFECT_MS
   });
-  if (state.mode === "cooperative" || !match) state.failed[team]++;
+  if (!match) state.failed[team]++;
   state.items = state.items.filter(item => item !== stack);
   queueDirtyPlate(state);
 }
@@ -714,7 +741,8 @@ function checkWin(state: CookaloorState) {
     }
   } else {
     if (state.lives[1] <= 0 || state.lives[2] <= 0) {
-      state.winner = state.lives[1] <= 0 ? 2 : 1;
+      // Both teams running out together is a draw.
+      state.winner = state.lives[1] > 0 ? 1 : state.lives[2] > 0 ? 2 : null;
       state.phase = "results";
       state.recorded = false;
     }
@@ -741,7 +769,9 @@ function startGame(state: CookaloorState) {
   state.completed = { 1: 0, 2: 0 };
   state.failed = { 1: 0, 2: 0 };
   state.expired = { 1: 0, 2: 0 };
-  state.lives = { 1: 3, 2: state.mode === "versus" ? 3 : 3 };
+  state.lives = { 1: 3, 2: 3 };
+  state.winner = null;
+  state.rngSeed = secureRandomIndex(0x1_0000_0000) || 1;
   state.fiveMinuteRecipeAdded = false;
   state.recipes = [];
   state.items = [];
@@ -784,7 +814,7 @@ function startGame(state: CookaloorState) {
   }
   const startCount = state.mode === "cooperative" ? 3 : 2;
   for (let i = 0; i < startCount; i++) {
-    if (state.mode === "cooperative") replaceOnTeam(state, 1);
+    if (state.mode === "cooperative") replaceOnTeam(state, 1, RECIPE_DURATION + i * FIRST_RECIPE_STAGGER_SECONDS);
     else {
       replaceOnTeam(state, 1);
       replaceOnTeam(state, 2);
@@ -804,8 +834,10 @@ export const cookaloor: GameModule<CookaloorState> = {
     order: [],
     seats: [],
     highScorePlayers: null,
+    previousHighScore: null,
     items: [],
     itemSequence: 0,
+    recipeSequence: 0,
     submissionSequence: 0,
     submissions: [],
     dispensers: [],
@@ -834,6 +866,8 @@ export const cookaloor: GameModule<CookaloorState> = {
   }),
   migrate(state) {
     state.highScorePlayers ??= null;
+    state.previousHighScore ??= null;
+    state.recipeSequence ??= 0;
     state.dispensers ??= [];
     state.items ??= [];
     state.itemSequence ??= 0;
@@ -881,6 +915,20 @@ export const cookaloor: GameModule<CookaloorState> = {
       }
     }
   },
+  stableFields: ["grid"],
+  async prepare(state, actor, message, env) {
+    if (message.type !== "start" || state.phase !== "lobby" || !actor.isHost) return;
+    state.previousHighScore = null;
+    if (state.mode !== "cooperative") return;
+    try {
+      const row = await env.DB.prepare(`SELECT "score" FROM "cookaloorHighScores" WHERE "kitchenId" = ?1`)
+        .bind(state.kitchenId).first<{ score: number }>();
+      state.previousHighScore = row?.score ?? 0;
+    } catch (error) {
+      // Only the "new high score" message depends on this, so the round can still start.
+      console.error("Could not load the Cookaloor high score.", error);
+    }
+  },
   connect(state, userId) {
     const player = state.players[userId];
     if (!player || player.connected) return false;
@@ -891,8 +939,13 @@ export const cookaloor: GameModule<CookaloorState> = {
     return false;
   },
   kick(state, userId) {
-    if (!state.players[userId]) return false;
+    const player = state.players[userId];
+    if (!player) return false;
     stopManualProcessing(state, userId);
+    if (state.phase === "playing" && (player.hands.ingredients.length || player.hands.tool)) {
+      const drop = closestDropTile(state, player) ?? { x: Math.floor(player.x + 0.5), y: Math.floor(player.y + 0.5) };
+      addGroundItem(state, drop.x, drop.y, player.hands);
+    }
     delete state.players[userId];
     state.seats = state.seats.filter(id => id !== userId);
     state.order = state.order.filter(id => id !== userId);
@@ -918,7 +971,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     }
     return Math.round(1000 / MOVEMENT_UPDATES_PER_SECOND);
   },
-  tick(state) {
+  tick(state, connected) {
     if (state.phase !== "playing") return "ignore";
     if (state.countdownEndsAt > 0) {
       if (startCountdownSeconds(state) === 0) state.countdownEndsAt = 0;
@@ -927,12 +980,13 @@ export const cookaloor: GameModule<CookaloorState> = {
     if (resolveImpastaDeadlines(state)) return "save";
     state.elapsedTicks++;
     state.submissions = state.submissions.filter(submission => submission.expiresAt > Date.now());
+    if (connected && state.elapsedTicks % CONNECTION_CHECK_TICKS === 0) stopDisconnectedPlayers(state, connected);
     movePlayers(state);
     updateProcessing(state);
     updatePlateReturns(state);
     if (state.elapsedTicks % MOVEMENT_UPDATES_PER_SECOND !== 0) return "volatile";
     state.elapsed++;
-    if (state.mode === "cooperative") state.difficulty = Math.min(6, 1 + Math.floor(state.elapsed / 240));
+    if (state.mode !== "impasta") state.difficulty = Math.min(6, 1 + Math.floor(state.elapsed / 240));
     if (state.mode === "versus" && state.elapsed === 300 && !state.fiveMinuteRecipeAdded) {
       state.fiveMinuteRecipeAdded = true;
       replaceOnTeam(state, 1);
@@ -945,7 +999,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       }
     }
     checkWin(state);
-    return state.phase !== "playing" ? "save" : "volatile";
+    return state.phase !== "playing" || state.elapsed % SAVE_INTERVAL_SECONDS === 0 ? "save" : "volatile";
   },
   takeResult(state) {
     if (state.phase !== "results" || state.recorded) return null;
@@ -1054,6 +1108,10 @@ export const cookaloor: GameModule<CookaloorState> = {
       scores: state.scores,
       completed: state.completed,
       failed: state.failed,
+      expired: state.expired,
+      newHighScore: state.phase === "results" && state.mode === "cooperative" && state.previousHighScore !== null &&
+        !!state.highScorePlayers?.length && state.highScorePlayers.every(player => !player.id.startsWith("bot-")) &&
+        state.scores[1] > state.previousHighScore,
       winner: state.winner,
       you: state.players[viewerId]?.id ?? null
     };
@@ -1066,7 +1124,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       if (state.phase !== "lobby" || state.players[actor.userId]) return "ignore";
       if (state.seats.length >= maxPlayersForMode(state.mode)) return { error: "The player slots are full." };
       const team = state.mode === "versus"
-        ? (message.team === 2 ? 2 : 1)
+        ? (message.team === 1 || message.team === 2 ? message.team : smallestTeam(state))
         : 1;
       const player = createPlayer(actor.userId, actor.username, state, team);
       state.players[actor.userId] = player;
@@ -1089,10 +1147,11 @@ export const cookaloor: GameModule<CookaloorState> = {
       if (state.seats.length > maxPlayersForMode(message.mode)) {
         return { error: `This mode supports at most ${maxPlayersForMode(message.mode)} chefs.` };
       }
+      if (state.mode === message.mode) return "ignore";
       state.mode = message.mode;
-      for (const player of Object.values(state.players)) {
-        if (state.mode !== "versus") player.team = 1;
-      }
+      state.order.forEach((id, index) => {
+        state.players[id].team = state.mode === "versus" && index % 2 === 1 ? 2 : 1;
+      });
       state.kitchenId = state.mode === "versus" ? "classico"
         : state.mode === "impasta" ? DEFAULT_IMPASTA_KITCHEN_ID
           : "groupbananza";
@@ -1117,7 +1176,13 @@ export const cookaloor: GameModule<CookaloorState> = {
     if (type === "start") {
       if (state.phase !== "lobby" || !actor.isHost) return "ignore";
       if (state.seats.length === 0) return { error: "At least one player is required." };
-      if (state.mode === "impasta" && state.seats.length < 3) return { error: "Impasta needs at least 3 chefs." };
+      if (state.mode === "impasta" && state.seats.length < MIN_IMPASTA_PLAYERS) return { error: `Impasta needs at least ${MIN_IMPASTA_PLAYERS} chefs.` };
+      if (state.mode === "versus" && ([1, 2] as const).some(team => !Object.values(state.players).some(player => player.team === team))) {
+        return { error: "Both teams need at least one chef." };
+      }
+      if (state.mode === "cooperative" && state.seats.length < kitchen(state).minPlayers) {
+        return { error: `${kitchen(state).name} needs at least ${kitchen(state).minPlayers} chefs.` };
+      }
       if (state.seats.length > maxPlayersForMode(state.mode)) return { error: `This mode supports at most ${maxPlayersForMode(state.mode)} chefs.` };
       startGame(state);
       return "save";
@@ -1175,14 +1240,14 @@ export const cookaloor: GameModule<CookaloorState> = {
       }
       if (player.banMenuOpen && Object.values(player.movement).some(Boolean)) player.banMenuOpen = false;
       if (!player.slip) player.direction = movementDirection(player.movement) ?? player.direction;
-      return "save";
+      return "volatile";
     }
     if (type === "stop") {
       if (state.phase !== "playing") return "ignore";
       const player = state.players[actor.userId];
       if (!player) return "ignore";
       player.movement = { up: false, down: false, left: false, right: false };
-      return "save";
+      return "volatile";
     }
     if (type === "cancelBan") {
       if (state.phase !== "playing") return "ignore";

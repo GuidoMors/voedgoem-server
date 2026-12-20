@@ -27,7 +27,10 @@ Add a regular kitchen to `COOKALOOR_KITCHEN_LAYOUTS` with a unique key and
 numeric `id`, a `name`, `teamsize` and `grid`. The key is its saved map ID, so
 avoid renaming existing keys. Use consistent row widths and enough accessible
 starting locations. Team gates determine whether it appears in versus or
-cooperative; see below. Edit the keyed `IMPASTA_LAYOUT` entries separately for
+cooperative; see below. Start numbers are used in order, so in a split kitchen
+they decide which half each chef gets. Set `minPlayers` when a cooperative
+kitchen cannot be played with fewer chefs (Twowork needs 3). Every kitchen must
+be able to make every recipe; a test checks this. Edit the keyed `IMPASTA_LAYOUT` entries separately for
 Impasta. Keep existing keys stable: `hellskitchen` retains the saved ID
 `impasta-small-kitchen`; other keys use `impasta-` followed by the key.
 
@@ -69,6 +72,29 @@ Tile codes:
   Aborting clears the countdown; restarting gets a fresh 4.5 seconds. Migration
   defaults missing countdowns to zero so existing matches are not interrupted.
 
+## Orders and versus teams
+
+- Orders are drawn with secure randomness; the same dish can be open twice.
+- The first cooperative orders expire after 120, 150 and 180 seconds, so one slow
+  start cannot cost all lives at once. The time bonus is capped at 50%.
+- In both modes the recipe level rises every 240 seconds, up to 6.
+- Versus needs a chef on both teams. Switching to versus splits the seated chefs;
+  joining without a team picks the smallest one. If both teams lose their last
+  life in the same second, it is a draw: `winner` is `null` and nobody wins.
+- `failed` counts only wrong dishes. Results also show `expired`.
+
+## Saving and snapshots
+
+- `move` and `stop` are volatile: they follow the normal 100 ms broadcast. A
+  running round is saved every five seconds and after every other action, so a
+  restart can move chefs back by at most five seconds.
+- `grid` is a stable field (`stableFields`): connections opened with `stable=1`
+  receive it once and again only when the kitchen changes. Keep returning the
+  same `grid` object for an unchanged kitchen.
+- Opposite directions cancel out. Chefs of disconnected players stop walking.
+- A chef who leaves or is removed during a round drops the held stack on the
+  nearest free floor or counter tile.
+
 ## Finishing and returning to the lobby
 
 - The tick that exhausts a team's lives returns `save`, not `volatile`. This
@@ -104,7 +130,8 @@ Tile codes:
 - Completion applies exactly one `chop` transition from the generated
   `transitions.json` rules, then stops. For example, tomato becomes
   `tomato_chopped`; another separate chopping interaction makes ketchup.
-  As in the original game, unmatched chopping inputs become `poop`.
+  As in the original game, unmatched chopping inputs become `poop`. Nothing is
+  chopped while a plate or pan is on the board.
 - Sinks work the same way: place the dirty dish on the sink, remain stationary
   for `tile.progress + 1` seconds (currently four), then collect the clean plate.
   Moving, another interaction or pickup interrupts washing and retains progress.
@@ -151,6 +178,10 @@ Tile codes:
   Bot-assisted rounds, aborted rounds and older in-progress rounds without a
   starting roster are ineligible. Ties retain the earlier record.
   Apply migration `0017_cookaloor_highscores.sql` before deploying this server.
+- The record is read when the round starts, so that `newHighScore` in results can
+  tell whether it was beaten. If it cannot be read, the round still starts.
+- Statistics leave cooperative rounds out of the win rate and use only
+  cooperative rounds for best and average score.
 
 ## Dish supply and returns
 

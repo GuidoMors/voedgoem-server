@@ -86,6 +86,9 @@ export interface GameModule<S> {
   // Returns the finished game's per-player results once, then marks them as recorded.
   takeResult?(state: S): GameResult | null;
   snapshot(state: S, viewerId: string, connected: Set<string>): Record<string, unknown>;
+  // Large snapshot fields that rarely change and are the same for every viewer. snapshot() must return the same
+  // object for as long as the value is unchanged; the lobby then sends it to each connection only once.
+  stableFields?: readonly string[];
 }
 
 export interface CookaloorHighScore {
