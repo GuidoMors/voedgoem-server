@@ -126,6 +126,40 @@ export function omitSentFields(
   return result;
 }
 
+interface LogEntry { id: number }
+
+// Replaces each log field the connection already has by the entries added and the ids removed since then.
+// `sent` remembers the ids per field; call this only for a snapshot that is really sent.
+export function omitSentLogEntries(
+  snapshot: Record<string, unknown>,
+  fields: readonly string[],
+  sent: Map<string, Set<number>>,
+  prefix = ""
+): Record<string, unknown> {
+  const result = { ...snapshot };
+  const logChanges: Record<string, { added: LogEntry[]; removed: number[] }> = {};
+  for (const field of fields) {
+    const entries = snapshot[field];
+    if (!Array.isArray(entries)) continue;
+    const key = prefix + field;
+    const previous = sent.get(key);
+    const ids = new Set((entries as LogEntry[]).map(entry => entry.id));
+    sent.set(key, ids);
+    if (!previous) continue;
+    delete result[field];
+    logChanges[field] = {
+      added: (entries as LogEntry[]).filter(entry => !previous.has(entry.id)),
+      removed: [...previous].filter(id => !ids.has(id))
+    };
+  }
+  if (Object.keys(logChanges).length) result.logChanges = logChanges;
+  if (snapshot.botViews && typeof snapshot.botViews === "object") {
+    result.botViews = Object.fromEntries(Object.entries(snapshot.botViews as Record<string, Record<string, unknown>>)
+      .map(([id, view]) => [id, omitSentLogEntries(view, fields, sent, `${id}/`)]));
+  }
+  return result;
+}
+
 export function removeBotMembership(
   game: {
     kick?: (state: unknown, userId: string) => boolean;

@@ -20,6 +20,7 @@ import {
   isLobbyAuthenticated,
   isParticipatingSocket,
   omitSentFields,
+  omitSentLogEntries,
   passwordFailure,
   removeBotMembership,
   shouldHandleLobbyPassword
@@ -71,6 +72,8 @@ interface Attachment {
   avatar?: Avatar;
   // The client keeps stable snapshot fields itself, so they need not be repeated.
   keepsStableFields?: boolean;
+  // The client keeps log fields, such as messages, and only needs what changed in them.
+  keepsLogs?: boolean;
 }
 
 const isAuthenticated = (who: Attachment) => isLobbyAuthenticated(who);
@@ -91,6 +94,9 @@ export class Lobby extends DurableObject<Env> {
   private lastChatByUser = new Map<string, number>();
   // Stable snapshot fields each connection already has. Empty after a restart, so they are then sent again.
   private sentFields = new WeakMap<WebSocket, Map<string, unknown>>();
+  private sentLogs = new WeakMap<WebSocket, Map<string, Set<number>>>();
+  // Drawing loads each connection has started, so that they can be released when it closes.
+  private drawingLoads = new WeakMap<WebSocket, Set<string>>();
   private lastVolatileBroadcast = 0;
   private volatileTimer: ReturnType<typeof setTimeout> | null = null;
   private drawingStore: DrawingTileStore | null = null;
@@ -381,6 +387,7 @@ export class Lobby extends DurableObject<Env> {
       passwordHash: request.headers.get("x-is-lobby-host") === "1" ? undefined : passwordHash,
       avatar: avatar ?? undefined,
       keepsStableFields: request.headers.get("x-keeps-stable-fields") === "1",
+      keepsLogs: request.headers.get("x-keeps-logs") === "1",
       passwordAttempts: 0
     } satisfies Attachment);
     if (passwordHash && request.headers.get("x-is-lobby-host") !== "1") {
@@ -751,7 +758,20 @@ export class Lobby extends DurableObject<Env> {
     // Navigating away, closing a tab, and losing network activity are "leave"
     // views, not removal from the game. Only explicit host kick or player
     // leave/unseat actions may change game membership.
+    this.releaseDrawingLoads(closing);
     this.broadcast(closing);
+  }
+
+  private releaseDrawingLoads(ws: WebSocket) {
+    const loads = this.drawingLoads.get(ws);
+    const who = ws.deserializeAttachment() as Attachment | null;
+    if (!loads?.size || !who || this.state?.game !== "droewgoem") return;
+    this.drawingLoads.delete(ws);
+    try {
+      for (const id of loads) this.drawings().cancelSnapshot(id, who.userId);
+    } catch (error) {
+      console.error("Could not release drawing loads.", error);
+    }
   }
 
   private authenticatedSocketsForUser(userId: string, exclude?: WebSocket) {
@@ -836,6 +856,7 @@ export class Lobby extends DurableObject<Env> {
       const store = this.drawings();
       if (message.type === "drawing:cancel") {
         store.cancelSnapshot(requestId, who.userId);
+        this.drawingLoads.get(ws)?.delete(requestId);
         return;
       }
       if (!canViewDrawing(state.data as DroewgoemState, viewerId, boardId)) {
@@ -844,6 +865,10 @@ export class Lobby extends DurableObject<Env> {
       }
       if (message.type === "drawing:load") {
         const revision = store.beginSnapshot(boardId, who.userId, requestId, Date.now());
+        if (revision !== null) {
+          const loads = this.drawingLoads.get(ws) ?? new Set<string>();
+          this.drawingLoads.set(ws, loads.add(requestId));
+        }
         ws.send(JSON.stringify({ type: revision === null ? "drawing:busy" : "drawing:begin", boardId, requestId, revision }));
         return;
       }
@@ -853,6 +878,7 @@ export class Lobby extends DurableObject<Env> {
         ws.send(JSON.stringify({ type: "drawing:expired", boardId, requestId }));
         return;
       }
+      if (chunk.done) this.drawingLoads.get(ws)?.delete(requestId);
       const tiles = chunk.tiles.map(tile => {
         if (typeof tile.tile !== "number" || !(tile.pixels instanceof ArrayBuffer)) throw new Error("Invalid drawing tile.");
         const bytes = new Uint8Array(tile.pixels);
@@ -889,6 +915,11 @@ export class Lobby extends DurableObject<Env> {
     };
 
     const encode = (ws: WebSocket, who: Attachment, snapshot: Record<string, unknown>) => {
+      if (game.logFields && who.keepsLogs) {
+        let logs = this.sentLogs.get(ws);
+        if (!logs) this.sentLogs.set(ws, logs = new Map());
+        snapshot = omitSentLogEntries(snapshot, game.logFields, logs);
+      }
       if (!game.stableFields || !who.keepsStableFields) return JSON.stringify(snapshot);
       let sent = this.sentFields.get(ws);
       if (!sent) this.sentFields.set(ws, sent = new Map());
@@ -916,7 +947,7 @@ export class Lobby extends DurableObject<Env> {
         if (!data) {
           data = encode(ws, who, { ...shared, ...game.snapshot(state.data, who.userId, connectedIds) });
           // Connections can differ in which stable fields they still need.
-          if (!game.perViewer && !game.stableFields) cached = data;
+          if (!game.perViewer && !game.stableFields && !game.logFields) cached = data;
         }
       }
       try { ws.send(data); } catch { /* socket is going away */ }

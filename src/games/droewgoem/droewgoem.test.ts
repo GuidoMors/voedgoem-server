@@ -22,6 +22,13 @@ function game(mode: "rounds" | "telephone", ids = ["a", "b", "c"], blindMode = f
   return state;
 }
 
+/** Ends the moment in which everyone sees the answer. */
+function passAnswer(state: DroewgoemState) {
+  assert.equal(state.step, "answer");
+  state.deadline = 1;
+  assert.equal(droewgoem.tick!(state), "save");
+}
+
 function selectAll(state: DroewgoemState, ids: string[]) {
   for (const id of ids) {
     while (state.selections[id].choices.length) assert.equal(handle(state, id, { type: "choose", index: 0 }), "save");
@@ -362,7 +369,7 @@ test("One-letter-off guesses produce a private hint only for unguessed answers",
     const before = hints("b").length;
     assert.equal(handle(state, "b", { type: "guess", text: guess }), "save");
     assert.equal(hints("b").length, before + 1);
-    assert.equal(hints("b").at(-1)?.text, "You are on letter off!");
+    assert.equal(hints("b").at(-1)?.text, "You are one letter off!");
   }
   assert.equal(hints("a").length, 0);
   assert.equal(hints("c").length, 0);
@@ -417,10 +424,34 @@ test("Victory chat is restricted to the drawer and players who completed the cur
   assert.ok(view("d").messages.some(message => message.text === "drawer secret"));
   assert.ok(view("d").messages.some(message => message.text === "apple" && message.channel === "victory"));
   assert.equal(droewgoem.kick?.(state, "a"), true);
+  passAnswer(state);
   assert.equal(state.victoryMessages.length, 0);
   assert.equal(view("b").victoryChat, false);
   assert.ok(!view("b").messages.some(message => message.channel === "victory"));
   assert.ok(view("b").messages.some(message => message.text === "correctly guessed the sentence!"));
+});
+
+test("Guesses carry their sender, time and turn, and stay for the whole game", () => {
+  const state = game("rounds", ["a", "b", "c"]);
+  const view = (id: string) => droewgoem.snapshot(state, id, new Set(connected.keys())) as {
+    turn: number; turnStartedAt: number; messages: { text: string; userId?: string; at?: number; turn?: number }[];
+  };
+  selectAll(state, ["a"]);
+  assert.equal(view("b").turn, 1);
+  assert.equal(handle(state, "b", { type: "guess", text: "first turn guess" }), "save");
+  assert.equal(droewgoem.kick?.(state, "a"), true);
+  assert.equal(view("b").turn, 1);
+  passAnswer(state);
+  assert.equal(view("b").turn, 2);
+  selectAll(state, ["b"]);
+  assert.equal(handle(state, "c", { type: "guess", text: "second turn guess" }), "save");
+  const messages = view("b").messages;
+  assert.deepEqual(messages.map(({ text, userId, turn }) => ({ text, userId, turn })), [
+    { text: "first turn guess", userId: "b", turn: 1 },
+    { text: "second turn guess", userId: "c", turn: 2 }
+  ]);
+  assert.ok(messages.every(message => typeof message.at === "number"));
+  assert.ok(view("b").turnStartedAt > 0);
 });
 
 test("Rounds reveal the same balanced random hints progressively until ten seconds remain", () => {
@@ -630,6 +661,10 @@ test("Selection and drawing deadlines advance even after an early timer callback
     assert.equal(droewgoem.tick?.(state), "ignore");
     now += 14_000;
     assert.equal(droewgoem.tick?.(state), "save");
+    assert.equal(state.step, "answer");
+    assert.equal(state.deadline - now, 5_000);
+    now += 5_000;
+    assert.equal(droewgoem.tick?.(state), "save");
     assert.equal(state.step, "select");
     assert.equal(state.drawerIndex, 1);
     now += 30_000;
@@ -802,6 +837,8 @@ test("Rounds presents both word rows together from round two", () => {
       selectAll(state, [id]);
       now = state.deadline;
       assert.equal(droewgoem.tick?.(state), "save");
+      now = state.deadline;
+      assert.equal(droewgoem.tick?.(state), "save");
     }
     assert.equal(state.round, 2);
     assert.equal(state.selections.a.groups?.length, 2);
@@ -870,7 +907,7 @@ test("Game preparation includes fresh banned answers but excludes banned stored 
   } as unknown as D1Database;
   await droewgoem.prepare?.(state, actor("a", true), { type: "start" }, { DB: db } as Env);
   assert.deepEqual(state.pool, [
-    { category: "animals", word: "Red Fox", preSentence: "next to a", current: true },
+    { category: "animals", word: "Red Fox", preSentence: "next to a", current: true, by: "a" },
     { category: "animals", word: "Blue Whale", preSentence: "next to a", current: false }
   ]);
   assert.ok(state.fallback.every(word => word.category === "animals" && word.word.toLowerCase() !== "red fox"));
@@ -891,6 +928,7 @@ test("Fresh answers are offered across successive Rounds turns before stored wor
   selectAll(state, ["a"]);
   state.deadline = Date.now() - 1;
   droewgoem.tick!(state);
+  passAnswer(state);
   assert.deepEqual(new Set(state.selections.b.choices.map(choice => choice.word)), new Set(["fresh-3", "fresh-4", "fresh-5"]));
   assert.equal(state.offeredFresh.length, 6);
 });
@@ -925,9 +963,12 @@ test("Telephone selects remaining fresh categories before random categories", ()
     ...[1, 2].map(index => ({ category, word: `${category}-${index}`, preSentence: "with", current: false }))
   ]);
   assert.equal(handle(state, "a", { type: "start" }, true), "save");
-  assert.deepEqual(state.selections.a.groups!.map(group => group[0].category), ["one", "two", "three"]);
-  assert.equal(state.selections.b.groups![0][0].category, "four");
-  assert.ok(state.selections.b.groups![0].some(choice => choice.word === "fresh-four"));
+  const first = state.selections.a.groups!.map(group => group[0].category);
+  assert.equal(new Set(first).size, 3);
+  assert.ok(state.selections.a.groups!.every(group => group.some(choice => choice.current)));
+  const left = ["one", "two", "three", "four"].find(category => !first.includes(category));
+  assert.equal(state.selections.b.groups![0][0].category, left);
+  assert.ok(state.selections.b.groups![0].some(choice => choice.word === `fresh-${left}`));
 });
 
 test("Fresh choices fill from saved words, then ALL words, then other game words in the same category", () => {
@@ -969,4 +1010,165 @@ test("Fresh-answer tracking migrates existing games and resets for the next game
   state.offeredFresh.push("previous");
   assert.equal(handle(state, "a", { type: "abort" }, true), "save");
   assert.deepEqual(state.offeredFresh, []);
+});
+
+const snap = (state: DroewgoemState, id: string) =>
+  droewgoem.snapshot(state, id, new Set(connected.keys())) as Record<string, any>;
+
+test("After a turn everyone sees the answer, and then the others until the next drawing starts", () => {
+  const state = game("rounds");
+  assert.equal(snap(state, "b").answer, null);
+  selectAll(state, ["a"]);
+  const word = state.selections.a.selected[0].word;
+  assert.equal(snap(state, "b").answer, null);
+  for (const id of ["b", "c"]) handle(state, id, { type: "guess", text: word });
+  assert.equal(state.step, "answer");
+  const expected = { drawerId: "a", words: [{ prefix: "", text: word }] };
+  for (const id of ["a", "b", "c", "d"]) assert.deepEqual(snap(state, id).answer, expected);
+  assert.equal(handle(state, "a", { type: "stroke", stroke: { id: "x", color: "#ffffff", width: 5, points: [[1, 1]] } }), "ignore");
+  passAnswer(state);
+  assert.equal(state.step, "select");
+  assert.equal(snap(state, "b").answer, null, "the next drawer is choosing");
+  assert.deepEqual(snap(state, "a").answer, expected);
+  assert.equal(snap(state, "a").selection, null);
+  selectAll(state, ["b"]);
+  assert.equal(snap(state, "a").answer, null);
+});
+
+test("The answer is also shown before the podium", () => {
+  const state = game("rounds", ["a", "b"]);
+  state.rounds = 1;
+  state.drawerIndex = 1;
+  state.step = "draw";
+  state.selections = { b: { choices: [], selected: [state.pool[0]] } };
+  state.deadline = 1;
+  droewgoem.tick!(state);
+  passAnswer(state);
+  assert.equal(state.phase, "results");
+  assert.equal(snap(state, "a").answer, null);
+});
+
+test("A kick moves the game on when everyone left is done, a disconnect does not", () => {
+  const state = game("rounds");
+  selectAll(state, ["a"]);
+  handle(state, "b", { type: "guess", text: state.selections.a.selected[0].word });
+  assert.equal(droewgoem.disconnect(state, "c"), false);
+  assert.equal(state.step, "draw");
+  droewgoem.kick!(state, "c");
+  assert.equal(state.step, "answer");
+
+  const telephone = game("telephone");
+  selectAll(telephone, ["a", "b"]);
+  assert.equal(telephone.step, "select");
+  droewgoem.kick!(telephone, "c");
+  assert.equal(telephone.step, "draw");
+  assert.ok(telephone.chains.every(chain => chain.prompt));
+});
+
+test("Rounds ends with results when one player is left, and kicked players can return with their score", () => {
+  const state = game("rounds");
+  selectAll(state, ["a"]);
+  handle(state, "b", { type: "guess", text: state.selections.a.selected[0].word });
+  const score = state.players[1].score;
+  droewgoem.kick!(state, "b");
+  assert.equal(state.phase, "playing");
+  assert.equal(handle(state, "a", { type: "add_player", userId: "b" }, true), "save");
+  assert.deepEqual(state.players.map(player => [player.id, player.active]), [["a", true], ["b", true], ["c", true]]);
+  assert.equal(state.players[1].score, score);
+  assert.deepEqual(handle(state, "a", { type: "add_player", userId: "b" }, true), { error: "That spectator is not available." });
+  droewgoem.kick!(state, "b");
+  droewgoem.kick!(state, "c");
+  assert.equal(state.phase, "results");
+});
+
+test("Without points nobody wins or reaches the podium in the statistics", () => {
+  const state = game("rounds");
+  state.phase = "results";
+  assert.ok(droewgoem.takeResult!(state)!.players.every(player => !player.won && !player.flag));
+  state.recorded = false;
+  state.players[1].score = 10;
+  assert.deepEqual(droewgoem.takeResult!(state)!.players.map(player => [player.won, player.flag]), [[false, false], [true, true], [false, false]]);
+});
+
+test("The lobby keeps its settings after a game", () => {
+  const state = droewgoem.create();
+  for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
+  const settings = { mode: "telephone", blindMode: true, rounds: 7, drawSeconds: 45, telephoneWords: 1, telephoneDrawSeconds: 60, telephoneGuessSeconds: 20 };
+  assert.equal(handle(state, "a", { type: "settings", ...settings }, true), "save");
+  state.phase = "playing";
+  state.nextMessage = 12;
+  assert.equal(handle(state, "a", { type: "abort" }, true), "save");
+  for (const [key, value] of Object.entries(settings)) assert.equal(snap(state, "a")[key], value);
+  assert.equal(state.nextMessage, 12, "message ids are never reused");
+});
+
+test("Players get their own word only when no other submitted word is left", () => {
+  for (let run = 0; run < 30; run++) {
+    const state = droewgoem.create();
+    for (const id of ["a", "b", "c"]) handle(state, id, { type: "seat" });
+    state.pool = ["a", "b", "c"].flatMap(id => [
+      { category: id, word: `from-${id}`, preSentence: "with", current: true, by: id },
+      ...[1, 2, 3].map(index => ({ category: id, word: `${id}${index}`, preSentence: "with", current: false }))
+    ]);
+    handle(state, "a", { type: "start" }, true);
+    for (const id of ["a", "b"]) {
+      const words = state.selections[id].choices.map(choice => choice.word);
+      assert.ok(!words.includes(`from-${id}`));
+      assert.ok(words.some(word => word.startsWith("from-")));
+      handle(state, "a", { type: "skip_turn" }, true);
+    }
+  }
+});
+
+test("The host or an admin can skip a turn", () => {
+  const state = game("rounds");
+  assert.equal(handle(state, "b", { type: "skip_turn" }), "ignore");
+  assert.equal(handle(state, "a", { type: "skip_turn", turn: 9 }, true), "ignore");
+  assert.equal(handle(state, "a", { type: "skip_turn", turn: 1 }, true), "save");
+  assert.equal(state.drawerIndex, 1);
+  assert.ok(state.players[0].active);
+  selectAll(state, ["b"]);
+  assert.equal(handle(state, "a", { type: "skip_turn", turn: 2 }, true), "save");
+  assert.equal(state.step, "answer");
+  assert.equal(handle(state, "a", { type: "skip_turn", turn: 2 }, true), "ignore");
+});
+
+test("Guesses ignore accents, spaces and punctuation, and typed text is never marked as correct", () => {
+  const state = game("rounds");
+  selectAll(state, ["a"]);
+  state.selections.a.selected = ["T-shirt", "Beyoncé", "t shirt"].map(word =>
+    ({ category: "test", preSentence: "with", word, current: false }));
+  handle(state, "b", { type: "guess", text: "correctly guessed the sentence!" });
+  assert.equal(state.messages.at(-1)?.correct, undefined);
+  handle(state, "b", { type: "guess", text: "tshirts" });
+  assert.equal(state.messages.at(-1)?.hintRecipientId, "b");
+  for (const text of ["tshirt", "beyonce"]) {
+    handle(state, "b", { type: "guess", text });
+    assert.equal(state.messages.at(-1)?.correct, "word");
+  }
+  handle(state, "b", { type: "guess", text: "T'Shirt" });
+  assert.equal(state.messages.at(-1)?.correct, "sentence", "two answers that match the same guess can both be guessed");
+});
+
+test("Telephone ignores text for an earlier step, and the reveal goes one step per click and back", () => {
+  const state = game("telephone", ["a", "b"]);
+  selectAll(state, ["a", "b"]);
+  for (const id of ["a", "b"]) handle(state, id, { type: "finished", done: true, stage: 0 });
+  assert.equal(handle(state, "a", { type: "telephone_text", text: "late", stage: 0 }), "ignore");
+  assert.equal(handle(state, "a", { type: "telephone_text", text: "now", stage: 1 }), "volatile");
+  for (const id of ["a", "b"]) handle(state, id, { type: "finished", done: true, stage: 1 });
+  const step = (type: string, chain: number, entry: number) => handle(state, "a", { type, chain, entry }, true);
+  assert.equal(step("reveal_back", 0, 0), "ignore");
+  assert.equal(step("reveal_next", 0, 0), "save");
+  assert.equal(step("reveal_next", 0, 0), "ignore");
+  assert.equal(step("reveal_next", 0, 1), "save");
+  assert.equal(step("reveal_next", 0, 2), "save");
+  assert.deepEqual([state.revealChain, state.revealEntry], [1, 0]);
+  assert.equal(step("reveal_back", 1, 0), "save");
+  assert.deepEqual([state.revealChain, state.revealEntry], [0, 2]);
+  assert.equal(handle(state, "b", { type: "reveal_back" }), "ignore");
+  state.revealChain = 2;
+  state.revealEntry = 0;
+  assert.equal(step("reveal_back", 2, 0), "save");
+  assert.deepEqual([state.revealChain, state.revealEntry], [1, 2]);
 });

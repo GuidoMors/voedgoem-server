@@ -11,11 +11,11 @@ import { InvalidStrokeContinuation } from "./tile-store";
 import { DRAWING_COORDINATE_MAX, MAX_BRUSH_WIDTH } from "./raster";
 
 type Mode = "rounds" | "telephone";
-type Step = "select" | "draw" | "guess" | "reveal" | "error";
+type Step = "select" | "draw" | "answer" | "guess" | "reveal" | "error";
 type Point = [number, number];
 interface Stroke { id: string; color: string; width: number; points: Point[]; tool?: "fill" }
 interface Player { id: string; username: string; active: boolean; score: number; correct: number }
-interface Choice extends FavoredWord { preSentence: string; current: boolean }
+interface Choice extends FavoredWord { preSentence: string; current: boolean; /** Who submitted a current word. */ by?: string }
 interface Selection {
   choices: Choice[];
   selected: Choice[];
@@ -31,6 +31,10 @@ interface PendingVote { actorId: string; category: string; word: string; status:
 interface GuessMessage {
   id: number; username: string; text: string; channel?: "victory";
   hintRecipientId?: string; hintId?: number;
+  /** Who wrote it, when, and in which turn. Missing on messages stored before these were added. */
+  userId?: string; at?: number; turn?: number;
+  /** Set only by the server, for a correct guess. */
+  correct?: "word" | "sentence";
 }
 interface Reaction { id: number; userId?: string; username: string; emoji: string; at?: number }
 
@@ -69,6 +73,11 @@ export interface DroewgoemState {
   reactions: Reaction[];
   lastReaction: Record<string, number>;
   nextMessage: number;
+  /** Counts the Rounds turns of this game, so that messages can be shown per turn. */
+  turn?: number;
+  turnStartedAt?: number;
+  /** The last Rounds prompt, shown with its drawing until the next drawing starts. */
+  lastAnswer?: { drawerId: string; words: { prefix: string; text: string }[] };
   strokes: Stroke[];
   drawing?: DrawingMeta;
   drawingFormat?: "tiles";
@@ -88,6 +97,9 @@ const MAX_PLAYERS = 20;
 const MAX_STROKES = 100;
 const MAX_POINTS = 1000;
 const SELECT_MS = 30_000;
+const ANSWER_MS = 5_000;
+/** Guesses are kept for the whole game; this only limits very long games. */
+const MAX_GUESS_MESSAGES = 400;
 const EMOJI = [
   "👍", "👏", "😄", "❤️", "😂", "😍",
   "😮", "😲", "🤔", "😎", "🥳", "🤩",
@@ -103,9 +115,14 @@ const selectionCount = (state: DroewgoemState) => state.mode === "telephone" ? s
 const newDrawing = (): DrawingMeta => ({ id: crypto.randomUUID(), revision: 0, undoCount: 0, hasDrawing: false });
 const prompt = (items: Choice[]) => items.map((item, index) => index ? `${item.preSentence} ${item.word}` : item.word).join(" ");
 
+/** What has to match in a guess: letters and digits, without case, accents, spaces or punctuation. */
+function guessKey(text: string): string {
+  return text.normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").toLocaleLowerCase("en-US") || normalize(text);
+}
+
 function oneLetterOff(guess: string, word: string): boolean {
-  const left = Array.from(normalize(guess));
-  const right = Array.from(normalize(word));
+  const left = Array.from(guessKey(guess));
+  const right = Array.from(guessKey(word));
   if (Math.abs(left.length - right.length) > 1) return false;
   let i = 0;
   let j = 0;
@@ -197,7 +214,7 @@ function otherGameWords(state: DroewgoemState): Choice[] {
   });
 }
 
-function chooseOptions(state: DroewgoemState, selected: Choice[], category?: string, additionalWords = otherGameWords(state)): Choice[] | null {
+function chooseOptions(state: DroewgoemState, selected: Choice[], category?: string, additionalWords = otherGameWords(state), pool = state.pool): Choice[] | null {
   const excluded = new Set(selected.map(item => normalize(item.word)));
   const excludedCategories = new Set(selected.map(item => item.category));
   const used = new Set(state.used);
@@ -208,10 +225,10 @@ function chooseOptions(state: DroewgoemState, selected: Choice[], category?: str
     ...shuffled(items.filter(item => !used.has(normalize(item.word)))),
     ...shuffled(items.filter(item => used.has(normalize(item.word))))
   ];
-  const fresh = state.pool.filter(item => item.current && inCategory(item));
+  const fresh = pool.filter(item => item.current && inCategory(item));
   const candidates = [
     ...fresh.filter(item => !offered.has(favoredWordKey(item.category, item.word))),
-    ...prioritized(state.pool.filter(item => !item.current && inCategory(item))),
+    ...prioritized(pool.filter(item => !item.current && inCategory(item))),
     ...prioritized(state.fallback.filter(inCategory)),
     ...prioritized(additionalWords.filter(inCategory)),
     ...prioritized(fresh.filter(item => offered.has(favoredWordKey(item.category, item.word))))
@@ -234,10 +251,19 @@ function markFreshOffered(state: DroewgoemState, choices: Choice[]) {
   state.offeredFresh = [...offered];
 }
 
-function newSelection(state: DroewgoemState): Selection | null {
+/** Your own submitted word is left out while there are submitted words of others that nobody was offered yet. */
+function newSelection(state: DroewgoemState, playerId: string): Selection | null {
+  const offered = new Set(state.offeredFresh);
+  const othersLeft = state.pool.some(item =>
+    item.current && item.by !== playerId && !offered.has(favoredWordKey(item.category, item.word)));
+  const others = othersLeft ? state.pool.filter(item => !item.current || item.by !== playerId) : state.pool;
+  return selectionFrom(state, others) ?? (othersLeft ? selectionFrom(state, state.pool) : null);
+}
+
+function selectionFrom(state: DroewgoemState, pool: Choice[]): Selection | null {
   const count = selectionCount(state);
   const additionalWords = otherGameWords(state);
-  const words = [...state.pool, ...state.fallback, ...additionalWords];
+  const words = [...pool, ...state.fallback, ...additionalWords];
   const categoryWords = new Map<string, Set<string>>();
   for (const item of words) {
     if (!categoryWords.has(item.category)) categoryWords.set(item.category, new Set());
@@ -245,12 +271,12 @@ function newSelection(state: DroewgoemState): Selection | null {
   }
   const eligible = [...categoryWords].filter(([, values]) => values.size >= 3).map(([category]) => category);
   const offered = new Set(state.offeredFresh);
-  const freshCategories = [...new Set(state.pool.filter(item =>
+  const freshCategories = shuffled([...new Set(pool.filter(item =>
     item.current && !offered.has(favoredWordKey(item.category, item.word))
-  ).map(item => item.category))];
+  ).map(item => item.category))]);
   if (freshCategories.some(category => !eligible.includes(category))) {
     if (count > 1 || state.bannedWordKeys !== null) return null;
-    const choices = chooseOptions(state, [], undefined, additionalWords);
+    const choices = chooseOptions(state, [], undefined, additionalWords, pool);
     if (!choices) return null;
     markFreshOffered(state, choices);
     return { choices, selected: [] };
@@ -261,7 +287,7 @@ function newSelection(state: DroewgoemState): Selection | null {
   ].slice(0, count);
   if (count === 1 && ordered.length === 0) {
     if (state.bannedWordKeys !== null) return null;
-    const choices = chooseOptions(state, [], undefined, additionalWords);
+    const choices = chooseOptions(state, [], undefined, additionalWords, pool);
     if (!choices) return null;
     markFreshOffered(state, choices);
     return { choices, selected: [] };
@@ -269,7 +295,7 @@ function newSelection(state: DroewgoemState): Selection | null {
   if (ordered.length < count) return null;
   const groups: Choice[][] = [];
   for (const category of ordered) {
-    const options = chooseOptions(state, [], category, additionalWords);
+    const options = chooseOptions(state, [], category, additionalWords, pool);
     if (!options) return null;
     const preSentence = options[0].preSentence;
     groups.push(options.map(item => ({ ...item, preSentence })));
@@ -290,7 +316,7 @@ function prepareSelection(state: DroewgoemState, ids: string[], now: number) {
   state.step = "select";
   state.selections = {};
   for (const id of ids) {
-    const selection = newSelection(state);
+    const selection = newSelection(state, id);
     if (!selection) { selectionError(state); return; }
     state.selections[id] = selection;
   }
@@ -323,6 +349,17 @@ function selectChoice(state: DroewgoemState, selection: Selection, index: number
   return true;
 }
 
+/** Picks random words for the sets that have no choice yet. */
+function completeSelection(state: DroewgoemState, selection: Selection) {
+  while (selection.selected.length < selectionCount(state) && state.step === "select") {
+    const available = selection.choices.map((choice, index) => ({ choice, index })).filter(({ choice }) =>
+      !selection.selected.some(item => normalize(item.word) === normalize(choice.word)));
+    if (!available.length || !selectChoice(state, selection, available[randomInt(available.length)].index)) {
+      selectionError(state);
+    }
+  }
+}
+
 function allSelectionsDone(state: DroewgoemState) {
   return Object.values(state.selections).every(selection => selection.selected.length === selectionCount(state));
 }
@@ -350,6 +387,7 @@ function startDrawing(state: DroewgoemState, now: number) {
   }
   state.startedAt = now;
   state.step = "draw";
+  state.lastAnswer = undefined;
   state.strokes = [];
   state.drawing = state.mode === "rounds" && state.drawingFormat === "tiles" ? newDrawing() : undefined;
   state.guesses = {};
@@ -364,7 +402,7 @@ function startDrawing(state: DroewgoemState, now: number) {
     }));
     state.stage = 0;
     state.drafts = Object.fromEntries(state.players.map(player => [player.id, {
-      strokes: [], text: "", done: false, drawing: state.drawingFormat === "tiles" ? newDrawing() : undefined
+      strokes: [], text: "", done: !player.active, drawing: state.drawingFormat === "tiles" ? newDrawing() : undefined
     }]));
     state.deadline = now + state.telephoneDrawSeconds * 1000;
   }
@@ -379,6 +417,8 @@ function beginRoundTurn(state: DroewgoemState, now: number) {
     if (state.round > state.rounds || activePlayers(state).length === 0) { finishGame(state); return; }
     while (state.drawerIndex < state.players.length && !state.players[state.drawerIndex].active) state.drawerIndex++;
   }
+  state.turn = (state.turn ?? 0) + 1;
+  state.turnStartedAt = now;
   prepareSelection(state, [state.players[state.drawerIndex].id], now);
 }
 
@@ -388,6 +428,25 @@ function finishGame(state: DroewgoemState) {
   state.deadline = 0;
   state.revealChain = 0;
   state.revealEntry = 0;
+}
+
+/** Everyone sees the answer and the drawing for a moment before the next turn. */
+function endRoundTurn(state: DroewgoemState, now: number) {
+  const drawer = currentDrawer(state);
+  state.lastAnswer = {
+    drawerId: drawer.id,
+    words: state.selections[drawer.id].selected.map((item, index) => ({ prefix: index ? item.preSentence : "", text: item.word }))
+  };
+  state.step = "answer";
+  state.deadline = now + ANSWER_MS;
+}
+
+/** Disconnected players still count; only kicked players do not. */
+function everyoneGuessed(state: DroewgoemState): boolean {
+  const drawerId = currentDrawer(state).id;
+  const count = state.selections[drawerId].selected.length;
+  const guessers = activePlayers(state).filter(player => player.id !== drawerId);
+  return guessers.length > 0 && guessers.every(player => state.guesses[player.id]?.length === count);
 }
 
 function nextRoundTurn(state: DroewgoemState, now: number) {
@@ -426,17 +485,10 @@ function allTelephoneDone(state: DroewgoemState) {
 function advanceDeadline(state: DroewgoemState, now: number): boolean {
   if (state.phase !== "playing" || !state.deadline || now < state.deadline) return false;
   if (state.step === "select") {
-    for (const selection of Object.values(state.selections)) {
-      while (selection.selected.length < selectionCount(state) && state.step === "select") {
-        const available = selection.choices.map((choice, index) => ({ choice, index })).filter(({ choice }) =>
-          !selection.selected.some(item => normalize(item.word) === normalize(choice.word)));
-        if (!available.length || !selectChoice(state, selection, available[randomInt(available.length)].index)) {
-          selectionError(state);
-        }
-      }
-    }
+    for (const selection of Object.values(state.selections)) completeSelection(state, selection);
     if (state.step === "select") startDrawing(state, now);
-  } else if (state.mode === "rounds" && state.step === "draw") nextRoundTurn(state, now);
+  } else if (state.mode === "rounds" && state.step === "draw") endRoundTurn(state, now);
+  else if (state.mode === "rounds" && state.step === "answer") nextRoundTurn(state, now);
   else if (state.mode === "telephone" && (state.step === "draw" || state.step === "guess")) advanceTelephone(state, now);
   return true;
 }
@@ -473,7 +525,8 @@ function sourceForChain(chain: Chain, kind: "draw" | "guess") {
 }
 
 export function canViewDrawing(state: DroewgoemState, viewerId: string, boardId: string) {
-  if (state.phase === "playing" && state.mode === "rounds" && state.step === "draw") {
+  if (state.phase === "playing" && state.mode === "rounds" &&
+      (state.step === "draw" || state.step === "answer" || (state.step === "select" && !!state.lastAnswer))) {
     return state.drawing?.id === boardId;
   }
   if (state.mode !== "telephone") return false;
@@ -519,6 +572,7 @@ function createState(): DroewgoemState {
 export const droewgoem: GameModule<DroewgoemState> = {
   info: { id: "droewgoem", name: "Droewgoem", description: "Draw, guess and pass pictures around.", maxPlayers: MAX_PLAYERS },
   perViewer: true,
+  logFields: ["messages"],
   create: createState,
 
   migrate(state) {
@@ -528,6 +582,10 @@ export const droewgoem: GameModule<DroewgoemState> = {
     state.telephoneWords ??= state.phase === "playing" && state.mode === "telephone" && state.step === "select" ? 3 : 2;
     state.bannedWordKeys ??= null;
     state.offeredFresh ??= [];
+    // Older versions stored the tiles of the last undo with the drawing.
+    const drawings = [state.drawing, ...Object.values(state.drafts ?? {}).map(draft => draft.drawing),
+      ...(state.chains ?? []).flatMap(chain => chain.entries.map(entry => entry.drawing))];
+    for (const drawing of drawings) if (drawing && "changedTiles" in drawing) delete drawing.changedTiles;
   },
 
   async prepareConnection(state, userId, env) {
@@ -552,7 +610,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
       const banned = new Set(managed.filter(item => item.banned).map(item => favoredWordKey(item.category, item.word)));
       const categories = new Map((state.catalog.length ? state.catalog : FAVORED_QUESTION_CATEGORIES).map(item => [item.category, item]));
       const current = favoredQuestionAnswers(state.questions, state.answers, state.answerNames, state.players)
-        .map(({ question, word }) => ({ category: question.category, word, preSentence: question.preSentence, current: true }));
+        .map(({ id, question, word }) => ({ category: question.category, word, preSentence: question.preSentence, current: true, by: id }));
       const shared = managed.filter(item => !item.banned).flatMap(item => {
         const category = categories.get(item.category);
         return category ? [{ category: item.category, word: item.word, preSentence: category.preSentence, current: false }] : [];
@@ -655,6 +713,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
         state.used = [];
         state.offeredFresh = [];
         state.messages = [];
+        state.turn = 0;
         state.recorded = false;
         state.error = null;
         if (state.mode === "rounds") beginRoundTurn(state, now);
@@ -665,9 +724,23 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (!actor.isAdmin || state.phase !== "playing" || state.mode !== "rounds") return "ignore";
         const id = typeof message.userId === "string" ? message.userId : "";
         const username = context.connected.get(id);
-        if (!username || state.players.some(item => item.id === id)) return { error: "That spectator is not available." };
+        const kicked = state.players.find(item => item.id === id);
+        if (!username || kicked?.active) return { error: "That spectator is not available." };
+        if (kicked) {
+          kicked.active = true;
+          return "save";
+        }
         if (state.players.length >= MAX_PLAYERS) return { error: "The game is full." };
         state.players.push({ id, username, active: true, score: 0, correct: 0 });
+        return "save";
+      }
+      case "skip_turn": {
+        // The turn it was meant for may have ended in the meantime.
+        if ((!actor.isHost && !actor.isAdmin) || state.phase !== "playing" || state.mode !== "rounds" ||
+            (message.turn !== undefined && message.turn !== state.turn)) return "ignore";
+        if (state.step === "select") nextRoundTurn(state, now);
+        else if (state.step === "draw") endRoundTurn(state, now);
+        else return "ignore";
         return "save";
       }
       case "choose": {
@@ -709,13 +782,15 @@ export const droewgoem: GameModule<DroewgoemState> = {
           if (message.type === "undo") {
             const result = context.drawing.undo(drawing.id);
             if (!result) return "ignore";
-            Object.assign(drawing, result);
+            const { changedTiles, ...meta } = result;
+            Object.assign(drawing, meta);
+            context.drawing.emit({ boardId: drawing.id, actorId: actor.userId, mode: state.mode, ...drawing, tiles: changedTiles });
           } else {
             drawing.revision = context.drawing.clear(drawing.id);
             drawing.undoCount = 0;
             drawing.hasDrawing = false;
+            context.drawing.emit({ boardId: drawing.id, actorId: actor.userId, mode: state.mode, ...drawing, cleared: true });
           }
-          context.drawing.emit({ boardId: drawing.id, actorId: actor.userId, mode: state.mode, ...drawing });
           return "save";
         }
         if (message.type === "stroke") {
@@ -746,23 +821,25 @@ export const droewgoem: GameModule<DroewgoemState> = {
         const text = message.text.trim().replace(/\s+/g, " ");
         if (!text || text.length > 120) return { error: "Guesses must be 1–120 characters." };
         const words = state.selections[currentDrawer(state).id].selected;
+        const sender = { userId: actor.userId, username: actor.username, at: now, turn: state.turn };
         if (currentDrawer(state).id === actor.userId || (state.guesses[actor.userId]?.length ?? 0) === words.length) {
-          state.victoryMessages.push({ id: ++state.nextMessage, username: actor.username, text, channel: "victory" });
+          state.victoryMessages.push({ id: ++state.nextMessage, ...sender, text, channel: "victory" });
           state.victoryMessages = state.victoryMessages.slice(-100);
           return "save";
         }
-        const index = words.findIndex(item => normalize(item.word) === normalize(text));
-        if (index >= 0) {
+        const matches = words.flatMap((item, index) => guessKey(item.word) === guessKey(text) ? [index] : []);
+        if (matches.length) {
           const guessed = (state.guesses[actor.userId] ??= []);
-          if (guessed.includes(index)) return { error: "You already guessed that word." };
+          const index = matches.find(match => !guessed.includes(match));
+          if (index === undefined) return { error: "You already guessed that word." };
           guessed.push(index);
           player.score += Math.round(30 * Math.max(0, state.deadline - now) / (state.drawSeconds * 1000));
           player.correct++;
           currentDrawer(state).score += 10;
-          state.messages.push({ id: ++state.nextMessage, username: actor.username,
+          state.messages.push({ id: ++state.nextMessage, ...sender, correct: guessed.length === words.length ? "sentence" : "word",
             text: guessed.length === words.length ? "correctly guessed the sentence!" : "correctly guessed a word!" });
         } else {
-          const entry: GuessMessage = { id: ++state.nextMessage, username: actor.username, text };
+          const entry: GuessMessage = { id: ++state.nextMessage, ...sender, text };
           if (words.some((item, wordIndex) => !(state.guesses[actor.userId] ?? []).includes(wordIndex) &&
               oneLetterOff(text, item.word))) {
             entry.hintRecipientId = actor.userId;
@@ -770,15 +847,15 @@ export const droewgoem: GameModule<DroewgoemState> = {
           }
           state.messages.push(entry);
         }
-        state.messages = state.messages.slice(-100);
-        const guessers = activePlayers(state).filter(item => item.id !== currentDrawer(state).id);
-        if (guessers.length && guessers.every(item => state.guesses[item.id]?.length === words.length)) nextRoundTurn(state, now);
+        state.messages = state.messages.slice(-MAX_GUESS_MESSAGES);
+        if (everyoneGuessed(state)) endRoundTurn(state, now);
         return "save";
       }
       case "telephone_text": {
         if (state.phase !== "playing" || state.mode !== "telephone" || state.step !== "guess" || !player) return "ignore";
         const draft = state.drafts[actor.userId];
-        if (!draft || draft.done) return "ignore";
+        // After a reconnect, text can arrive that was written for an earlier step.
+        if (!draft || draft.done || (message.stage !== undefined && message.stage !== state.stage)) return "ignore";
         if (typeof message.text !== "string" || message.text.length > 200) return { error: "Guesses must be at most 200 characters." };
         draft.text = message.text;
         state.persistAt ||= now + 1000;
@@ -787,7 +864,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
       case "finished": {
         if (state.phase !== "playing" || state.mode !== "telephone" || (state.step !== "draw" && state.step !== "guess") || !player) return "ignore";
         const draft = state.drafts[actor.userId];
-        if (!draft || draft.done || message.done !== true) return "ignore";
+        if (!draft || draft.done || message.done !== true ||
+            (message.stage !== undefined && message.stage !== state.stage)) return "ignore";
         draft.done = true;
         if (allTelephoneDone(state)) advanceTelephone(state, now);
         return "save";
@@ -801,9 +879,22 @@ export const droewgoem: GameModule<DroewgoemState> = {
         state.reactions.push({ id: ++state.nextMessage, userId: actor.userId, username: actor.username, emoji: message.emoji, at: now });
         return "save";
       }
+      case "reveal_back":
       case "reveal_next": {
-        if (state.phase !== "results" || state.mode !== "telephone" || !actor.isHost || state.revealChain >= state.chains.length) return "ignore";
+        if (state.phase !== "results" || state.mode !== "telephone" || !actor.isHost) return "ignore";
+        // A click counts only for the step it was made on.
+        if ((message.chain !== undefined && message.chain !== state.revealChain) ||
+            (message.entry !== undefined && message.entry !== state.revealEntry)) return "ignore";
+        if (message.type === "reveal_back") {
+          if (state.revealEntry > 0) state.revealEntry--;
+          else if (state.revealChain > 0) {
+            state.revealChain--;
+            state.revealEntry = state.chains[state.revealChain].entries.length;
+          } else return "ignore";
+          return "save";
+        }
         const chain = state.chains[state.revealChain];
+        if (!chain) return "ignore";
         if (state.revealEntry < chain.entries.length) state.revealEntry++;
         else { state.revealChain++; state.revealEntry = 0; }
         return "save";
@@ -835,9 +926,11 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (!actor.isHost && !actor.isAdmin) return "ignore";
         if (state.phase === "lobby") return "ignore";
         {
-          const { catalog, catalogLoaded, questions } = state;
+          const { catalog, catalogLoaded, questions, mode, blindMode, rounds, drawSeconds,
+            telephoneWords, telephoneDrawSeconds, telephoneGuessSeconds, nextMessage } = state;
           const players = activePlayers(state).map(player => ({ ...player, score: 0, correct: 0 }));
-          Object.assign(state, createState(), { catalog, catalogLoaded, questions, players });
+          Object.assign(state, createState(), { catalog, catalogLoaded, questions, players, mode, blindMode, rounds, drawSeconds,
+            telephoneWords, telephoneDrawSeconds, telephoneGuessSeconds, nextMessage, lastAnswer: undefined });
         }
         return "save";
       default:
@@ -857,10 +950,22 @@ export const droewgoem: GameModule<DroewgoemState> = {
       return true;
     }
     player.active = false;
-    if (state.phase === "playing" && state.mode === "rounds" && currentDrawer(state)?.id === userId) nextRoundTurn(state, Date.now());
-    if (state.phase === "playing" && state.mode === "telephone" && state.drafts[userId]) {
+    if (state.phase !== "playing") return true;
+    const now = Date.now();
+    if (state.mode === "rounds") {
+      const drawing = state.step === "draw";
+      if (activePlayers(state).length < 2) finishGame(state);
+      else if (currentDrawer(state)?.id === userId && state.step !== "answer") {
+        if (drawing) endRoundTurn(state, now);
+        else nextRoundTurn(state, now);
+      } else if (drawing && everyoneGuessed(state)) endRoundTurn(state, now);
+    } else if (state.step === "select") {
+      const selection = state.selections[userId];
+      if (selection) completeSelection(state, selection);
+      if (state.step === "select" && allSelectionsDone(state)) startDrawing(state, now);
+    } else if (state.drafts[userId]) {
       state.drafts[userId].done = true;
-      if (allTelephoneDone(state)) advanceTelephone(state, Date.now());
+      if (allTelephoneDone(state)) advanceTelephone(state, now);
     }
     return true;
   },
@@ -888,8 +993,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
     if (state.phase !== "results" || state.recorded) return null;
     state.recorded = true;
     return { players: state.players.map(player => ({
-      userId: player.id, role: state.mode, won: state.mode === "rounds" && rank(state, player) === 1,
-      flag: state.mode === "rounds" && rank(state, player) <= 3,
+      userId: player.id, role: state.mode, won: state.mode === "rounds" && player.score > 0 && rank(state, player) === 1,
+      flag: state.mode === "rounds" && player.score > 0 && rank(state, player) <= 3,
       score: state.mode === "rounds" ? player.score : undefined,
       extra: state.mode === "rounds" ? player.correct : undefined
     })) };
@@ -905,6 +1010,9 @@ export const droewgoem: GameModule<DroewgoemState> = {
     const victoryChat = state.phase === "playing" && state.mode === "rounds" && state.step === "draw" &&
       !!viewer && (drawer?.id === viewerId || (selected.length > 0 && guessed.length === selected.length));
     const now = Date.now();
+    // The next drawer is choosing words, so only the others keep looking at the last drawing.
+    const answer = state.phase === "playing" && state.mode === "rounds" &&
+      (state.step === "answer" || (state.step === "select" && !selection)) ? state.lastAnswer ?? null : null;
     const hints = state.mode === "rounds" && state.phase === "playing" && state.step === "draw" ? hintOrder(state) : [];
     const revealed = hints.slice(0, hintProgress(state, hints.length, now).count);
     const chain = state.mode === "telephone" && state.phase === "playing" && viewer && playerIndex >= 0 && state.chains.length
@@ -914,12 +1022,13 @@ export const droewgoem: GameModule<DroewgoemState> = {
       ? state.chains[state.revealChain] : null;
     const messages = state.messages.flatMap(({ hintRecipientId, hintId, ...message }) =>
       hintRecipientId === viewerId && hintId !== undefined
-        ? [message, { id: hintId, username: "", text: "You are on letter off!", channel: "hint" as const }]
+        ? [message, { id: hintId, username: "", text: "You are one letter off!", channel: "hint" as const, at: message.at, turn: message.turn }]
         : [message]);
     return {
       phase: state.phase, mode: state.mode, blindMode: state.blindMode, step: state.step, rounds: state.rounds,
       drawSeconds: state.drawSeconds, telephoneWords: state.telephoneWords, telephoneDrawSeconds: state.telephoneDrawSeconds,
       telephoneGuessSeconds: state.telephoneGuessSeconds, round: state.round, stage: state.stage,
+      turn: state.turn ?? 0, turnStartedAt: state.turnStartedAt ?? 0,
       deadline: state.deadline, now, error: state.error,
       players: state.players.map(item => ({ ...item, connected: connected.has(item.id) })),
       drawerId: state.mode === "rounds" && state.phase === "playing" ? drawer?.id ?? null : null,
@@ -938,8 +1047,9 @@ export const droewgoem: GameModule<DroewgoemState> = {
           /[\p{L}\p{N}]/u.test(character) && !revealed.some(hint => hint.answer === index && hint.position === position) ? "_" : character
         ).join("")
       })) : [],
-      strokes: state.mode === "rounds" && state.step === "draw" ? state.strokes : viewer ? state.drafts[viewerId]?.strokes ?? [] : [],
-      drawing: state.phase === "playing" && state.step === "draw"
+      answer,
+      strokes: state.mode === "rounds" && (state.step === "draw" || answer) ? state.strokes : viewer ? state.drafts[viewerId]?.strokes ?? [] : [],
+      drawing: answer ? state.drawing : state.phase === "playing" && state.step === "draw"
         ? state.mode === "rounds" ? state.drawing : viewer ? state.drafts[viewerId]?.drawing : undefined : undefined,
       victoryChat, messages: victoryChat
         ? [...messages, ...state.victoryMessages].sort((a, b) => a.id - b.id) : messages,

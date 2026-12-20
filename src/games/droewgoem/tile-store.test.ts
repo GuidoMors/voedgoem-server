@@ -218,3 +218,41 @@ test("Telephone drawings are private until assigned or revealed", { skip: sqlite
     assert.equal(events[0].mode, "telephone");
   } finally { db.close(); }
 });
+
+test("Undo reports its tiles compactly, once, and abandoned loads do not block others for long", { skip: sqliteUnavailable }, () => {
+  const { store, db } = storage();
+  try {
+    const context = { connected: new Map([["a", "A"], ["b", "B"]]), drawing: {
+      apply: store.apply.bind(store), undo: store.undo.bind(store), clear: store.clear.bind(store),
+      emit: (event: DrawingEvent) => { events.push(event); }
+    } } as Context;
+    const events: DrawingEvent[] = [];
+    const state = droewgoem.create();
+    const handle = (id: string, message: Record<string, unknown>) =>
+      droewgoem.handle(state, { userId: id, username: id, isHost: id === "a", isAdmin: false } as Actor, message, context);
+    for (const id of ["a", "b"]) handle(id, { type: "seat" });
+    state.pool = ["x", "y", "z"].map(word => ({ category: "c", preSentence: "", word, current: false }));
+    handle("a", { type: "start" });
+    handle("a", { type: "choose", index: 0 });
+    const stroke = (id: string, tool?: "fill") => handle("a", { type: "stroke", stroke: { id, color: "#1e88e5", width: 5, points: [[900, 900]], tool } });
+    stroke("fill", "fill");
+    assert.equal(handle("a", { type: "undo" }), "save");
+    const undo = events.at(-1)!;
+    assert.equal(undo.tiles?.length, 1600);
+    assert.deepEqual(undo.tiles?.[0], { index: 0, runs: [0, 1024] });
+    assert.ok(JSON.stringify(undo).length < 100_000);
+    stroke("pen");
+    assert.equal(events.at(-1)!.tiles, undefined);
+    assert.ok(!("changedTiles" in state.drawing!));
+    assert.equal(handle("a", { type: "clear" }), "save");
+    assert.equal(events.at(-1)!.cleared, true);
+    const board = state.drawing!.id;
+    handle("a", { type: "skip_turn" });
+    assert.ok(canViewDrawing(state, "b", board));
+
+    store.beginSnapshot(board, "gone", "g1", 0);
+    store.beginSnapshot(board, "gone", "g2", 0);
+    assert.equal(store.beginSnapshot(board, "b", "b1", 10_000), null);
+    assert.notEqual(store.beginSnapshot(board, "b", "b2", 16_000), null);
+  } finally { db.close(); }
+});

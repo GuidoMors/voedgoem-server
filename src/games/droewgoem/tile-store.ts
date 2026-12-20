@@ -1,4 +1,4 @@
-import { DrawingRaster, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, type RasterStroke } from "./raster";
+import { DrawingRaster, encodeTile, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, type EncodedTile, type RasterStroke } from "./raster";
 
 type Value = string | number | ArrayBuffer | null;
 interface DrawingSql {
@@ -8,6 +8,8 @@ interface DrawingSql {
 interface Stroke extends RasterStroke { id: string }
 
 const UNDO_STEPS = 10;
+/** A load that asks for no more tiles for this long is abandoned, so that it does not keep others waiting. */
+const SNAPSHOT_IDLE_MS = 15_000;
 
 export class InvalidStrokeContinuation extends Error {}
 
@@ -84,13 +86,15 @@ export class DrawingTileStore {
       if (!action) return null;
       if (typeof action.seq !== "number") throw new Error("Invalid drawing action.");
       const tiles = [...this.sql.exec("SELECT tile, pixels FROM droew_undo_tiles WHERE board = ? AND seq = ?", boardId, action.seq)];
-      const changedTiles: number[] = [];
+      const changedTiles: EncodedTile[] = [];
       for (const tile of tiles) {
         if (typeof tile.tile !== "number") throw new Error("Invalid undo tile.");
-        changedTiles.push(tile.tile);
-        if (tile.pixels === null) this.sql.exec("DELETE FROM droew_tiles WHERE board = ? AND tile = ?", boardId, tile.tile);
-        else {
+        if (tile.pixels === null) {
+          changedTiles.push(encodeTile(tile.tile, null));
+          this.sql.exec("DELETE FROM droew_tiles WHERE board = ? AND tile = ?", boardId, tile.tile);
+        } else {
           if (!(tile.pixels instanceof ArrayBuffer) || tile.pixels.byteLength !== TILE_SIZE * TILE_SIZE * 4) throw new Error("Invalid undo tile.");
+          changedTiles.push(encodeTile(tile.tile, new Uint32Array(tile.pixels)));
           this.sql.exec("INSERT OR REPLACE INTO droew_tiles VALUES (?, ?, ?)", boardId, tile.tile, tile.pixels);
         }
       }
@@ -156,8 +160,8 @@ export class DrawingTileStore {
 
   beginSnapshot(boardId: string, owner: string, id: string, now: number) {
     return this.transaction(() => {
-      this.sql.exec("DELETE FROM droew_snapshot_tiles WHERE snapshot IN (SELECT id FROM droew_snapshots WHERE touched < ?)", now - 60_000);
-      this.sql.exec("DELETE FROM droew_snapshots WHERE touched < ?", now - 60_000);
+      this.sql.exec("DELETE FROM droew_snapshot_tiles WHERE snapshot IN (SELECT id FROM droew_snapshots WHERE touched < ?)", now - SNAPSHOT_IDLE_MS);
+      this.sql.exec("DELETE FROM droew_snapshots WHERE touched < ?", now - SNAPSHOT_IDLE_MS);
       const count = [...this.sql.exec("SELECT COUNT(*) AS count FROM droew_snapshots")][0]?.count;
       if (typeof count !== "number") throw new Error("Invalid drawing snapshot count.");
       if (count >= 2) return null;

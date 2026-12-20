@@ -32,7 +32,8 @@ Agreed:
    answers and answers previously banned from the shared pool. Across players
    and turns, choose categories with fresh answers not yet offered and show up
    to three of those answers per category. Once offered, an answer is no longer
-   prioritized, even if it was not selected. If there are more fresh answers
+   prioritized, even if it was not selected. Categories come in random order.
+   Players are not offered their own answer while answers of others are left. If there are more fresh answers
    than available slots, show as many as fit.
 6. Fill each category's remaining slots from saved, non-banned Favored Words,
    then non-banned `ALL`-tagged words, then non-banned words from the other
@@ -49,7 +50,7 @@ Agreed:
    they work. Other Rounds viewers and the next Telephone guesser can see it.
    Finished Telephone drawings remain hidden from their drawer until the reveal.
 9. Returning to the lobby after a completed or aborted game keeps active players
-   seated and spectators unseated. Players removed during the game stay spectators.
+   seated and spectators unseated, and keeps the game settings. Players removed during the game stay spectators.
 
 The three choices within a set are shuffled. A fresh answer's inclusion in the
 game does not remove a ban or add it back to the shared Favored Words pool.
@@ -80,8 +81,8 @@ Agreed:
   to every viewer; digits and connectors do not count toward the total.
   Players type and
   guess answers separately; they do not have to guess the connectors. Ignore
-  capitalization and leading, trailing or repeated whitespace when matching;
-  otherwise the answer must match exactly.
+  capitalization, accents, spaces and punctuation when matching; all letters
+  and digits must match.
 - Each correct answer earns the drawer 10 points and the guesser
   `30 * (time remaining / total drawing time)`, rounded to the nearest whole
   point. For example, 10% remaining gives 3 points. Score each distinct answer
@@ -102,7 +103,12 @@ Agreed:
   turn; unfinished players and spectators cannot see it.
 - The drawing timer defaults to 80 seconds and is admin-configurable from
   15–300 seconds. End the turn early when everyone has guessed every answer;
-  otherwise it ends at the deadline.
+  otherwise it ends at the deadline. Disconnected players still count as
+  guessers, kicked players do not.
+- After each turn, show the answer and the drawing to everyone for five
+  seconds, also before the podium. Everyone but the next drawer keeps seeing
+  them until the next drawing starts.
+- The host or an admin can skip a turn. The player stays in the game.
 - After the configured final round, show the scores on a podium. Tied players
   share their place.
 - Late arrivals spectate until an admin adds them as players with zero points.
@@ -112,7 +118,8 @@ Agreed:
 - When an admin removes a player, remove them from future turns and gameplay
   eligibility. End their current drawing turn if applicable, and keep their
   accumulated score in the results; they remain eligible for podium places
-  and wins.
+  and wins. An admin can add them back with their score. When one player is
+  left, the game ends with its results.
 - Players and spectators may send rate-limited emoji reactions to the current
   drawer. Only the assigned drawer can draw.
 
@@ -162,7 +169,7 @@ assignments are empty. A dropped player is handled like a disconnected player.
 The player may reconnect when applicable. Late arrivals can spectate but
 cannot join a chain in the current game.
 
-The host advances one entry at a time with Next. Empty entries are shown as
+The host moves one entry at a time with Next and Back. Empty entries are shown as
 empty, with an explanation of the same-type fallback rather than pretending
 the reused content was submitted by that player.
 
@@ -184,6 +191,7 @@ Agreed:
 
 ## Statistics
 
+Players without points get no win or podium finish.
 Record Rounds games played, wins, podium finishes, average score and correct
 words. Record Telephone games played separately; Telephone has no winners or
 scores and must not affect Rounds win or score statistics.

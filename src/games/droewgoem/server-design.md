@@ -86,7 +86,9 @@ The drawer and players who have guessed all answers can send and see the
 current turn's victory messages. Route their messages to that channel on the
 server, and include its history only in eligible per-viewer snapshots.
 Regular guesses remain visible to everyone and retain their own history.
-Clear victory messages when the drawing turn ends.
+Clear victory messages when the next turn starts. `messages` is a log field
+(`logFields`): connections opened with `logs=1` get only the added and removed
+messages after their first snapshot.
 Rounds drawing snapshots provide the 30 allowed emotes for the reaction picker.
 The server validates reactions against that same list, limits each sender to
 one every two seconds, and timestamps them so clients can animate only the
@@ -124,9 +126,11 @@ transactionally as they arrive. Game metadata is saved separately and reconciled
 from the tile store on restart. Telephone text edits still use the scheduled
 game-state save and can be lost on abrupt termination.
 
-Reconnects and undo/clear use immutable SQLite snapshots delivered in batches
+Undo events carry the changed tiles, as color runs where that is smaller, and
+clear events only say that the drawing is blank. Reconnects use immutable SQLite snapshots delivered in batches
 of at most 16 tiles. Two snapshots per lobby may be active at once; additional
-clients retry, and abandoned snapshots expire. Incremental events carry
+clients retry. A closed connection releases its snapshots, and others expire
+after 15 seconds without a request. Incremental events carry
 revisions so clients can detect gaps and recover. Stroke errors identify the
 affected actor and trigger recovery of the authoritative drawing, including
 for controlled bots. Existing in-progress games using the legacy stroke

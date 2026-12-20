@@ -24,6 +24,22 @@ export interface ChangedTile {
   after: Uint32Array;
 }
 
+/** A tile in a drawing event: colors as [color, count, ...] runs, or base64 pixels when that is smaller. */
+export interface EncodedTile { index: number; runs?: number[]; pixels?: string }
+
+export function encodeTile(index: number, pixels: Uint32Array | null): EncodedTile {
+  if (!pixels) return { index, runs: [0, TILE_PIXELS] };
+  const runs: number[] = [];
+  for (const color of pixels) {
+    if (runs.length && runs[runs.length - 2] === color) runs[runs.length - 1]++;
+    else runs.push(color, 1);
+  }
+  if (runs.length <= 800) return { index, runs };
+  let binary = "";
+  for (const byte of new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength)) binary += String.fromCharCode(byte);
+  return { index, pixels: btoa(binary) };
+}
+
 export class DrawingRaster {
   private readonly tiles = new Map<number, Uint32Array>();
   private readonly originals = new Map<number, Uint32Array>();

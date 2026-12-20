@@ -206,6 +206,7 @@ async function connectToLobby(request: Request, env: Env, user: SessionUser, id:
   headers.set("x-lobby-name", lobby.name);
   headers.set("x-is-lobby-host", lobby.hostId === user.id ? "1" : "0");
   headers.set("x-keeps-stable-fields", new URL(request.url).searchParams.get("stable") === "1" ? "1" : "0");
+  headers.set("x-keeps-logs", new URL(request.url).searchParams.get("logs") === "1" ? "1" : "0");
   const { passwordHash } = await env.DB.prepare(`SELECT "passwordHash" FROM "lobbies" WHERE "id" = ?1`)
     .bind(id).first<{ passwordHash: string | null }>() ?? { passwordHash: null };
   if (passwordHash) headers.set("x-lobby-password-hash", passwordHash);

@@ -17,7 +17,8 @@ import {
   removeBotMembership,
   lobbySummaryFields,
   humanResultPlayers,
-  omitSentFields
+  omitSentFields,
+  omitSentLogEntries
 } from "./lobby-helpers";
 
 test("Drawing errors identify the affected player or controlled bot", () => {
@@ -172,4 +173,15 @@ test("stable snapshot fields are sent once per connection and again when they ch
   assert.deepEqual(changed.grid, [["table1"]]);
   assert.deepEqual(omitSentFields({ grid }, ["grid"], new Map()).grid, grid, "another connection gets its own copy");
   assert.equal(snapshot.grid, grid, "the original snapshot is untouched");
+});
+
+test("log entries are sent once per connection, also for each bot's view", () => {
+  const sent = new Map<string, Set<number>>();
+  const view = (ids: number[], bot = ids) => ({ messages: ids.map(id => ({ id })), botViews: { "bot-1": { messages: bot.map(id => ({ id })) } } });
+  assert.deepEqual(omitSentLogEntries(view([1, 2]), ["messages"], sent), view([1, 2]));
+  assert.deepEqual(omitSentLogEntries(view([2, 3], [1, 2]), ["messages"], sent), {
+    logChanges: { messages: { added: [{ id: 3 }], removed: [1] } },
+    botViews: { "bot-1": { logChanges: { messages: { added: [], removed: [] } } } }
+  });
+  assert.deepEqual(omitSentLogEntries(view([2, 3]), ["messages"], new Map()), view([2, 3]), "another connection gets everything");
 });

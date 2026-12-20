@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import type { EncodedTile } from "./droewgoem/raster";
 
 export type Outcome = "ignore" | "save" | "volatile" | { error: string };
 
@@ -31,11 +32,14 @@ export interface DrawingEvent {
   undoCount: number;
   hasDrawing: boolean;
   stroke?: DrawingAction;
+  // Undo: the tiles it changed. Clear: the whole drawing is blank.
+  tiles?: EncodedTile[];
+  cleared?: boolean;
 }
 
 export interface DrawingContext {
   apply(boardId: string, stroke: DrawingAction): { revision: number; undoCount: number; hasDrawing: boolean };
-  undo(boardId: string): { revision: number; undoCount: number; hasDrawing: boolean } | null;
+  undo(boardId: string): { revision: number; undoCount: number; hasDrawing: boolean; changedTiles: EncodedTile[] } | null;
   clear(boardId: string): number;
   emit(event: DrawingEvent): void;
 }
@@ -89,6 +93,9 @@ export interface GameModule<S> {
   // Large snapshot fields that rarely change and are the same for every viewer. snapshot() must return the same
   // object for as long as the value is unchanged; the lobby then sends it to each connection only once.
   stableFields?: readonly string[];
+  // Snapshot fields with a list of unchanging entries in order of their numeric id, such as messages.
+  // The lobby then sends each connection only the entries that were added or removed.
+  logFields?: readonly string[];
 }
 
 export interface CookaloorHighScore {
