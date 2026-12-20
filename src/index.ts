@@ -4,7 +4,7 @@ import { listFavoredQuestionCategories, saveFavoredQuestionEdit, validateFavored
 import { addManagedFavoredWord, listManagedFavoredWords, setFavoredWordBanned, validateFavoredWord } from "./favored-word-votes";
 import { FAVORED_QUESTION_CATEGORIES } from "./games/favored-questions.generated";
 import { GAMES } from "./games/registry";
-import { STARTER_CLOCKS, normalizeClock, validClock } from "./games/pass-time/clocks";
+import { STARTER_CLOCKS, clockCatalog, normalizeClock, validClock } from "./games/pass-time/clocks";
 import { COUNTRIES } from "./games/waar-ligt-dat-land/countries";
 import { COUNTRY_NAMES_EN } from "./games/waar-ligt-dat-land/country-names-en";
 import { QUESTIONS_EN } from "./games/waar-ligt-dat-land/questions-en";
@@ -260,24 +260,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ scores: results.map(row => ({ ...row, players: JSON.parse(row.players) })) });
   }
   if (method === "GET" && path === "/api/pass-time/clocks") {
-    await env.DB.batch(STARTER_CLOCKS.map(clock =>
-      env.DB.prepare(`INSERT OR IGNORE INTO "passTimeClocks" ("id", "clock", "deleted") VALUES (?1, ?2, 0)`)
-        .bind(clock.id, JSON.stringify(clock))
-    ));
-    const { results } = await env.DB.prepare(`SELECT "id", "clock", "deleted" FROM "passTimeClocks" ORDER BY "createdAt", "id"`).all<{ id: string; clock: string; deleted: number }>();
-    const clocks = new Map(STARTER_CLOCKS.map(clock => [clock.id, clock]));
-    for (const row of results) {
-      if (row.deleted) {
-        clocks.delete(row.id);
-        continue;
-      }
-      let clock: unknown;
-      try { clock = JSON.parse(row.clock); }
-      catch { throw new HttpError(500, `Stored Pass Time clock ${row.id} contains invalid JSON.`); }
-      if (!validClock(clock)) throw new HttpError(500, `Stored Pass Time clock ${row.id} is invalid.`);
-      clocks.set(row.id, normalizeClock(clock, row.id));
-    }
-    return json({ clocks: [...clocks.values()] });
+    const { results } = await env.DB.prepare(`SELECT "id", "clock" FROM "passTimeClocks" WHERE "deleted" = 0 ORDER BY "createdAt", "id"`).all<{ id: string; clock: string }>();
+    return json({ clocks: clockCatalog(results) });
   }
   if (path === "/api/admin/pass-time/clocks") {
     if (!user.isAdmin) throw new HttpError(403, "Admins only.");

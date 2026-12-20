@@ -41,7 +41,7 @@ Schema evolution is recorded in `migrations/`:
 - `lobbies`: lobby ID, game ID, display name, host, optional password hash, creation time.
 - `gameResults`: per-player completed-game role, result flags, score and extra fields.
 - `wordFeedback`: retained legacy data from the removed 31 Seconds feedback feature.
-- `passTimeClocks`: starter and custom clock catalog entries.
+- `passTimeClocks`: custom clock catalog entries; starter clocks are in the code.
 
 Foreign-key cascades remove associated sessions/results when a user is deleted. Lobby game state itself is not a D1 row; it is held by the lobby Durable Object.
 

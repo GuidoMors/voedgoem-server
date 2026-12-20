@@ -140,3 +140,18 @@ export function normalizeClock(value: PassTimeClock, id: string): PassTimeClock 
     globalRules: (value.globalRules ?? []).map(item => ({ ...item }))
   };
 }
+
+/** The starter clocks from this file, then the saved custom clocks. A broken custom clock is logged and left out. */
+export function clockCatalog(rows: { id: string; clock: string }[]): PassTimeClock[] {
+  const custom = rows.flatMap(row => {
+    // Older versions also saved copies of the starter clocks.
+    if (row.id.startsWith("starter-")) return [];
+    try {
+      const clock: unknown = JSON.parse(row.clock);
+      if (validClock(clock)) return [normalizeClock(clock, row.id)];
+    } catch { /* logged below */ }
+    console.error(`Skipped invalid Pass Time clock ${row.id}.`);
+    return [];
+  });
+  return [...STARTER_CLOCKS, ...custom];
+}

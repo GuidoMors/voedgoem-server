@@ -53,15 +53,29 @@ interface PassTimeState {
   passedHandMove: string[];
   handMoveEndsAt: number | null;
   outcome: "won" | "lost" | null;
-  outcomeReason: string | null;
-  /** The segment that lost the game; null after a win or when no single segment is to blame. */
-  outcomeSegment?: number | null;
+  /** The win text, or one line for every broken rule. */
+  outcomeReasons: string[];
+  /** The segments that lost the game, clockwise from the hand. */
+  outcomeSegments: number[];
+  /** Nobody may play a card before this time, so two cards never land at once. */
+  playLockedUntil: number | null;
   recorded?: boolean;
 }
 
 const MAX_PLAYERS = 12;
 const HINTS_PER_ATTEMPT = 4;
 const HAND_MOVE_MS = 20_000;
+/** How long everyone waits after a card before the next one may be played. */
+const PLAY_LOCK_MS = 1_000;
+const MAX_TOTAL = 24;
+
+interface BrokenRule {
+  segments: number[];
+  /** The sentence for these segments, given their name and whether that name is plural. */
+  reason: (name: string, many: boolean) => string;
+}
+
+const lower = (name: string) => name[0].toLowerCase() + name.slice(1);
 
 function randomInt(max: number) {
   const limit = Math.floor(0x100000000 / max) * max;
@@ -95,12 +109,13 @@ function hasRotation(state: PassTimeState) {
   return allRules(state).some(rule => rule.type === "rotate");
 }
 
-// The dial has no segment numbers, so a reason says "the red segment" and the snapshot tells which one that is.
-function finish(state: PassTimeState, outcome: "won" | "lost", reason: string, segment: number | null = null) {
+// The dial has no segment numbers, so a reason says "the red segment" and the snapshot tells which ones are red.
+function finish(state: PassTimeState, outcome: "won" | "lost", reasons: string[], segments: number[] = []) {
   state.phase = "results";
   state.outcome = outcome;
-  state.outcomeReason = reason;
-  state.outcomeSegment = segment;
+  state.outcomeReasons = reasons;
+  state.outcomeSegments = segments;
+  state.playLockedUntil = null;
   state.step = "cards";
   state.currentPlayerId = null;
   state.handMoveEndsAt = null;
@@ -119,11 +134,17 @@ function rotateRules(state: PassTimeState, direction: "clockwise" | "counter-clo
   state.clock!.rules = next;
 }
 
+function allCardsPlayed(state: PassTimeState) {
+  return state.dealStage > 0 && Object.values(state.hands).every(hand => hand.length === 0);
+}
+
 function resolvePlacement(state: PassTimeState, cardId: string, segment: number, playerId: string | null, turnNumber: number) {
   state.board[segment].push(cardId);
   state.placements.push({ cardId, segment, turnNumber, playerId });
-  if (cardTotal(state, state.board[segment]) > 24) {
-    finish(state, "lost", "The red segment went over 24.", segment);
+  if (cardTotal(state, state.board[segment]) > MAX_TOTAL) {
+    // Cut short, the game was lost to this alone. After the last card, every broken rule counts.
+    if (allCardsPlayed(state)) revealAndEvaluate(state);
+    else loseTo(state, [{ segments: [segment], reason: name => `${name} went over ${MAX_TOTAL}.` }]);
     return;
   }
   const rotation = state.clock!.rules[segment].find(item => item.type === "rotate");
@@ -141,7 +162,7 @@ function resolveDraws(state: PassTimeState) {
     if (!pending) break;
     const cardId = state.undealtIds.pop();
     if (!cardId) {
-      finish(state, "lost", "There were not enough undealt cards for all the random cards.");
+      finish(state, "lost", ["There were not enough undealt cards for all the random cards."]);
       return;
     }
     processed.add(pending.id);
@@ -167,101 +188,88 @@ function startHandMove(state: PassTimeState) {
   state.handMoveEndsAt = Date.now() + HAND_MOVE_MS;
 }
 
-function revealAndEvaluate(state: PassTimeState) {
-  if (!state.clock || state.phase !== "playing") return;
-  const totals = state.board.map(segment => cardTotal(state, segment));
-  for (let segment = 0; segment < 6; segment++) {
-    if (state.board[segment].length === 0) {
-      finish(state, "lost", "The red segment is empty.", segment);
-      return;
-    }
+/** Every rule the cards on the clock break, with the segments to blame. Reasons name those segments with the text they get. */
+function brokenRules(state: PassTimeState): BrokenRule[] {
+  const broken: BrokenRule[] = [];
+  const add = (segments: number[], reason: BrokenRule["reason"]) => { if (segments.length) broken.push({ segments, reason }); };
+  const totals = state.board.map(ids => cardTotal(state, ids));
+  const where = (test: (ids: string[], segment: number) => boolean) => [0, 1, 2, 3, 4, 5].filter(segment => test(state.board[segment], segment));
+
+  add(where((_, segment) => totals[segment] > MAX_TOTAL), (name, many) => `${name} went over ${MAX_TOTAL}${many ? " each" : ""}.`);
+  add(where(ids => ids.length === 0), (name, many) => `${name} ${many ? "are" : "is"} empty.`);
+  if (state.clock?.globalRules?.some(rule => rule.type === "clock-two-cards")) {
+    add(where(ids => ids.length !== 2), (name, many) => `${name} ${many ? "do" : "does"} not have exactly 2 cards.`);
   }
-  const clockRules = state.clock.rules;
-  if (state.clock.globalRules?.some(rule => rule.type === "clock-two-cards")
-    && state.board.some(segment => segment.length !== 2)) {
-    finish(state, "lost", "The red segment does not have exactly 2 cards.", state.board.findIndex(segment => segment.length !== 2));
-    return;
-  }
-  const start = state.handBoundary;
   for (let offset = 1; offset < 6; offset++) {
-    const previous = (start + offset - 1) % 6;
-    const current = (start + offset) % 6;
+    const previous = (state.handBoundary + offset - 1) % 6;
+    const current = (state.handBoundary + offset) % 6;
     if (totals[current] < totals[previous]) {
-      finish(state, "lost", `The red segment totals ${totals[current]}, less than the ${totals[previous]} before it.`, current);
-      return;
+      add([current], name => `${name} totals ${totals[current]}, less than the ${totals[previous]} before it.`);
     }
   }
-  const playerCards = new Set(state.dealtIds);
-  const cardById = new Map(state.cards.map(card => [card.id, card]));
   for (let segment = 0; segment < 6; segment++) {
     const ids = state.board[segment];
-    const rules = clockRules[segment];
-    const cards = ids.map(id => cardById.get(id)!).filter(Boolean);
-    for (const rule of rules) {
+    const cards = ids.map(id => getCard(state, id)).filter((card): card is Card => !!card);
+    const fail = (reason: BrokenRule["reason"]) => add([segment], reason);
+    for (const rule of state.clock?.rules[segment] ?? []) {
       switch (rule.type) {
         case "no-number":
-          if (cards.some(card => Math.abs(card.value - rule.value) <= 1)) {
-            finish(state, "lost", `The red segment has a card too close to ${rule.value}.`, segment);
-            return;
-          }
-          break;
-        case "nothing":
+          if (cards.some(card => Math.abs(card.value - rule.value) <= 1)) fail(name => `${name} has a card too close to ${rule.value}.`);
           break;
         case "most":
-          if (ids.length <= Math.max(...state.board.filter((_, index) => index !== segment).map(other => other.length))) {
-            finish(state, "lost", "The red segment does not have more cards than every other segment.", segment);
-            return;
-          }
+          if (state.board.some((other, index) => index !== segment && other.length >= ids.length)) fail(name => `${name} does not have more cards than every other segment.`);
           break;
         case "sum-near":
           if (Math.abs(totals[segment] - rule.value) > 1) {
-            finish(state, "lost", `The red segment totals ${totals[segment]}, but needed ${rule.value - 1}, ${rule.value} or ${rule.value + 1}.`, segment);
-            return;
+            const allowed = [rule.value - 1, rule.value, rule.value + 1].filter(value => value >= 1 && value <= MAX_TOTAL);
+            fail(name => `${name} totals ${totals[segment]}, but needed ${allowed.slice(0, -1).join(", ")} or ${allowed.at(-1)}.`);
           }
           break;
-        case "composition": {
-          const black = cards.filter(card => card.color === "black").length;
-          const white = cards.filter(card => card.color === "white").length;
-          if (black !== rule.black || white !== rule.white) {
-            finish(state, "lost", `The red segment needed ${rule.black} black and ${rule.white} white.`, segment);
-            return;
+        case "composition":
+          if (cards.filter(card => card.color === "black").length !== rule.black || cards.filter(card => card.color === "white").length !== rule.white) {
+            fail(name => `${name} needed ${rule.black} black and ${rule.white} white.`);
           }
           break;
-        }
         case "card-count":
-          if (ids.length !== rule.count) {
-            finish(state, "lost", `The red segment needed exactly ${rule.count} ${rule.count === 1 ? "card" : "cards"}.`, segment);
-            return;
-          }
+          if (ids.length !== rule.count) fail(name => `${name} needed exactly ${rule.count} ${rule.count === 1 ? "card" : "cards"}.`);
           break;
         case "turn-number":
           for (const number of rule.numbers) {
-            const placement = state.placements.find(item => item.turnNumber === number);
-            if (!placement || placement.segment !== segment) {
-              finish(state, "lost", `Card ${number} was not placed in the red segment.`, segment);
-              return;
-            }
+            if (state.placements.find(item => item.turnNumber === number)?.segment !== segment) fail(name => `Card ${number} was not placed in ${lower(name)}.`);
           }
           break;
         case "extreme-card": {
-          const dealt = state.cards.filter(card => playerCards.has(card.id) && card.color === rule.color);
-          if (!dealt.length) {
-            finish(state, "lost", `No ${rule.color} card was dealt for the red segment.`, segment);
-            return;
-          }
-          const target = dealt.reduce((best, card) => rule.extreme === "highest"
-            ? card.value > best.value ? card : best
-            : card.value < best.value ? card : best);
-          if (!ids.includes(target.id)) {
-            finish(state, "lost", `The ${rule.extreme} ${rule.color} card is not in the red segment.`, segment);
-            return;
-          }
+          const dealt = state.cards.filter(card => state.dealtIds.includes(card.id) && card.color === rule.color).sort((a, b) => a.value - b.value);
+          const target = rule.extreme === "highest" ? dealt.at(-1) : dealt[0];
+          if (!target) fail(name => `No ${rule.color} card was dealt for ${lower(name)}.`);
+          else if (!ids.includes(target.id)) fail(name => `The ${rule.extreme} ${rule.color} card is not in ${lower(name)}.`);
           break;
         }
       }
     }
   }
-  finish(state, "won", "Every rule was kept.");
+  return broken;
+}
+
+/** Ends the game as a loss. Several red segments are numbered clockwise from the hand, so each reason can say which it means. */
+function loseTo(state: PassTimeState, broken: BrokenRule[]) {
+  const all = new Set(broken.flatMap(item => item.segments));
+  const segments = [0, 1, 2, 3, 4, 5].map(offset => (state.handBoundary + offset) % 6).filter(segment => all.has(segment));
+  const reasons = broken.map(({ segments: own, reason }) => {
+    if (segments.length === 1) return reason("The red segment", false);
+    const numbers = own.map(segment => segments.indexOf(segment) + 1).sort((a, b) => a - b);
+    return numbers.length === 1
+      ? reason(`Red segment ${numbers[0]}`, false)
+      : reason(`Red segments ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`, true);
+  });
+  finish(state, "lost", reasons, segments);
+}
+
+function revealAndEvaluate(state: PassTimeState) {
+  if (!state.clock || state.phase !== "playing") return;
+  const broken = brokenRules(state);
+  if (broken.length) loseTo(state, broken);
+  else finish(state, "won", ["Every rule was kept."]);
 }
 
 function deal(state: PassTimeState) {
@@ -340,8 +348,9 @@ function startAttempt(state: PassTimeState, clock: PassTimeClock) {
   state.phase = "playing";
   state.step = "cards";
   state.outcome = null;
-  state.outcomeReason = null;
-  state.outcomeSegment = null;
+  state.outcomeReasons = [];
+  state.outcomeSegments = [];
+  state.playLockedUntil = null;
   state.recorded = false;
   deal(state);
   resolveDraws(state);
@@ -357,6 +366,14 @@ function openHandMoveIfDone(state: PassTimeState) {
   }
   startHandMove(state);
   return true;
+}
+
+const playLocked = (state: PassTimeState) => state.playLockedUntil !== null && Date.now() < state.playLockedUntil;
+
+/** The segments that take this card right now. */
+function openSegments(state: PassTimeState, card: Card) {
+  const required = requiredTurnSegment(state, state.turnNumber + 1);
+  return [0, 1, 2, 3, 4, 5].filter(segment => (required === null || segment === required) && !canPlace(state, card, segment));
 }
 
 function canPlace(state: PassTimeState, card: Card, segment: number): string | null {
@@ -425,7 +442,7 @@ export const passTime: GameModule<PassTimeState> = {
     cards: [], dealtIds: [], dealtHands: {}, undealtIds: [], hands: {}, pendingHands: {}, dealStage: 1,
     board: Array.from({ length: 6 }, () => []), faceUpIds: [], placements: [], currentPlayerId: null,
     lastPlayerId: null, turnNumber: 0, hintsRemaining: HINTS_PER_ATTEMPT, passedHandMove: [],
-    handMoveEndsAt: null, outcome: null, outcomeReason: null, outcomeSegment: null
+    handMoveEndsAt: null, outcome: null, outcomeReasons: [], outcomeSegments: [], playLockedUntil: null
   }),
 
   migrate(state) {
@@ -442,6 +459,13 @@ export const passTime: GameModule<PassTimeState> = {
     state.hintsRemaining ??= HINTS_PER_ATTEMPT;
     state.passedHandMove ??= [];
     state.handMoveEndsAt ??= null;
+    state.playLockedUntil ??= null;
+    // Before every broken rule was listed, a game kept only the first reason and its segment.
+    const old = state as { outcomeReason?: string | null; outcomeSegment?: number | null };
+    state.outcomeReasons ??= old.outcomeReason ? [old.outcomeReason] : [];
+    state.outcomeSegments ??= old.outcomeSegment != null ? [old.outcomeSegment] : [];
+    delete old.outcomeReason;
+    delete old.outcomeSegment;
     if (!state.dealtHands || (Object.keys(state.dealtHands).length === 0 && state.dealtIds.length > 0)) {
       const ownerByCard = new Map<string, string>();
       for (const placement of state.placements) {
@@ -462,11 +486,18 @@ export const passTime: GameModule<PassTimeState> = {
     }
   },
 
-  tickMs: state => state.phase === "playing" && state.step === "hand-move" && state.handMoveEndsAt
-    ? Math.max(0, state.handMoveEndsAt - Date.now())
-    : null,
+  tickMs(state) {
+    if (state.phase !== "playing") return null;
+    const due = state.step === "hand-move" ? state.handMoveEndsAt : state.playLockedUntil;
+    return due ? Math.max(0, due - Date.now()) : null;
+  },
 
   tick(state) {
+    // Saving sends everyone the open turn and lets autopiloted bots play on.
+    if (state.phase === "playing" && state.step === "cards" && state.playLockedUntil && !playLocked(state)) {
+      state.playLockedUntil = null;
+      return "save";
+    }
     if (state.phase !== "playing" || state.step !== "hand-move" || !state.handMoveEndsAt || Date.now() < state.handMoveEndsAt) return "ignore";
     revealAndEvaluate(state);
     return "save";
@@ -543,6 +574,7 @@ export const passTime: GameModule<PassTimeState> = {
         const firstCardCanBePlayedByAnyone = state.currentPlayerId === null && state.turnNumber === 0;
         if (state.phase !== "playing" || state.step !== "cards" || !seat
           || (!firstCardCanBePlayedByAnyone && state.currentPlayerId !== actor.userId)) return "ignore";
+        if (playLocked(state)) return { error: "Someone just played a card. Try again in a moment." };
         if (!Number.isInteger(message.segment) || Number(message.segment) < 0 || Number(message.segment) > 5 || typeof message.cardId !== "string") return { error: "Choose a card and one of the six clock segments." };
         const owner = seat.handOwner;
         const hand = state.hands[owner] ?? [];
@@ -567,6 +599,7 @@ export const passTime: GameModule<PassTimeState> = {
         state.lastPlayerId = actor.userId;
         resolvePlacement(state, card.id, segment, actor.userId, state.turnNumber);
         if ((state.phase as Phase) === "results") return "save";
+        state.playLockedUntil = Date.now() + PLAY_LOCK_MS;
         if (openHandMoveIfDone(state)) return "save";
         state.currentPlayerId = nextPlayer(state, actor.userId);
         return "save";
@@ -586,15 +619,15 @@ export const passTime: GameModule<PassTimeState> = {
         return "save";
       case "end_game":
         if (!actor.isHost || state.phase !== "playing") return "ignore";
-        finish(state, "lost", "The host ended the game.");
+        finish(state, "lost", ["The host ended the game."]);
         return "save";
       case "retry":
         if (!actor.isHost || state.phase !== "results" || !state.clock) return "ignore";
         state.phase = "deliberation";
         state.step = "cards";
         state.outcome = null;
-        state.outcomeReason = null;
-        state.outcomeSegment = null;
+        state.outcomeReasons = [];
+        state.outcomeSegments = [];
         state.hintsRemaining = HINTS_PER_ATTEMPT;
         state.handMoveEndsAt = null;
         state.passedHandMove = [];
@@ -615,8 +648,8 @@ export const passTime: GameModule<PassTimeState> = {
         state.faceUpIds = [];
         state.placements = [];
         state.outcome = null;
-        state.outcomeReason = null;
-        state.outcomeSegment = null;
+        state.outcomeReasons = [];
+        state.outcomeSegments = [];
         state.currentPlayerId = null;
         state.huddleMessages = {};
         for (const seat of Object.values(state.seats)) seat.handOwner = seat.id;
@@ -698,24 +731,17 @@ export const passTime: GameModule<PassTimeState> = {
     if (state.step === "hand-move") {
       return state.passedHandMove.includes(botId) ? null : { type: "pass_hand_move" };
     }
-    if (state.step !== "cards") return null;
+    if (state.step !== "cards" || playLocked(state)) return null;
 
     const firstCardCanBePlayedByAnyone = state.currentPlayerId === null && state.turnNumber === 0;
     if (!firstCardCanBePlayedByAnyone && state.currentPlayerId !== botId) return null;
 
     const hand = state.hands[seat.handOwner] ?? [];
     if (!hand.length) return null;
-    const requiredSegment = requiredTurnSegment(state, state.turnNumber + 1);
-    const segments = requiredSegment !== null ? [requiredSegment] : [0, 1, 2, 3, 4, 5];
-
     for (const cardId of hand) {
       const card = getCard(state, cardId);
-      if (!card) continue;
-      for (const segment of segments) {
-        if (!canPlace(state, card, segment)) {
-          return { type: "play", cardId, segment };
-        }
-      }
+      const [segment] = card ? openSegments(state, card) : [];
+      if (segment !== undefined) return { type: "play", cardId, segment };
     }
     return null;
   },
@@ -773,7 +799,7 @@ export const passTime: GameModule<PassTimeState> = {
       lobbyClock: state.lobbyClock,
       starterClocks: STARTER_CLOCKS,
       handBoundary: state.handBoundary,
-      hand: activeHand.map(card => ({ id: card.id, value: card.value, color: card.color })),
+      hand: activeHand.map(card => ({ id: card.id, value: card.value, color: card.color, openSegments: openSegments(state, card) })),
       board: state.board.map(ids => ids.map(revealCard)),
       totalPlaced: state.placements.length,
       turnNumber: state.turnNumber,
@@ -782,8 +808,11 @@ export const passTime: GameModule<PassTimeState> = {
       passedHandMove: state.passedHandMove,
       handMoveEndsAt: state.handMoveEndsAt,
       outcome: state.phase === "results" ? state.outcome : null,
-      outcomeReason: state.phase === "results" ? state.outcomeReason : null,
-      outcomeSegment: state.phase === "results" ? state.outcomeSegment ?? null : null,
+      outcomeReasons: state.phase === "results" ? state.outcomeReasons : [],
+      outcomeSegments: state.phase === "results" ? state.outcomeSegments : [],
+      // For pages opened before every broken rule was listed.
+      outcomeReason: state.phase === "results" ? state.outcomeReasons.join(" ") : null,
+      outcomeSegment: state.phase === "results" ? state.outcomeSegments[0] ?? null : null,
       results: state.phase === "results" ? {
         dealtHands: resultDealtHands ?? [],
         undealtCards: state.cards.filter(card => !dealtIdSet.has(card.id)).map(card => revealCard(card.id))
@@ -793,7 +822,7 @@ export const passTime: GameModule<PassTimeState> = {
         leave: state.phase === "lobby" && !!seat,
         start: state.phase === "lobby" && Object.keys(state.seats).length >= 2,
         begin: state.phase === "deliberation",
-        play: state.phase === "playing" && state.step === "cards" && !!seat
+        play: state.phase === "playing" && state.step === "cards" && !!seat && !playLocked(state)
           && (state.currentPlayerId === viewerId
             || (state.currentPlayerId === null && state.turnNumber === 0 && (state.hands[seat.handOwner] ?? []).length > 0)),
         handMove: state.phase === "playing" && state.step === "hand-move" && !!seat && !state.passedHandMove.includes(viewerId),
