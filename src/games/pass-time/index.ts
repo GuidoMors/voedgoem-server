@@ -54,6 +54,8 @@ interface PassTimeState {
   handMoveEndsAt: number | null;
   outcome: "won" | "lost" | null;
   outcomeReason: string | null;
+  /** The segment that lost the game; null after a win or when no single segment is to blame. */
+  outcomeSegment?: number | null;
   recorded?: boolean;
 }
 
@@ -93,10 +95,12 @@ function hasRotation(state: PassTimeState) {
   return allRules(state).some(rule => rule.type === "rotate");
 }
 
-function finish(state: PassTimeState, outcome: "won" | "lost", reason: string) {
+// The dial has no segment numbers, so a reason says "the red segment" and the snapshot tells which one that is.
+function finish(state: PassTimeState, outcome: "won" | "lost", reason: string, segment: number | null = null) {
   state.phase = "results";
   state.outcome = outcome;
   state.outcomeReason = reason;
+  state.outcomeSegment = segment;
   state.step = "cards";
   state.currentPlayerId = null;
   state.handMoveEndsAt = null;
@@ -119,7 +123,7 @@ function resolvePlacement(state: PassTimeState, cardId: string, segment: number,
   state.board[segment].push(cardId);
   state.placements.push({ cardId, segment, turnNumber, playerId });
   if (cardTotal(state, state.board[segment]) > 24) {
-    finish(state, "lost", `Segment ${segment + 1} exceeded the maximum total of 24.`);
+    finish(state, "lost", "The red segment went over 24.", segment);
     return;
   }
   const rotation = state.clock!.rules[segment].find(item => item.type === "rotate");
@@ -137,7 +141,7 @@ function resolveDraws(state: PassTimeState) {
     if (!pending) break;
     const cardId = state.undealtIds.pop();
     if (!cardId) {
-      finish(state, "lost", "There were not enough undealt cards for all DRAW rules.");
+      finish(state, "lost", "There were not enough undealt cards for all the random cards.");
       return;
     }
     processed.add(pending.id);
@@ -168,14 +172,14 @@ function revealAndEvaluate(state: PassTimeState) {
   const totals = state.board.map(segment => cardTotal(state, segment));
   for (let segment = 0; segment < 6; segment++) {
     if (state.board[segment].length === 0) {
-      finish(state, "lost", `Segment ${segment + 1} has no cards.`);
+      finish(state, "lost", "The red segment is empty.", segment);
       return;
     }
   }
   const clockRules = state.clock.rules;
   if (state.clock.globalRules?.some(rule => rule.type === "clock-two-cards")
     && state.board.some(segment => segment.length !== 2)) {
-    finish(state, "lost", "The CLOCK 2 CARDS rule was not satisfied.");
+    finish(state, "lost", "The red segment does not have exactly 2 cards.", state.board.findIndex(segment => segment.length !== 2));
     return;
   }
   const start = state.handBoundary;
@@ -183,7 +187,7 @@ function revealAndEvaluate(state: PassTimeState) {
     const previous = (start + offset - 1) % 6;
     const current = (start + offset) % 6;
     if (totals[current] < totals[previous]) {
-      finish(state, "lost", `The incremental-value rule fails between Segments ${previous + 1} and ${current + 1}.`);
+      finish(state, "lost", `The red segment totals ${totals[current]}, less than the ${totals[previous]} before it.`, current);
       return;
     }
   }
@@ -197,7 +201,7 @@ function revealAndEvaluate(state: PassTimeState) {
       switch (rule.type) {
         case "no-number":
           if (cards.some(card => Math.abs(card.value - rule.value) <= 1)) {
-            finish(state, "lost", `Segment ${segment + 1} violates NO ${rule.value}.`);
+            finish(state, "lost", `The red segment has a card too close to ${rule.value}.`, segment);
             return;
           }
           break;
@@ -205,13 +209,13 @@ function revealAndEvaluate(state: PassTimeState) {
           break;
         case "most":
           if (ids.length <= Math.max(...state.board.filter((_, index) => index !== segment).map(other => other.length))) {
-            finish(state, "lost", `Segment ${segment + 1} does not contain strictly more cards than every other segment.`);
+            finish(state, "lost", "The red segment does not have more cards than every other segment.", segment);
             return;
           }
           break;
         case "sum-near":
           if (Math.abs(totals[segment] - rule.value) > 1) {
-            finish(state, "lost", `Segment ${segment + 1} must total ${rule.value - 1}, ${rule.value}, or ${rule.value + 1}.`);
+            finish(state, "lost", `The red segment totals ${totals[segment]}, but needed ${rule.value - 1}, ${rule.value} or ${rule.value + 1}.`, segment);
             return;
           }
           break;
@@ -219,14 +223,14 @@ function revealAndEvaluate(state: PassTimeState) {
           const black = cards.filter(card => card.color === "black").length;
           const white = cards.filter(card => card.color === "white").length;
           if (black !== rule.black || white !== rule.white) {
-            finish(state, "lost", `Segment ${segment + 1} does not match its required card colors.`);
+            finish(state, "lost", `The red segment needed ${rule.black} black and ${rule.white} white.`, segment);
             return;
           }
           break;
         }
         case "card-count":
           if (ids.length !== rule.count) {
-            finish(state, "lost", `Segment ${segment + 1} must contain exactly ${rule.count} cards.`);
+            finish(state, "lost", `The red segment needed exactly ${rule.count} ${rule.count === 1 ? "card" : "cards"}.`, segment);
             return;
           }
           break;
@@ -234,7 +238,7 @@ function revealAndEvaluate(state: PassTimeState) {
           for (const number of rule.numbers) {
             const placement = state.placements.find(item => item.turnNumber === number);
             if (!placement || placement.segment !== segment) {
-              finish(state, "lost", `Player-played card #${number} was not placed in Segment ${segment + 1}.`);
+              finish(state, "lost", `Card ${number} was not placed in the red segment.`, segment);
               return;
             }
           }
@@ -242,14 +246,14 @@ function revealAndEvaluate(state: PassTimeState) {
         case "extreme-card": {
           const dealt = state.cards.filter(card => playerCards.has(card.id) && card.color === rule.color);
           if (!dealt.length) {
-            finish(state, "lost", `There was no dealt ${rule.color} card for the rule in Segment ${segment + 1}.`);
+            finish(state, "lost", `No ${rule.color} card was dealt for the red segment.`, segment);
             return;
           }
           const target = dealt.reduce((best, card) => rule.extreme === "highest"
             ? card.value > best.value ? card : best
             : card.value < best.value ? card : best);
           if (!ids.includes(target.id)) {
-            finish(state, "lost", `The ${rule.extreme} ${rule.color} card is not in Segment ${segment + 1}.`);
+            finish(state, "lost", `The ${rule.extreme} ${rule.color} card is not in the red segment.`, segment);
             return;
           }
           break;
@@ -257,7 +261,7 @@ function revealAndEvaluate(state: PassTimeState) {
       }
     }
   }
-  finish(state, "won", "Every clock rule was satisfied.");
+  finish(state, "won", "Every rule was kept.");
 }
 
 function deal(state: PassTimeState) {
@@ -337,6 +341,7 @@ function startAttempt(state: PassTimeState, clock: PassTimeClock) {
   state.step = "cards";
   state.outcome = null;
   state.outcomeReason = null;
+  state.outcomeSegment = null;
   state.recorded = false;
   deal(state);
   resolveDraws(state);
@@ -356,10 +361,10 @@ function openHandMoveIfDone(state: PassTimeState) {
 
 function canPlace(state: PassTimeState, card: Card, segment: number): string | null {
   const rules = state.clock!.rules[segment];
-  if (rules.some(rule => rule.type === "nothing")) return "That segment is unavailable while NOTHING is there.";
+  if (rules.some(rule => rule.type === "nothing")) return "That segment is closed. No card may be placed there.";
   if (!hasRotation(state)) {
     const rule = rules.find(item => item.type === "no-number");
-    if (rule?.type === "no-number" && Math.abs(card.value - rule.value) <= 1) return `That card cannot be placed in the NO ${rule.value} segment.`;
+    if (rule?.type === "no-number" && Math.abs(card.value - rule.value) <= 1) return `That segment does not take a ${rule.value} or the numbers next to it.`;
   }
   return null;
 }
@@ -420,7 +425,7 @@ export const passTime: GameModule<PassTimeState> = {
     cards: [], dealtIds: [], dealtHands: {}, undealtIds: [], hands: {}, pendingHands: {}, dealStage: 1,
     board: Array.from({ length: 6 }, () => []), faceUpIds: [], placements: [], currentPlayerId: null,
     lastPlayerId: null, turnNumber: 0, hintsRemaining: HINTS_PER_ATTEMPT, passedHandMove: [],
-    handMoveEndsAt: null, outcome: null, outcomeReason: null
+    handMoveEndsAt: null, outcome: null, outcomeReason: null, outcomeSegment: null
   }),
 
   migrate(state) {
@@ -548,7 +553,7 @@ export const passTime: GameModule<PassTimeState> = {
         const segment = Number(message.segment);
         const requiredSegment = requiredTurnSegment(state, state.turnNumber + 1);
         if (requiredSegment !== null && segment !== requiredSegment) {
-          return { error: `Player-played card #${state.turnNumber + 1} must be placed in Segment ${requiredSegment + 1}.` };
+          return { error: `Card ${state.turnNumber + 1} must go in the segment marked #${state.turnNumber + 1}.` };
         }
         const problem = canPlace(state, card, segment);
         if (problem) return { error: problem };
@@ -589,6 +594,7 @@ export const passTime: GameModule<PassTimeState> = {
         state.step = "cards";
         state.outcome = null;
         state.outcomeReason = null;
+        state.outcomeSegment = null;
         state.hintsRemaining = HINTS_PER_ATTEMPT;
         state.handMoveEndsAt = null;
         state.passedHandMove = [];
@@ -610,6 +616,7 @@ export const passTime: GameModule<PassTimeState> = {
         state.placements = [];
         state.outcome = null;
         state.outcomeReason = null;
+        state.outcomeSegment = null;
         state.currentPlayerId = null;
         state.huddleMessages = {};
         for (const seat of Object.values(state.seats)) seat.handOwner = seat.id;
@@ -734,6 +741,10 @@ export const passTime: GameModule<PassTimeState> = {
     const activeHand = seat && state.phase === "playing" && state.step === "cards"
       ? (state.hands[seat.handOwner] ?? []).map(id => cardById.get(id)).filter((card): card is Card => !!card)
       : [];
+    // Colors are public, values are not. Sorted, so the order gives nothing away.
+    const handColors = (owner: string) => state.phase === "playing"
+      ? (state.hands[owner] ?? []).map(id => cardById.get(id)?.color).filter((color): color is Color => !!color).sort()
+      : [];
     const resultDealtHands = state.phase === "results"
       ? Object.entries(state.dealtHands).map(([ownerId, ids]) => ({
         ownerId,
@@ -750,7 +761,8 @@ export const passTime: GameModule<PassTimeState> = {
       seats: Object.values(state.seats).sort((a, b) => a.order - b.order).map(item => ({
         id: item.id, username: item.username, order: item.order, connected: connected.has(item.id),
         pairedWith: Object.values(state.seats).find(other => other.id !== item.id && other.handOwner === item.handOwner)?.id ?? null,
-        cardCount: state.phase === "playing" ? (state.hands[item.handOwner] ?? []).length : 0
+        cardCount: state.phase === "playing" ? (state.hands[item.handOwner] ?? []).length : 0,
+        handColors: handColors(item.handOwner)
       })),
       huddleMessages: seat && Object.values(state.seats).some(other => other.id !== seat.id && other.handOwner === seat.handOwner)
         ? state.huddleMessages[seat.handOwner] ?? []
@@ -771,6 +783,7 @@ export const passTime: GameModule<PassTimeState> = {
       handMoveEndsAt: state.handMoveEndsAt,
       outcome: state.phase === "results" ? state.outcome : null,
       outcomeReason: state.phase === "results" ? state.outcomeReason : null,
+      outcomeSegment: state.phase === "results" ? state.outcomeSegment ?? null : null,
       results: state.phase === "results" ? {
         dealtHands: resultDealtHands ?? [],
         undealtCards: state.cards.filter(card => !dealtIdSet.has(card.id)).map(card => revealCard(card.id))

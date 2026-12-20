@@ -186,6 +186,40 @@ test("snapshots hide undealt and unplayed card values", () => {
   });
 });
 
+test("snapshots show the card colors in every hand without their values", () => {
+  const { state } = joinSeats(8);
+  begin(state);
+
+  const seats = passTime.snapshot(state, "player-1", new Set(context.connected.keys())).seats as any[];
+  for (const seat of seats) {
+    const owner = state.seats[seat.id].handOwner;
+    const colors = (state.hands[owner] as string[]).map(id => id.split("-")[0]).sort();
+    assert.deepEqual(seat.handColors, colors);
+    assert.equal(seat.cardCount, colors.length);
+    assert.deepEqual(Object.keys(seat).sort(), ["cardCount", "connected", "handColors", "id", "order", "pairedWith", "username"]);
+  }
+});
+
+test("a lost game names the segment at fault until the next attempt", () => {
+  const { state, players } = joinSeats(2);
+  begin(state, { id: "free", name: "Free", level: 0, rules: Array.from({ length: 6 }, () => []), globalRules: [] } as any);
+  const view = () => passTime.snapshot(state, "player-1", new Set(context.connected.keys())) as any;
+  assert.equal(view().outcomeSegment, null);
+
+  for (let turn = 0; state.phase === "playing" && turn < 12; turn++) {
+    const player = state.currentPlayerId ?? "player-1";
+    const result = passTime.handle(state, actor(player), { type: "play", cardId: state.hands[player][0], segment: 2 }, context);
+    assert.equal(typeof result === "object" && "error" in result, false);
+  }
+  assert.equal(state.phase, "results");
+  assert.equal(view().outcome, "lost");
+  assert.equal(view().outcomeSegment, 2);
+  assert.equal(view().outcomeReason, "The red segment went over 24.");
+
+  passTime.handle(state, players[0], { type: "retry" }, context);
+  assert.equal(state.outcomeSegment, null);
+});
+
 test("NO N rejects an invalid placement but permits another segment", () => {
   const { state } = joinSeats(2);
   const noTwoClock = {
@@ -219,6 +253,6 @@ test("NO N rejects an invalid placement but permits another segment", () => {
     cardId,
     segment: 0
   }, context);
-  assert.deepEqual(bad, { error: "That card cannot be placed in the NO 2 segment." });
+  assert.deepEqual(bad, { error: "That segment does not take a 2 or the numbers next to it." });
   assert.ok((state.hands["player-1"] as string[]).includes(cardId));
 });
