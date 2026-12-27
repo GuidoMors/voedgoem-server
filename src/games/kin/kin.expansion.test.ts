@@ -124,16 +124,24 @@ test("a City is built on a Village and keeps its slices", () => {
   assert.equal(state.buildings.filter(building => building.def === "barracks").length, 1);
 });
 
-test("Deploy puts a new army on a Barracks until the army limit is reached", () => {
+test("Deploy costs 2 food and puts a new army on a Barracks until the army limit is reached", () => {
   const state = expansion();
+  state.players.p1.resources.food = 1;
   addBuilding(state, { def: "village", owner: "p1", kind: "tile", tile: HOME });
   assert.deepEqual(deployOptions(state, "p1"), []);
   const barracks = addBuilding(state, { def: "barracks", owner: "p1", kind: "slice", tile: HOME, side: 0 });
   assert.equal(armyLimit(state, "p1"), 2);
-  assert.deepEqual(deployOptions(state, "p1"), [barracks.id]);
   const [first] = cardsOf(state);
+  assert.deepEqual(deployOptions(state, "p1"), []);
+  assert.match(dispatch(state, act("deploy", "p1", { kind: first.kind, card: first.id, building: barracks.id })) ?? "", /costs 2 food/);
+  // Honorless makes only Recruit cheaper.
+  addItem(state, "honorless", "court:p1", "p1");
+  assert.deepEqual(deployOptions(state, "p1"), []);
+  state.players.p1.resources.food = 5;
+  assert.deepEqual(deployOptions(state, "p1"), [barracks.id]);
   assert.match(dispatch(state, act("deploy", "p1", { kind: first.kind, card: first.id, building: "nope" })) ?? "", /Choose one of your buildings/);
   assert.equal(dispatch(state, act("deploy", "p1", { kind: first.kind, card: first.id, building: barracks.id })), null);
+  assert.equal(state.players.p1.resources.food, 3);
   assert.equal(state.armies.length, 2);
   assert.equal(state.armies[1].tile, HOME);
   assert.equal(state.armies[1].strength, 1);

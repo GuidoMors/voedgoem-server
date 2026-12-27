@@ -75,6 +75,7 @@ test("the Ark cannot be built, but armies are deployed and recruited on it", () 
   const { state, ark } = arkGame();
   addItem(state, "the-ark", "court:p1", "p1");
   assert.match(placementError(state, "p1", "the-ark", { tile: tileIndex(6, 14) }) ?? "", /rules of its Kin/);
+  state.players.p1.resources.food = 2;
   assert.deepEqual(deployOptions(state, "p1"), [ark.id]);
   const card = addItem(state, "activation-expansion", "court:p1", "p1");
   state.play!.phase = "expansion";

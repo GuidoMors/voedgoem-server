@@ -78,8 +78,11 @@ export function demolishOptions(state: KinState, player: string): DemolishOption
     .map(building => ({ building: building.id, power: demolishPower(state, building) }));
 }
 
+const deployCost = () => cardParameter("deploy", "resource-cost", 2);
+const canPayDeploy = (state: KinState, player: string) => (state.players[player].resources.food ?? 0) >= deployCost();
+
 export const deployOptions = (state: KinState, player: string): string[] =>
-  state.armies.filter(army => army.owner === player).length >= armyLimit(state, player)
+  !canPayDeploy(state, player) || state.armies.filter(army => army.owner === player).length >= armyLimit(state, player)
     ? []
     : state.buildings.filter(building => building.owner === player && building.tile >= 0 && DEPLOY_ON.includes(building.def)).map(building => building.id);
 
@@ -198,8 +201,8 @@ export function build(state: KinState, player: string, action: Record<string, un
   if (def === "grand-observatory") grantObservatoryTreaties(state, player, action.kins);
   if (def === "brewery") claimTactic(state, player);
   if (def === "guild-hall") guildHallConvert(state, player, action.resource);
-  // Imperial Roads: building a Road untaps the character that was used to build it.
-  tap(state, cards, def === "road" && source.kind === "character" && hasCard(state, player, "imperial-roads") ? { kind: source.kind, id: source.id } : undefined);
+  // Imperial Roads: building a Road untaps the character or activation card that was used to build it.
+  tap(state, cards, def === "road" && source.kind !== "tactic" && hasCard(state, player, "imperial-roads") ? { kind: source.kind, id: source.id } : undefined);
 }
 
 // Grand Observatory: gain up to 3 Faction Treaties of Kin that are not in the game and that you do not already hold.
@@ -233,12 +236,14 @@ export function validateDeploy(state: KinState, player: string, action: Record<s
   const source = activationError(state, player, action, "deploy", "expansion");
   if (typeof source === "string") return source;
   if (state.armies.filter(army => army.owner === player).length >= armyLimit(state, player)) return "You already have as many armies as your army limit.";
+  if (!canPayDeploy(state, player)) return `Deploying costs ${deployCost()} food.`;
   return deployOptions(state, player).includes(String(action.building)) ? null : "Choose one of your buildings that armies can be deployed on.";
 }
 
 export function deploy(state: KinState, player: string, action: Record<string, unknown>) {
   const source = activationError(state, player, action, "deploy", "expansion") as Source;
   const building = state.buildings.find(candidate => candidate.id === action.building)!;
+  state.players[player].resources.food -= deployCost();
   addArmy(state, player, building.tile, cardParameter("deploy", "strength", 1));
   tap(state, [source]);
 }

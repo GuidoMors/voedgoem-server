@@ -2,7 +2,7 @@ import { slotFree } from "./buildings";
 import { addItem, cardParameter } from "./cards";
 import { KIN_RULES } from "./cards.data";
 import { recruitOptions } from "./control";
-import { naturalOrder } from "./draft";
+import { naturalOrder, placesComponents } from "./draft";
 import { activationError, adjacent, beginChapterPlay, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import { addArmy, addBuilding } from "./setup";
 import type { Building, KinState } from "./types";
@@ -73,7 +73,7 @@ function settlePlacement(state: KinState) {
 }
 
 export function validateNeutralVillage(state: KinState, player: string, action: Record<string, unknown>): string | null {
-  const placement = state.phase === "playing" && state.play ? empirePlacement(state) : null;
+  const placement = placesComponents(state) ? empirePlacement(state) : null;
   if (!placement) return "No neutral villages are waiting to be placed.";
   if (placement.player !== player) return "It is not your turn to place a neutral village.";
   if (placement.tiles.includes(action.tile as number)) return null;
@@ -91,7 +91,8 @@ export function placeNeutralVillage(state: KinState, action: Record<string, unkn
   addArmy(state, CITY_STATES, tile, RULES["army-strength"]);
   state.empire!.placed += 1;
   settlePlacement(state);
-  if (state.empire!.placing) state.play!.turn = empirePlacement(state)!.player;
+  if (!state.play) return;
+  if (state.empire!.placing) state.play.turn = empirePlacement(state)!.player;
   else beginChapterPlay(state);
 }
 

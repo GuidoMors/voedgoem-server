@@ -21,7 +21,7 @@ export type ClimateTerrain = "plains" | "snow" | "desert";
 export const CLIMATES: readonly ClimateTerrain[] = ["plains", "snow", "desert"];
 export const LAST_PILE_SIZE = KIN_RULES.setup["last-terrain-per-type"];
 
-export type WorldStep = "tiles" | "lastTiles" | "rivers" | "kin" | "setup" | "characters" | "done";
+export type WorldStep = "tiles" | "lastTiles" | "rivers" | "kin" | "setup" | "characters" | "chapter" | "done";
 
 export interface WorldState {
   step: WorldStep;

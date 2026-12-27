@@ -2,7 +2,7 @@ import { createRng, nextFloat, randomSeed } from "./rng";
 import { relicTapError, tappedRelics, untappedRelics } from "./relics";
 import { kinById } from "./kins";
 import { characterPicker, characterRound, eligibleCharacters, settleCharacters } from "./draft";
-import { addItem, dealBoardCards } from "./cards";
+import { addItem, dealBoardCards, isSimplified } from "./cards";
 import { mayStopOn, moveStep, pass, startMove, startPlay, stopMove, validateMoveStart, validateMoveStep } from "./play";
 import { publicize, research, validatePublicize, validateResearch } from "./tech";
 import { build, craftdwarves, demolish, deploy, revoke, validateBuild, validateCraft, validateDemolish, validateDeploy, validateRevoke } from "./expansion";
@@ -20,7 +20,8 @@ import { activateAbility, flee, validateAbility, validateFlee } from "./neutrals
 import { explore, reclaim, validateExplore, validateReclaim } from "./archeology";
 import { activateEvent, eventOptions, schemerRespond, validateEvent, validateSchemer } from "./events";
 import { donate, opposeRespond, partyAction, rewardCommonwealthAction, validateDonation, validateOpposeResponse, validatePartyAction } from "./commonwealth";
-import { chooseChapter, validateChapter } from "./victory";
+import { AVAILABLE_CHAPTERS, beginChapter, chooseChapter, customChapter, setupChapter, validateBeginChapter, validateChapter } from "./victory";
+import { breakPromises, promisesBrokenBy } from "./promises";
 import { barter, dissolve, respond, validateBarter, validateDissolve, validateRespond, validateVerdict, verdict } from "./treaties";
 import { applySetup, settleSetup, validateSetup } from "./setup";
 import {
@@ -41,7 +42,7 @@ export function createState(seed: number = randomSeed()): KinState {
   return {
     version: STATE_VERSION,
     phase: "lobby",
-    options: { mode: "short", testing: false },
+    options: { mode: "short", chapter: "new-dawn", leader: null, testing: false },
     players: {},
     order: [],
     seats: [],
@@ -90,6 +91,12 @@ export const RESOURCES = ["gold", "lumber", "stone", "food", "gear", "mana", "re
 function removePlayer(state: KinState, id: string) {
   delete state.players[id];
   state.seats = state.seats.filter(seat => seat !== id);
+  if (state.options.leader === id) state.options.leader = null;
+}
+
+// A simplified game has no character draft: the first round starts when all starting buildings are placed.
+function startSimplified(state: KinState) {
+  if (isSimplified(state) && state.world!.step === "done") startPlay(state);
 }
 
 const HANDLERS: Record<string, ActionHandler> = {
@@ -134,11 +141,16 @@ const HANDLERS: Record<string, ActionHandler> = {
       const error = inLobby(state) ?? hostOnly(action);
       if (error) return error;
       if (action.mode !== undefined && !GAME_MODES.includes(action.mode as GameMode)) return "Unknown game mode.";
+      if (action.chapter !== undefined && !AVAILABLE_CHAPTERS.some(chapter => chapter === action.chapter)) return "Unknown chapter.";
+      if (action.leader !== undefined && action.leader !== null && !state.seats.includes(action.leader as string)) return "The leader must be one of the players.";
       if (action.testing !== undefined && typeof action.testing !== "boolean") return "Testing must be on or off.";
       return null;
     },
     apply(state, action) {
       if (action.mode !== undefined) state.options.mode = action.mode as GameMode;
+      if (action.leader !== undefined) state.options.leader = action.leader as string | null;
+      if (action.chapter !== undefined) state.options.chapter = action.chapter as string;
+      if (state.options.chapter === "new-dawn") state.options.leader = null;
       if (action.testing !== undefined) state.options.testing = action.testing as boolean;
     }
   },
@@ -146,7 +158,8 @@ const HANDLERS: Record<string, ActionHandler> = {
     validate(state, action) {
       const error = inLobby(state) ?? hostOnly(action);
       if (error) return error;
-      return state.seats.length < MIN_PLAYERS ? `At least ${MIN_PLAYERS} players are required to start.` : null;
+      if (state.seats.length < MIN_PLAYERS) return `At least ${MIN_PLAYERS} players are required to start.`;
+      return customChapter(state) && !state.seats.includes(state.options.leader ?? "") ? "Choose a leader for the chapter first." : null;
     },
     apply(state, action) {
       // The host player goes first; everyone else follows in join order.
@@ -252,6 +265,7 @@ const HANDLERS: Record<string, ActionHandler> = {
       world.step = "setup";
       if (!world.redraftPlayer) dealBoardCards(state);
       settleSetup(state);
+      startSimplified(state);
     }
   },
   // Setup step 4.2: in natural order, place the buildings of the starting setup of your Kin. The action carries a tile or, for a worksite, a side.
@@ -260,7 +274,10 @@ const HANDLERS: Record<string, ActionHandler> = {
       const world = worldIn(state, "setup");
       return typeof world === "string" ? world : validateSetup(state, action.actor.id, action);
     },
-    apply: (state, action) => applySetup(state, action.actor.id, action)
+    apply(state, action) {
+      applySetup(state, action.actor.id, action);
+      startSimplified(state);
+    }
   },
   // Setup step 5: in natural order, claim a character of your Kin, then a Discovery, an Expansion and a Control character.
   pickCharacter: {
@@ -277,9 +294,13 @@ const HANDLERS: Record<string, ActionHandler> = {
       card.owner = action.actor.id;
       state.world!.charPicks.push(card.id);
       settleCharacters(state);
-      if (state.world!.step === "done") startPlay(state);
+      if (state.world!.step !== "done") return;
+      if (customChapter(state)) setupChapter(state);
+      else startPlay(state);
     }
   },
+  // Setup step 6, only in a short game with another chapter than New Dawn: everybody has seen the components of the chapter and its leader.
+  beginChapter: { validate: (state, action) => validateBeginChapter(state, action.actor.id, action.actor.isHost), apply: state => beginChapter(state) },
   // The round loop: in natural order each player activates a card of the current phase or passes.
   selectionStep: {
     validate(state, action) {
@@ -365,7 +386,7 @@ const HANDLERS: Record<string, ActionHandler> = {
   quantum: { validate: (state, action) => validateQuantum(state, action.actor.id, action), apply: (state, action) => quantum(state, action.actor.id, action) },
   revoke: { validate: (state, action) => validateRevoke(state, action.actor.id, action), apply: (state, action) => revoke(state, action.actor.id, action) },
   craftdwarves: { validate: (state, action) => validateCraft(state, action.actor.id, action), apply: (state, action) => craftdwarves(state, action.actor.id, action) },
-  // Tactician auction: bid more gold or drop out. Tactics cards are played from your court without using your turn.
+  // Tactician auction: bid more gold or drop out. Playing a tactics card from your court uses your turn.
   bid: { validate: (state, action) => validateBid(state, action.actor.id, action), apply: (state, action) => bid(state, action.actor.id, action) },
   fold: { validate: (state, action) => validateFold(state, action.actor.id), apply: (state, action) => fold(state, action.actor.id) },
   playTactic: { validate: (state, action) => validatePlayTactic(state, action.actor.id, action), apply: (state, action) => playTactic(state, action.actor.id, action) },
@@ -503,7 +524,9 @@ export function dispatch(state: KinState, action: Action): string | null {
   }
   if (state.play && action.type !== "forcePass") delete state.play.selectionStep;
   resolvePredictions(state, action);
+  const broken = promisesBrokenBy(state, action);
   handler.apply(state, action);
+  breakPromises(state, action, broken);
   if (["research", "publicize", "dissolve", "build", "reclaim", "harvest", "embark"].includes(action.type))
     rewardCommonwealthAction(state, action.actor.id, action.type);
   for (const player of Object.values(state.players)) {

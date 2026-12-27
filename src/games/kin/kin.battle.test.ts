@@ -43,7 +43,7 @@ function playing(): KinState {
 const HOME = tileIndex(6, 10);
 const NEXT = tileIndex(6, 11);
 
-// p1 has an army on HOME and one activation card to tap; p2 has a general (the weakest Control character) and an army on NEXT.
+// p1 has an army on HOME and one general to tap; p2 has a general (the weakest Control character) and an army on NEXT.
 function war(): KinState {
   const state = playing();
   state.buildings = [];
@@ -59,7 +59,8 @@ function war(): KinState {
   general.tapped = false;
   general.hostageOf = undefined;
   state.items = state.items.filter(item => !item.zone.startsWith("court:"));
-  addItem(state, "activation-control", "court:p1", "p1");
+  // Velzero is a plain general of power 1: his River Toll has nothing to do with battles.
+  state.cards.velzero = { id: "velzero", def: "velzero", owner: "p1", zone: "court:p1", tapped: false };
   state.play!.phase = "control";
   state.play!.turn = "p1";
   state.play!.passes = 0;

@@ -55,7 +55,9 @@ export function findSource(state: KinState, player: string, phase: PlayPhase, ki
 export function setTapped(state: KinState, source: { kind: SourceKind; id: string }, tapped: boolean) {
   if (source.kind === "tactic") {
     // The Graphiscope goes to the tactics discard pile when it is used; an effect that untaps cannot bring it back.
-    if (tapped) discardTactic(state, state.play!.turn, source.id);
+    // Its holder is not always on turn: they can also use it to defend.
+    const holder = Object.keys(state.tactics?.hands ?? {}).find(player => state.tactics!.hands[player].includes(source.id));
+    if (tapped && holder) discardTactic(state, holder, source.id);
   } else if (source.kind === "character") state.cards[source.id].tapped = tapped;
   else state.items.find(item => item.id === source.id)!.tapped = tapped;
 }
@@ -221,6 +223,15 @@ function settlePlay(state: KinState) {
   for (let guard = 0; guard < 8 && state.play!.phase === "expansion" && !anyCanActivate(state); guard++) nextPhase(state);
 }
 
+// The components of the current chapter come into play; its leader gets the cards of the leader.
+export function handOutChapter(state: KinState) {
+  const { current, leader } = state.chapter!;
+  if (current === "commonwealth") startCommonwealth(state, leader!);
+  if (current === "kingdom") startKingdom(state, leader!);
+  if (current === "exploration") startExploration(state);
+  if (current === "empire") startEmpire(state, leader!);
+}
+
 export function startPlay(state: KinState) {
   const starting = state.chapter?.starting;
   state.round = starting ? state.round + 1 : 1;
@@ -228,10 +239,7 @@ export function startPlay(state: KinState) {
   if (state.world) delete state.world.redraftPlayer;
   if (starting) {
     delete state.chapter!.starting;
-    if (state.chapter!.current === "commonwealth") startCommonwealth(state, state.chapter!.leader!);
-    if (state.chapter!.current === "kingdom") startKingdom(state, state.chapter!.leader!);
-    if (state.chapter!.current === "exploration") startExploration(state);
-    if (state.chapter!.current === "empire") startEmpire(state, state.chapter!.leader!);
+    handOutChapter(state);
   }
   state.play = { phase: "event", turn: naturalOrder(state)[0], passes: 0, move: null, barter: null, verdicts: [] };
   if (state.exploration?.placing) return;

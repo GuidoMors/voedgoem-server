@@ -1,4 +1,4 @@
-import { addItem, hasCard } from "./cards";
+import { addItem, hasCard, isSimplified } from "./cards";
 import { cardById } from "./cards.data";
 import { characterAbilityHolder } from "./neutrals";
 import { characterById, naturalOrder } from "./draft";
@@ -25,6 +25,11 @@ export const TACTICS: readonly TacticsCard[] = TACTICS_CARDS;
 export const SUBTERFUGE: readonly TacticsCard[] = SUBTERFUGE_CARDS;
 
 const SECRET = "secret";
+
+// What Alchemical Plague and Trojan Trade tap: characters, or activation cards in a simplified game, which has no characters.
+const tappable = (state: KinState): { id: string; owner: string | null; name: string; card: { tapped: boolean } }[] => isSimplified(state)
+  ? state.items.filter(item => cardById(item.def)?.kind === "activation" && courtOf(item)).map(item => ({ id: item.id, owner: courtOf(item), name: `${cardById(item.def)!.name} (power ${cardById(item.def)!.power})`, card: item }))
+  : Object.values(state.cards).map(card => ({ id: card.id, owner: card.owner, name: characterById(card.def)?.name ?? card.def, card }));
 
 export const cardName = (id: string) => id === SECRET ? "Secret tactics card" : [...TACTICS, ...SUBTERFUGE].find(card => card.id === id)?.name ?? id;
 
@@ -268,10 +273,7 @@ export function tacticTargets(state: KinState, player: string, card: string): Ta
         label: `${cardById(item.def)?.name} in ${name(state, courtOf(item)!)}'s court${item.giver ? `, given by ${name(state, item.giver)}` : ""}`
       }));
     case "alchemical-plague":
-      return Object.values(state.cards).filter(character => character.owner && !character.tapped).map(character => ({
-        id: character.id,
-        label: `${characterById(character.def)?.name ?? character.def} in ${name(state, character.owner!)}'s court`
-      }));
+      return tappable(state).filter(entry => entry.owner && !entry.card.tapped).map(entry => ({ id: entry.id, label: `${entry.name} in ${name(state, entry.owner!)}'s court` }));
     case "blackmail": {
       const maximum = TACTICS_CARDS.find(card => card.id === "blackmail")?.parameters?.["maximum-strength"];
       const limit = typeof maximum === "number" ? maximum : 3;
@@ -324,7 +326,7 @@ export function discardTactic(state: KinState, player: string, card: string) {
 // Who the effect of a tactics card falls on.
 function victimOf(state: KinState, card: string, target: string): string | null {
   if (card === "diplomatic-maneuvering") return state.items.find(item => item.id === target)?.owner ?? null;
-  if (card === "alchemical-plague") return state.cards[target]?.owner ?? null;
+  if (card === "alchemical-plague") return tappable(state).find(entry => entry.id === target)?.owner ?? null;
   if (card === "blackmail") return state.armies.find(army => army.id === target)?.owner ?? null;
   return null;
 }
@@ -333,7 +335,7 @@ function victimOf(state: KinState, card: string, target: string): string | null 
 function retaliationTarget(state: KinState, player: string, card: string): string | null {
   return tacticTargets(state, player, card)?.find(choice => {
     if (card === "diplomatic-maneuvering") return state.items.find(item => item.id === choice.id)?.owner === player;
-    if (card === "alchemical-plague") return state.cards[choice.id]?.owner === player;
+    if (card === "alchemical-plague") return tappable(state).find(entry => entry.id === choice.id)?.owner === player;
     return state.armies.find(army => army.id === choice.id)?.owner === player;
   })?.id ?? null;
 }
@@ -355,13 +357,20 @@ function disband(state: KinState, army: Army) {
 
 function applyTactic(state: KinState, card: string, target: string) {
   if (card === "diplomatic-maneuvering") removeItem(state, state.items.find(item => item.id === target)!);
-  else if (card === "alchemical-plague") state.cards[target].tapped = true;
+  else if (card === "alchemical-plague") tappable(state).find(entry => entry.id === target)!.card.tapped = true;
   else if (card === "blackmail") disband(state, state.armies.find(army => army.id === target)!);
   else if (card === "shoulders-of-giants") makePublic(state, state.items.find(item => item.id === target)!);
 }
 
-// The card goes to the discard pile; the turn is not used. Retaliation turns an effect against another player around.
+// Playing a tactics card uses the turn, like any other action.
 export function playTactic(state: KinState, player: string, action: Record<string, unknown>) {
+  resolveTactic(state, player, action);
+  state.play!.passes = 0;
+  endTurn(state);
+}
+
+// The card goes to the discard pile. Retaliation turns an effect against another player around.
+function resolveTactic(state: KinState, player: string, action: Record<string, unknown>) {
   const card = String(action.card);
   let target = String(action.target ?? "");
   const label = tacticTargets(state, player, card)?.find(choice => choice.id === target)?.label;
@@ -407,7 +416,7 @@ function barterEffect(state: KinState, card: string, by: string, other: string) 
     for (const item of state.items.filter(candidate => candidate.def === "faction-treaty" && candidate.zone === `court:${other}` && candidate.giver === by)) removeItem(state, item);
     addItem(state, "faction-treaty", `court:${by}`, by, other);
   } else if (card === "trojan-trade") {
-    for (const character of Object.values(state.cards)) if (character.owner === other) character.tapped = true;
+    for (const entry of tappable(state)) if (entry.owner === other) entry.card.tapped = true;
   }
 }
 

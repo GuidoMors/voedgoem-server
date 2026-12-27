@@ -1,4 +1,4 @@
-import { claimCard, addItem, hasCard } from "./cards";
+import { claimCard, addItem, cardParameter, hasCard } from "./cards";
 import { cardById } from "./cards.data";
 import { activationError, endTurn, setTapped } from "./play";
 import type { Item, KinState } from "./types";
@@ -31,9 +31,12 @@ export function researchOptions(state: KinState, player: string): TechOption[] {
     .filter(option => option.cost <= gears(state, player));
 }
 
-// Any technology in a court. Your own costs no gears; another player's costs its gear cost.
+// Publicizing your own technology costs no gears; another player's costs more than it costs to research it.
+const publicizeCost = (item: Item, player: string) => item.owner === player ? 0 : (cardById(item.def)?.gearCost ?? 0) + cardParameter("publicize", "extra-gear", 1);
+
+// Any technology in a court, except Steampower.
 export function publicizeOptions(state: KinState, player: string): TechOption[] {
-  return state.order.flatMap(owner => techs(state, `court:${owner}`).map(item => ({ item: item.id, owner, cost: owner === player ? 0 : cardById(item.def)?.gearCost ?? 0 })))
+  return state.order.flatMap(owner => techs(state, `court:${owner}`).filter(item => item.def !== "steampower").map(item => ({ item: item.id, owner, cost: publicizeCost(item, player) })))
     .filter(option => option.cost <= gears(state, player));
 }
 
@@ -68,7 +71,8 @@ export function validatePublicize(state: KinState, player: string, action: Recor
   if (option) return null;
   const item = state.items.find(candidate => candidate.id === action.tech);
   if (!item || !item.zone.startsWith("court:") || cardById(item.def)?.kind !== "technology") return "Choose a technology in a court.";
-  return `You need ${cardById(item.def)?.gearCost} gears to publicize ${cardById(item.def)?.name}.`;
+  if (item.def === "steampower") return "Steampower cannot be publicized.";
+  return `You need ${publicizeCost(item, player)} gears to publicize ${cardById(item.def)?.name}.`;
 }
 
 // The technology moves to the public track. Its blueprints go on the building board and its action cards on the phase board.
@@ -76,9 +80,8 @@ export function validatePublicize(state: KinState, player: string, action: Recor
 export function publicize(state: KinState, player: string, action: Record<string, unknown>) {
   const source = activationError(state, player, action, "publicize") as Exclude<ReturnType<typeof activationError>, string>;
   const item = state.items.find(candidate => candidate.id === action.tech)!;
-  const def = cardById(item.def)!;
   setTapped(state, source, true);
-  if (item.owner !== player) state.players[player].resources.gear = gears(state, player) - (def.gearCost ?? 0);
+  state.players[player].resources.gear = gears(state, player) - publicizeCost(item, player);
   const former = item.owner;
   makePublic(state, item);
   // Technomancers (Archive Ark): when somebody else publicizes one of your technologies, gain 1 gear.

@@ -44,7 +44,7 @@ export const guildHallError = (state: KinState, player: string, resource: unknow
 
 // Tradespeople: gain 1 gold for each Trade Treaty received from another player in a barter.
 export function tradespeople(state: KinState, receiver: string, giver: string) {
-  if (giver !== receiver && hasCard(state, receiver, "tradespeopple")) state.players[receiver].resources.gold = amount(state, receiver, "gold") + 1;
+  if (giver !== receiver && hasCard(state, receiver, "tradespeople")) state.players[receiver].resources.gold = amount(state, receiver, "gold") + 1;
 }
 
 export function answerRiverToll(state: KinState, reaction: ReactionState, choices: string[]) {
@@ -68,7 +68,7 @@ export function answerRiverToll(state: KinState, reaction: ReactionState, choice
     announce(state, name(state, mover) + " paid " + name(state, demander) + " the River Toll.");
     return;
   }
-  for (const treaty of treaties) if (state.items.includes(treaty)) breakTreaty(state, mover, treaty);
+  for (const treaty of treaties) if (state.items.includes(treaty)) breakTreaty(state, mover, treaty, { kind: "toll", player: demander });
   const paid = Math.min(treaties.length, amount(state, mover, "gold"));
   state.players[mover].resources.gold = amount(state, mover, "gold") - paid;
   state.players[demander].resources.gold = amount(state, demander, "gold") + paid;

@@ -1,4 +1,4 @@
-import { CARDS, START_SETUPS, START_TECHS, cardById } from "./cards.data";
+import { CARDS, SIMPLIFIED_CARDS, START_SETUPS, START_TECHS, cardById } from "./cards.data";
 import type { Item, KinState } from "./types";
 
 export function cardParameter(id: string, key: string, fallback: number): number {
@@ -11,6 +11,14 @@ export function addItem(state: KinState, def: string, zone: string, owner: strin
   const item: Item = { id: `i${next}`, def, zone, owner, tapped: false, ...(giver ? { giver } : {}) };
   state.items.push(item);
   return item;
+}
+
+// A simplified game has no characters; faction cards that are only about characters are not handed out.
+export const isSimplified = (state: KinState) => state.options.mode === "simplified";
+const ABOUT_CHARACTERS = ["calculators", "chosen-thrall", "otherworldly-presence", "the-white-prophet"];
+
+export function dealActivationCards(state: KinState) {
+  for (const player of state.order) for (const def of SIMPLIFIED_CARDS) addItem(state, def, `court:${player}`, player);
 }
 
 const hasOnPhaseBoard = (state: KinState, def: string) => state.items.some(item => item.def === def && item.zone === "board:phase");
@@ -50,7 +58,7 @@ export function dealBoardCards(state: KinState) {
 // are claimed into the court.
 export function claimCard(state: KinState, player: string, def: string) {
   const card = cardById(def);
-  if (!card) return;
+  if (!card || (isSimplified(state) && ABOUT_CHARACTERS.includes(def))) return;
   if (card.kind === "event" || (card.kind === "faction" && card.form === "event")) {
     if (!hasOnPhaseBoard(state, def)) addItem(state, def, "board:phase");
   } else addItem(state, def, `court:${player}`, player);

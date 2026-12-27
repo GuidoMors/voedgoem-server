@@ -65,6 +65,11 @@ function game(owner = CITY_STATES): KinState {
   return state;
 }
 const control = (state: KinState, player = "p1") => ({ kind: "item", card: addItem(state, "activation-control", `court:${player}`, player).id });
+// A Battle needs a character: Velzero, a general of power 1 without an effect on battles.
+const general = (state: KinState) => {
+  state.cards.velzero = { id: "velzero", def: "velzero", owner: "p1", zone: "court:p1", tapped: false };
+  return { kind: "character", card: "velzero" };
+};
 const near = neighbors(105);
 
 function endControl(state: KinState) {
@@ -227,7 +232,7 @@ test("a neutral city is built by anybody on a neutral village they own, and noth
 test("the City States defend by themselves with a strategic die for each strength, and take no hostages", () => {
   const state = game();
   state.armies.push({ id: "a2", owner: "p1", tile: near[0], strength: 3 });
-  send(state, "battle", "p1", { ...control(state), army: "a2", tile: 105, dice: { strategic: 4 } });
+  send(state, "battle", "p1", { ...general(state), army: "a2", tile: 105, dice: { strategic: 4 } });
   assert.equal(state.play!.battle, null);
   const report = state.play!.report!;
   assert.equal(report.defender.player, CITY_STATES);
@@ -244,7 +249,7 @@ test("destroying a neutral village in a Battle gives 3 authority, whoever owns i
     state.armies = [{ id: "a2", owner: "p1", tile: near[0], strength: 3 }];
     // Without a garrison and an army the building falls at once.
     state.sabotaged = ["b1"];
-    send(state, "battle", "p1", { ...control(state), army: "a2", tile: 105, dice: { strategic: 4 } });
+    send(state, "battle", "p1", { ...general(state), army: "a2", tile: 105, dice: { strategic: 4 } });
     assert.equal(state.play!.report!.destroyed, def);
     assert.equal(state.players.p1.resources.authority, gained);
   }
@@ -255,7 +260,7 @@ test("a rolled Battle that destroys a neutral village gives the authority once",
     const state = game();
     state.rng = createState(seed).rng;
     state.armies = [{ id: "a2", owner: "p1", tile: near[0], strength: 8 }];
-    send(state, "battle", "p1", { ...control(state), army: "a2", tile: 105, dice: { strategic: 9 } });
+    send(state, "battle", "p1", { ...general(state), army: "a2", tile: 105, dice: { strategic: 9 } });
     const destroyed = state.play!.report!.destroyed !== null;
     assert.equal(state.players.p1.resources.authority, destroyed ? 3 : 0);
     if (destroyed) return;

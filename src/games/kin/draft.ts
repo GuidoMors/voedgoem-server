@@ -19,6 +19,9 @@ export function naturalOrder(state: KinState): string[] {
 
 export const draftOrder = (state: KinState) => state.world?.redraftPlayer ? [state.world.redraftPlayer] : naturalOrder(state);
 
+// The components of a chapter are placed on the board before play: in the last setup step of a short game, or between two chapters.
+export const placesComponents = (state: KinState) => state.phase === "playing" ? !!state.play : state.world?.step === "chapter";
+
 // The neutral characters and the characters of every picked Kin go on the stack.
 export function dealCharacters(state: KinState) {
   const picked = new Set(Object.values(state.world!.kinPicks));

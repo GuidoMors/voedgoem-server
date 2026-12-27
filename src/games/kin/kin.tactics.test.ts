@@ -146,20 +146,29 @@ function tactics(hand: string[]): KinState {
   return state;
 }
 
-test("Blackmail, Alchemical Plague and Diplomatic Maneuvering are played from the court and do not use the turn", () => {
+test("Blackmail, Alchemical Plague and Diplomatic Maneuvering are played from the court and use the turn", () => {
   const state = tactics(["blackmail", "alchemical-plague", "diplomatic-maneuvering"]);
   state.armies = [{ id: "a1", owner: "p2", tile: 40, strength: 3 }, { id: "a2", owner: "p2", tile: 41, strength: 4 }] as KinState["armies"];
   state.cards[Object.keys(state.cards)[0]].tapped = false;
   const victim = Object.values(state.cards).find(card => card.owner && !card.tapped)!;
   const treaty = addItem(state, "trade-treaty", "court:p2", "p2", "p1");
   assert.match(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a2" })) ?? "", /valid target/);
+  assert.equal(state.play!.turn, "p1");
+  state.play!.passes = 1;
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
   assert.deepEqual(state.armies.map(army => army.id), ["a2"]);
+  assert.equal(state.play!.passes, 0);
+  assert.match(dispatch(state, act("playTactic", "p1", { card: "alchemical-plague", target: victim.id })) ?? "", /not your turn/);
+  assert.equal(state.play!.turn, "p2");
+  state.play!.turn = "p1";
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "alchemical-plague", target: victim.id })), null);
   assert.equal(victim.tapped, true);
+  assert.equal(state.play!.turn, "p2");
+  state.play!.turn = "p1";
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "diplomatic-maneuvering", target: treaty.id })), null);
   assert.equal(state.items.includes(treaty), false);
-  assert.equal(state.play!.turn, "p1");
+  assert.equal(state.play!.turn, "p2");
+  state.play!.turn = "p1";
   assert.deepEqual(state.tactics!.hands.p1, []);
   assert.deepEqual(state.tactics!.discard.sort(), ["alchemical-plague", "blackmail", "diplomatic-maneuvering"]);
   assert.match(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a2" })) ?? "", /do not hold/);
@@ -195,6 +204,8 @@ test("the Great Archeologist lets the player choose the outcome of Explore for t
   addItem(state, "activation-universal", "court:p1", "p1");
   const card = state.items.find(item => item.def === "activation-universal" && item.owner === "p1")!;
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "great-archeologist" })), null);
+  assert.equal(state.play!.turn, "p2");
+  state.play!.turn = "p1";
   assert.match(dispatch(state, act("explore", "p1", { kind: "item", card: card.id, army: "a1" })) ?? "", /choose warp, treasure or relic/);
   assert.equal(dispatch(state, act("explore", "p1", { kind: "item", card: card.id, army: "a1", choice: "relic" })), null);
   assert.deepEqual(state.blocks, [{ tile: 40, kind: "relic" }]);
@@ -208,6 +219,7 @@ test("Retaliation turns a tactics card back on the player who played it", () => 
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
   assert.deepEqual(state.armies.map(army => army.id), ["a1"]);
   assert.deepEqual(state.subterfuge.discard, ["retaliation"]);
+  assert.equal(state.play!.turn, "p2");
 });
 
 // A barter where `give` goes from p1 to p2 and `take` the other way, accepted by p2.

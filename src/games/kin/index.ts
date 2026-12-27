@@ -20,7 +20,7 @@ import { nomadOptions } from "./wanderers";
 import { RUTHLESS_COST, canPlea, ruthlessTargets, tradegoods } from "./streams";
 import { canCraft } from "./hammers";
 import { calculatorOptions, driftTiles, isArkPlayer, massHarvestYield } from "./ark";
-import { battleOptions, canPredict, canSmite, defenderBase, defenderGenerals, unlockedDice } from "./battle";
+import { battleOptions, battleSources, canPredict, canSmite, defenderBase, defenderGenerals, unlockedDice } from "./battle";
 import { characterPicker, characterRound, eligibleCharacters } from "./draft";
 import { createState, dispatch, kinPicker, lastTilePlacer, riverMaker, tilePlacer } from "./engine";
 import { KINS } from "./kins";
@@ -49,7 +49,9 @@ export const kin: GameModule<KinState> = {
 
   // Saves from before a field existed get it filled in here.
   migrate(state) {
-    state.options ??= { mode: "short", testing: false };
+    state.options ??= { mode: "short", chapter: "new-dawn", leader: null, testing: false };
+    state.options.chapter ??= "new-dawn";
+    state.options.leader ??= null;
     state.log ??= [];
     state.cards ??= {};
     state.buildings ??= [];
@@ -95,6 +97,7 @@ export const kin: GameModule<KinState> = {
     if (!state.players[userId]) return false;
     delete state.players[userId];
     state.seats = state.seats.filter(id => id !== userId);
+    if (state.options.leader === userId) state.options.leader = null;
     return true;
   },
 
@@ -162,6 +165,7 @@ export const kin: GameModule<KinState> = {
           : state.world.step === "rivers" ? riverMaker(state, state.world)
           : state.world.step === "kin" ? kinPicker(state, state.world)
           : state.world.step === "setup" ? setupChoices(state)?.player ?? null
+          : state.world.step === "chapter" ? explorationPlacer(state) ?? empirePlacement(state)?.player ?? state.chapter?.leader ?? null
           : state.world.step === "done" ? state.play?.turn ?? null
           : characterPicker(state),
         kinPicks: state.world.kinPicks,
@@ -259,6 +263,7 @@ export const kin: GameModule<KinState> = {
               explore: exploreOptions(state, state.play.turn),
               oxylium: oxyliumTiles(state, state.play.turn),
               battle: battleOptions(state, state.play.turn),
+              battleSources: battleSources(state, state.play.turn),
               hunt: canHunt(state, state.play.turn, "taahira")
                 ? state.armies.filter(army => army.owner === state.play!.turn && army.tile >= 0).map(army => ({ army: army.id, tiles: huntTiles(state, state.play!.turn, army) }))
                 : [],

@@ -1,7 +1,7 @@
 import { ruinsSpots } from "./archeology";
 import { addItem } from "./cards";
 import { cardById, KIN_RULES } from "./cards.data";
-import { naturalOrder } from "./draft";
+import { naturalOrder, placesComponents } from "./draft";
 import { beginChapterPlay } from "./play";
 import { makePublic } from "./tech";
 import type { KinState } from "./types";
@@ -21,7 +21,7 @@ export function explorationPlacer(state: KinState): string | null {
 }
 
 export function validateExplorationRuins(state: KinState, player: string, action: Record<string, unknown>): string | null {
-  if (state.phase !== "playing" || !state.play || !state.exploration?.placing) return "No Exploration ruins are waiting to be placed.";
+  if (!placesComponents(state) || !state.exploration?.placing) return "No Exploration ruins are waiting to be placed.";
   if (explorationPlacer(state) !== player) return "It is not your turn to place Exploration ruins.";
   return typeof action.tile === "number" && Number.isInteger(action.tile) && ruinsSpots(state).includes(action.tile)
     ? null : "Choose an unbuilt non-ocean tile without an army or ruins.";
@@ -32,7 +32,8 @@ export function placeExplorationRuins(state: KinState, action: Record<string, un
   const exploration = state.exploration!;
   exploration.placed += 1;
   exploration.placing = exploration.placed < exploration.target;
-  if (exploration.placing) state.play!.turn = explorationPlacer(state)!;
+  if (!state.play) return;
+  if (exploration.placing) state.play.turn = explorationPlacer(state)!;
   else beginChapterPlay(state);
 }
 

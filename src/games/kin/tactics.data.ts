@@ -8,7 +8,7 @@ export const TACTICS_CARDS: readonly { id: string; name: string; text: string; b
   {
     "id": "alchemical-plague",
     "name": "Alchemical Plague",
-    "text": "Taps a character in a court, any court."
+    "text": "Taps a character in a court, any court. In a simplified game: an activation card."
   },
   {
     "id": "blackmail",
@@ -56,7 +56,7 @@ export const SUBTERFUGE_CARDS: readonly { id: string; name: string; text: string
   {
     "id": "trojan-trade",
     "name": "Trojan Trade",
-    "text": "When a succesful Barter offer includes: you receiving nothing Then: play this to tap all characters in their court"
+    "text": "When a succesful Barter offer includes: you receiving nothing Then: play this to tap all characters in their court. In a simplified game: all their activation cards."
   },
   {
     "id": "counterattack",

@@ -1,4 +1,4 @@
-import { claimStartingCards } from "./cards";
+import { claimStartingCards, dealActivationCards, isSimplified } from "./cards";
 import { START_SETUPS, type StartingBuilding } from "./cards.data";
 import { buildingById } from "./buildings.data";
 import { harborWaterAccess } from "./buildings";
@@ -244,6 +244,11 @@ export function settleSetup(state: KinState) {
       continue;
     }
     world.setup[choices.player] = tasksOf(world.kinPicks[choices.player]).findIndex(task => task.step === choices.task) + 1;
+  }
+  if (isSimplified(state)) {
+    dealActivationCards(state);
+    world.step = "done";
+    return;
   }
   world.step = "characters";
   dealCharacters(state);

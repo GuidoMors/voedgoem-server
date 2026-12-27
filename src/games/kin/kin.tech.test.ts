@@ -4,6 +4,7 @@ import { createState, dispatch, tilePlacer } from "./engine";
 import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { maxArmyStrength } from "./cards";
 import { sourcesFor } from "./play";
+import { publicizeOptions } from "./tech";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
 import type { Action, KinState } from "./types";
@@ -112,7 +113,7 @@ test("a public technology works for everyone, and Greater Army Strength raises t
   assert.equal(maxArmyStrength(state, "anyone"), 8);
 });
 
-test("another player's technology costs its gears to publicize", () => {
+test("another player's technology costs 1 gear more to publicize than to research", () => {
   const state = playing("hammers");
   state.players.p1.resources.gear = 0;
   state.order.push("p2");
@@ -121,8 +122,28 @@ test("another player's technology costs its gears to publicize", () => {
   tech.zone = "court:p2";
   tech.owner = "p2";
   assert.match(dispatch(state, act("publicize", "p1", { ...tap(state), tech: tech.id })) ?? "", /gears/);
+  // Wall Construction costs 1 gear to research.
+  give(state, 1);
+  assert.match(dispatch(state, act("publicize", "p1", { ...tap(state), tech: tech.id })) ?? "", /need 2 gears/);
   give(state, 4);
+  const before = state.players.p1.resources.gear;
+  assert.equal(publicizeOptions(state, "p1").find(option => option.item === tech.id)?.cost, 2);
   assert.equal(dispatch(state, act("publicize", "p1", { ...tap(state), tech: tech.id })), null);
-  assert.equal(state.players.p1.resources.gear, 3);
+  assert.equal(state.players.p1.resources.gear, before - 2);
   assert.equal(tech.zone, "board:public");
+});
+
+test("Steampower cannot be publicized, by its owner or by anybody else", () => {
+  const state = playing("hammers");
+  state.order.push("p2");
+  state.players.p2 = { id: "p2", username: "p2", connected: true, resources: {} };
+  give(state, 50);
+  const tech = itemOf(state, "steampower");
+  for (const owner of ["p1", "p2"]) {
+    tech.zone = `court:${owner}`;
+    tech.owner = owner;
+    assert.equal(publicizeOptions(state, "p1").some(option => option.item === tech.id), false);
+    assert.match(dispatch(state, act("publicize", "p1", { ...tap(state), tech: tech.id })) ?? "", /Steampower cannot/);
+    assert.equal(tech.zone, `court:${owner}`);
+  }
 });

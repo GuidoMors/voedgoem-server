@@ -100,7 +100,7 @@ test("Tradegoods are bartered as a chosen basic resource; Tradespeople gain gold
   state.cards.anvatsio.tapped = false;
   state.play!.turn = "p1";
   addItem(state, "trade-diplomacy", "court:p1", "p1");
-  addItem(state, "tradespeopple", "court:p2", "p2");
+  addItem(state, "tradespeople", "court:p2", "p2");
   assert.equal(dispatch(state, act("barter", "p1", { ...base, mint: [{ def: "trade-treaty", giver: "from" }] })), null);
   assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true })), null);
   assert.equal(state.players.p2.resources.gold, 6);

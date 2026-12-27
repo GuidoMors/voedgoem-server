@@ -56,6 +56,9 @@ export function kinBotMove(state: KinState, id: string, options: { forcePass: bo
         const options = eligibleCharacters(state, id, characterRound(state));
         return options.length ? { type: "pickCharacter", character: pick(options).id } : null;
       }
+      // People get the time to look at the chapter: a bot only goes on when nobody else plays.
+      case "chapter":
+        return state.chapter?.leader === id && state.order.every(player => player.startsWith("bot-")) ? { type: "beginChapter" } : null;
     }
     return null;
   }

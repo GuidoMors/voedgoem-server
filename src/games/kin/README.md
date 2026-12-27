@@ -24,6 +24,14 @@ decision guards, scoring and cleanup when changing them. Exploration places
 additional ruins before normal play and uses server-calculated court relic
 totals for its end-of-Control victory check.
 
+A simplified game (`isSimplified` in `cards.ts`) has no characters, so `state.cards` stays empty. `battleSources` decides
+what can lead a Battle: activation cards there, characters in every other mode.
+
+A short game can be played in another chapter than New Dawn: `options.chapter` and
+`options.leader`. After the character draft `setupChapter` in `victory.ts` sets the
+setup step `chapter` and hands out the components while `play` is still null;
+`beginChapter` (leader or host) starts round 1.
+
 ## Bots and tests
 
 Kin supports automated setup and game actions through `bots.ts`. Its per-bot

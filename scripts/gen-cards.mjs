@@ -34,6 +34,9 @@ const slug = compilerSlug;
 const read = file => readFileSync(join(source, file), "utf8").replace(/\r/g, "").split("\n");
 const plain = compilerPlain;
 
+// Notes that keep their [[links]]: the penalty of a treaty points to its ban card.
+const LINKED_NOTE = /^Penalty for breaking:/;
+
 // Splits a file into sections: a heading (level 1 or 2) and the lines under it.
 function sections(file) {
   const out = [];
@@ -43,7 +46,7 @@ function sections(file) {
   for (const raw of read(file)) {
     const whole = /^\s*\/\/\s?(.*)$/.exec(raw);
     if (whole) {
-      if (attached && whole[1].trim()) { current.notes.push(plain(whole[1].trim())); current.body.push(`// ${whole[1].trim()}`); }
+      if (attached && whole[1].trim()) { const note = whole[1].trim(); current.notes.push(LINKED_NOTE.test(note) ? note : plain(note)); current.body.push(`// ${whole[1].trim()}`); }
       continue;
     }
     const line = raw.replace(/(^|[^:])\/\/.*$/, "$1").trimEnd();
@@ -180,6 +183,8 @@ for (const [file, kin] of Object.entries(KIN_FILES)) {
 
 // Technologies. Their "Cards:" line lists the cards that are claimed with them.
 const activationCards = new Map();
+// The usual power of an activation card is 1, or 3 for a universal one; other powers are part of the id.
+const activationId = (archetype, power) => `activation-${archetype}${power === (archetype === "universal" ? 3 : 1) ? "" : `-${power}`}`;
 function parseGrants(text) {
   const direct = [];
   for (const part of plain(text).split(",").map(value => value.trim()).filter(Boolean)) {
@@ -187,7 +192,7 @@ function parseGrants(text) {
     if (activation) {
       const archetype = activation[1].toLowerCase();
       const power = Number(activation[2] ?? (archetype === "universal" ? 3 : 1));
-      const id = `activation-${archetype}`;
+      const id = activationId(archetype, power);
       activationCards.set(id, { archetype, power });
       direct.push(id);
       continue;
@@ -197,7 +202,7 @@ function parseGrants(text) {
   if (/activation card/i.test(text)) {
     const archetype = /(Discovery|Expansion|Control|Universal)/i.exec(plain(text))[1].toLowerCase();
     const power = Number(/power\s*(\d+)/i.exec(plain(text))[1]);
-    const id = `activation-${archetype}`;
+    const id = activationId(archetype, power);
     activationCards.set(id, { archetype, power });
     return [id];
   }
@@ -224,9 +229,13 @@ for (const { level, head, body, notes } of sections("08-technologies.md")) {
   add(withNotes({ id, kind: "technology", name, text: rest || f.effect || "", kin: null, gearCost: Number(cost), category, ...(f.behavior ? { behavior: f.behavior } : {}), grants: f.grants ? parseGrants(f.grants) : f.cards ? parseGrants(f.cards) : /activation card/i.test(rest ?? "") ? parseGrants(rest) : [] }, notes));
 }
 
+// The cards each player starts with in a simplified game, instead of characters.
+const simplifiedCards = parseGrants(fields(sections("02-setup.md").find(section => section.level === 1)?.body ?? [])["simplified cards"] ?? "");
+if (simplifiedCards.length === 0) throw new Error("02-setup.md: missing Simplified cards");
+
 for (const [id, { archetype, power }] of activationCards) {
   const label = archetype[0].toUpperCase() + archetype.slice(1);
-  add({ id, kind: "activation", name: `${label} Activation Card`, kin: null, archetype, power, text: `Counts as a ${archetype} character of power ${power}: tap it to activate an action card of its archetype.` });
+  add({ id, kind: "activation", name: `${label} Activation Card`, kin: null, archetype, power, text: `Counts as ${archetype === "expansion" ? "an" : "a"} ${archetype} character of power ${power}: tap it to activate an action card of its archetype.${["control", "universal"].includes(archetype) ? simplifiedCards.includes(id) && id !== "activation-universal" ? " It can also lead a Battle." : " It can only lead a Battle in a simplified game." : ""}` });
 }
 
 // Treaties and bans keep their labelled rules.
@@ -396,6 +405,9 @@ export const BASE_LAWS: readonly { id: string; name: string; text: string; forbi
 export const KIN_RULES = ${JSON.stringify(KIN_RULES, null, 2)};
 
 // Kin id -> technologies claimed in the starting setup.
+// What each player gets instead of characters in a simplified game.
+export const SIMPLIFIED_CARDS: readonly string[] = ${JSON.stringify(simplifiedCards)};
+
 export const START_TECHS: Record<string, string[]> = ${JSON.stringify(startTechs, null, 2)};
 
 export type SetupTerrain = "ocean" | "mountain" | "forest" | "farmland" | "plains" | "snow" | "desert";

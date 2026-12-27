@@ -67,6 +67,7 @@ test("Warband Camps allow Deploy and Recruit like Barracks, respecting ownership
   const enemyCamp = addBuilding(state, { def: "warband-camp", owner: "p2", kind: "center", tile: tileIndex(6, 11) });
   addItem(state, "deploy", "court:p1", "p1");
   const source = addItem(state, "activation-expansion", "court:p1", "p1");
+  state.players.p1.resources.food = 4;
   assert.deepEqual(deployOptions(state, "p1"), [camp.id]);
   assert.match(dispatch(state, act("deploy", "p1", { kind: "item", card: source.id, building: enemyCamp.id })) ?? "", /Choose one of your buildings/);
   assert.equal(dispatch(state, act("deploy", "p1", { kind: "item", card: source.id, building: camp.id })), null);

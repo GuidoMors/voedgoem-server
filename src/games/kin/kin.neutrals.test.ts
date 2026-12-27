@@ -159,6 +159,8 @@ test("Forrow lets you harvest plains", () => {
   const terrain = state.tiles[army.tile].terrain;
   state.tiles[army.tile].terrain = "plains";
   army.status = undefined;
+  // Nobody can Harvest on a tile building.
+  state.buildings = state.buildings.filter(building => building.tile !== army.tile);
   assert.ok(!harvestOptions(state, "p1").includes(army.id));
   give(state, "forrow");
   assert.ok(harvestOptions(state, "p1").includes(army.id));

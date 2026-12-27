@@ -143,3 +143,21 @@ test("a player who cannot do any Control action skips the phase", () => {
   other.play!.phase = "expansion";
   assert.match(dispatch(other, act("harvest", "p1", tapWith(control(), { army: "a1" }))) ?? "", /Control phase/);
 });
+
+test("nobody can Harvest on a tile with a tile building, but other buildings do not matter", () => {
+  const state = control();
+  state.tiles[HOME].terrain = "forest";
+  for (const owner of ["p1", "p2"]) {
+    state.buildings = [{ id: "b1", def: "village", kind: "tile", owner, tile: HOME }];
+    assert.deepEqual(harvestOptions(state, "p1"), []);
+    assert.match(dispatch(state, act("harvest", "p1", tapWith(state, { army: "a1" }))) ?? "", /tile building/);
+  }
+  state.buildings = [
+    { id: "b1", def: "village", kind: "tile", owner: "p1", tile: NEXT },
+    { id: "b2", def: "worksite", kind: "slice", owner: "p1", tile: NEXT, side: 3 },
+    { id: "b3", def: "road", kind: "cross", owner: null, tile: HOME, to: NEXT }
+  ];
+  assert.deepEqual(harvestOptions(state, "p1"), ["a1"]);
+  assert.equal(dispatch(state, act("harvest", "p1", tapWith(state, { army: "a1" }))), null);
+  assert.equal(state.players.p1.resources.lumber, 1);
+});

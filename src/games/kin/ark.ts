@@ -6,6 +6,7 @@ import { activationError, adjacent, endTurn, setTapped, type Source } from "./pl
 import { neighbors } from "./world";
 import { announce, counterfuge } from "./tactics";
 import { hasChar } from "./neutrals";
+import { cardOfAction } from "./promises";
 import { pleaRespond } from "./streams";
 import { isPlayer } from "./empire";
 import type { KinState } from "./types";
@@ -75,9 +76,6 @@ export function calculatorError(state: KinState, player: string, action: Record<
 export function predict(state: KinState, player: string, action: Record<string, unknown>) {
   (state.predictions ??= []).push({ player, target: String(action.target), action: String(action.action), character: String(action.character), round: state.round });
 }
-
-// The action card an action of the engine uses.
-const cardOfAction = (type: string) => type === "activateMove" ? "move" : type === "driftingCitadel" ? "drifting-citadel" : type;
 
 // Called when an action is about to be applied: a character that is tapped for the predicted action card fulfils the prediction.
 export function resolvePredictions(state: KinState, action: Record<string, unknown> & { type: string; actor: { id: string } }) {

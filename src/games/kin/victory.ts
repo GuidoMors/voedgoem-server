@@ -7,7 +7,7 @@ import { authority, cityStatesBuildings, cleanupEmpire } from "./empire";
 import { cleanupExploration } from "./exploration";
 import { lawBoard } from "./laws";
 import { KINS } from "./kins";
-import { startPlay } from "./play";
+import { handOutChapter, startPlay } from "./play";
 import type { KinState } from "./types";
 
 // The victory condition of the New Dawn chapter, checked at the end of every Control phase.
@@ -149,6 +149,26 @@ export function chapterOf(state: KinState): NonNullable<KinState["chapter"]> {
   return (state.chapter ??= { current: "new-dawn", leader: null, history: [], points: {} });
 }
 
+// A short game can be played in another chapter than New Dawn, with a leader that the host chose.
+export const customChapter = (state: KinState) => state.options.mode === "short" && state.options.chapter !== "new-dawn";
+
+// The last setup step of such a game: the components of the chapter are handed out before the first round.
+export function setupChapter(state: KinState) {
+  state.world!.step = "chapter";
+  state.chapter = { current: state.options.chapter, leader: state.options.leader, history: [], points: {} };
+  handOutChapter(state);
+}
+
+export function validateBeginChapter(state: KinState, player: string, isHost: boolean): string | null {
+  if (state.phase !== "draft" || state.world?.step !== "chapter") return "That is not part of the current setup step.";
+  return isHost || state.chapter?.leader === player ? null : "Only the leader of the chapter or the host can start the first round.";
+}
+
+export function beginChapter(state: KinState) {
+  state.world!.step = "done";
+  startPlay(state);
+}
+
 // Called when the Control phase has ended. A winner ends the game when the game type says so; otherwise play goes on.
 export function checkVictory(state: KinState): boolean {
   if (state.result || state.chapter?.pending) return true;
@@ -165,11 +185,12 @@ export function checkVictory(state: KinState): boolean {
     ? ["new-dawn"] : AVAILABLE_CHAPTERS.filter(id => !played.has(id));
   const mode = state.options.mode;
   let reason: string | null = null;
-  if (mode === "short") reason = "The winner of the opening chapter wins a short game.";
+  if (mode === "simplified") reason = "The winner of New Dawn wins a simplified game.";
+  else if (mode === "short") reason = "The winner of the chapter wins a short game.";
   else if (mode === "long" && previous?.winner === winner) reason = "The winner won two chapters in a row.";
   else if (chaptersLeft.length === 0) reason = mode === "long" ? "No chapters remain, so the winner of the last chapter wins." : "All chapters have been played.";
   const collapse = mode === "campaign" ? chapter.leader : chapter.leader !== winner ? chapter.leader : null;
-  if (collapse && replacementKins(state).length === 0) reason = "A Kin collapsed and no unpicked Kin remain.";
+  if (mode !== "short" && collapse && replacementKins(state).length === 0) reason = "A Kin collapsed and no unpicked Kin remain.";
   if (reason === null) {
     chapter.pending = { player: winner, choices: chaptersLeft };
     chapter.collapse = collapse;

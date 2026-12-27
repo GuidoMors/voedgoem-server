@@ -108,7 +108,7 @@ test("migration fills missing modern state fields safely", () => {
   assert.deepEqual(migrated.tiles, []);
   assert.equal(migrated.world, null);
   assert.equal(migrated.play, null);
-  assert.deepEqual(migrated.options, { mode: "short", testing: false });
+  assert.deepEqual(migrated.options, { mode: "short", chapter: "new-dawn", leader: null, testing: false });
   assert.deepEqual(migrated.log, []);
 });
 

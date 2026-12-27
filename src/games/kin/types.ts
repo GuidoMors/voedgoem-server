@@ -7,14 +7,18 @@ export const MIN_PLAYERS = 1;
 export const MAX_USERS = 20;
 export const STATE_VERSION = 1;
 
-export type GameMode = "short" | "long" | "campaign";
-export const GAME_MODES: readonly GameMode[] = ["short", "long", "campaign"];
+// "simplified" is a short game in New Dawn without characters: everybody has activation cards instead.
+export type GameMode = "simplified" | "short" | "long" | "campaign";
+export const GAME_MODES: readonly GameMode[] = ["simplified", "short", "long", "campaign"];
 
 // "lobby" -> "draft" (world setup, Kin and character picks, starting setup) -> "playing" -> "results".
 export type KinPhase = "lobby" | "draft" | "playing" | "results";
 
 export interface KinOptions {
   mode: GameMode;
+  // The chapter of a short game, and the player who leads it. New Dawn has no leader.
+  chapter: string;
+  leader: string | null;
   // When on, the host gets cheat tools in later milestones.
   testing: boolean;
 }
@@ -42,6 +46,19 @@ export interface Card {
   hostageOf?: string;
 }
 
+// Why a player has a ban: they attacked the player, refused their River Toll, or broke a promise to them.
+export interface BanReason {
+  kind: "attack" | "toll" | "promise";
+  player: string;
+  promise?: string;
+}
+
+// A promise not to use an action card, or only not in a way that includes "player:<id>", "card:<id>" or "resource:<name>".
+export interface PromisedAction {
+  action: string;
+  includes?: string;
+}
+
 export interface Item {
   id: string;
   // Key into CARDS (cards.data.ts).
@@ -52,11 +69,14 @@ export interface Item {
   tapped: boolean;
   // Treaties: the player that gave it away. The owner is the receiver.
   giver?: string;
-  // Peace Treaty: rounds left.
+  // Peace and Promise Treaties: rounds left. A Promise Treaty at 0 waits for the last verdict of its arbiter.
   duration?: number;
-  // Promise Treaty: the promise in plain text and the player that judges it.
+  // Promise Treaty: the promise in plain text, and the player that judges it or the action that breaks it.
   promise?: string;
   arbiter?: string;
+  avoid?: PromisedAction;
+  // Bans only; missing on bans from before this was kept.
+  reason?: BanReason;
 }
 
 export interface Building {
@@ -131,6 +151,7 @@ export interface BarterTreaty {
   duration?: number;
   promise?: string;
   arbiter?: string;
+  avoid?: PromisedAction;
 }
 
 // An offer waiting for the other player to accept or decline. `give` comes from the offering player, `take` from the other.
@@ -357,7 +378,7 @@ export interface Found {
 
 export interface ChapterState {
   current: string;
-  // The winner of the previous chapter; there is no leader during the first chapter.
+  // The winner of the previous chapter, or the chosen leader of a short game; the New Dawn of a new game has no leader.
   leader: string | null;
   history: { chapter: string; winner: string; round: number }[];
   // Campaign points per player.

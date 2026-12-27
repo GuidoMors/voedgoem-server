@@ -8,8 +8,10 @@ import { legalSteps, sourcesFor } from "./play";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
 import { barterInfo, breakOnAttack, connected, lapsedTreaties, seasonsChangeTreaties } from "./treaties";
+import { answerRiverToll } from "./streams";
 import { edgeId, neighbors, sideCorners, sideEdge, tileIndex, vertexNeighbors } from "./world";
-import type { Action, KinState } from "./types";
+import { promisesBrokenBy } from "./promises";
+import type { Action, Item, KinState } from "./types";
 
 const act = (type: string, id: string, extra: Record<string, unknown> = {}): Action => ({ type, actor: { id, username: id, isHost: id === "p1" }, ...extra });
 
@@ -331,8 +333,9 @@ test("new treaties need their diplomacy technology and follow their own conditio
   give(state, "p1", "peace-diplomacy");
   assert.match(mint({ def: "peace-treaty", duration: 11 }) ?? "", /1 to 10/);
   give(state, "p1", "promise-diplomacy");
-  assert.match(mint({ def: "promise-treaty", promise: "I will not attack." }) ?? "", /arbiter/);
-  assert.match(mint({ def: "promise-treaty", promise: "I will not attack.", arbiter: "p1" }) ?? "", /arbiter/);
+  assert.match(mint({ def: "promise-treaty", promise: "I will not attack.", arbiter: "p2" }) ?? "", /1 to 10/);
+  for (const arbiter of [undefined, "p1", "spectator", "kin:lumon", "kin:city-states"])
+    assert.match(mint({ def: "promise-treaty", duration: 2, promise: "I will not attack.", ...(arbiter ? { arbiter } : {}) }) ?? "", /arbiter/);
   give(state, "p1", "trade-diplomacy");
   assert.match(mint({ def: "trade-treaty" }) ?? "", /connected/);
 
@@ -377,7 +380,6 @@ test("Lapsed Treaties dissolves unconnected Trade Treaties and asks arbiters for
   const promise = give(state, "p2", "promise-treaty", "p1");
   promise.promise = "Do not attack.";
   promise.arbiter = "p2";
-  give(state, "p1", "promise-ban");
   lapsedTreaties(state);
   assert.equal(courtOf(state, "p2", "trade-treaty").length, 0);
   assert.equal(state.play!.verdicts.length, 1);
@@ -387,7 +389,7 @@ test("Lapsed Treaties dissolves unconnected Trade Treaties and asks arbiters for
   assert.equal(dispatch(state, act("verdict", "p2", { treaty: promise.id, broken: true })), null);
   assert.equal(state.play!.verdicts.length, 0);
   assert.equal(courtOf(state, "p2", "promise-treaty").length, 0);
-  assert.equal(courtOf(state, "p1", "promise-ban").length, 1);
+  assert.deepEqual(courtOf(state, "p1", "promise-ban").map(item => item.reason), [{ kind: "promise", player: "p2", promise: "Do not attack." }]);
 });
 
 test("a kept promise stays, and a Peace Treaty that is broken dissolves them all and gives a Peace Ban", () => {
@@ -404,7 +406,7 @@ test("a kept promise stays, and a Peace Treaty that is broken dissolves them all
   give(state, "p1", "peace-treaty", "p2");
   breakOnAttack(state, "p1", "p2");
   assert.equal(courtOf(state, "p1", "peace-treaty").length + courtOf(state, "p2", "peace-treaty").length, 0);
-  assert.equal(courtOf(state, "p1", "peace-ban").length, 1);
+  assert.deepEqual(courtOf(state, "p1", "peace-ban").map(item => item.reason), [{ kind: "attack", player: "p2" }]);
   assert.match(dispatch(state, act("barter", "p1", { ...tap(state), to: "p2", mint: [{ def: "peace-treaty", giver: "from", duration: 2 }] })) ?? "", /lacks|Ban/);
 });
 
@@ -442,4 +444,109 @@ test("an Access Treaty is permission to leave a tile next to the giver's army, a
   assert.equal(hasCard(state, "p1", "imperial-roads"), false);
   give(state, "p1", "faction-treaty", "p2");
   assert.equal(hasCard(state, "p1", "imperial-roads"), true);
+});
+
+test("refusing a River Toll is the reason on the ban it costs", () => {
+  const state = playing("hammers");
+  give(state, "p2", "access-treaty", "p1");
+  answerRiverToll(state, { kind: "river-toll-pay", owner: "p1", title: "", text: "", options: [], min: 1, max: 1, data: { mover: "p1", demander: "p2" } }, ["decline"]);
+  assert.deepEqual(courtOf(state, "p1", "access-ban").map(item => item.reason), [{ kind: "toll", player: "p2" }]);
+});
+
+test("a promise not to use an action has a duration and breaks by itself when the giver uses that action", () => {
+  const state = playing("hammers");
+  give(state, "p1", "promise-diplomacy");
+  const mint = (avoid: Record<string, unknown>, extra: Record<string, unknown> = {}) => dispatch(state, act("barter", "p1", { ...tap(state), to: "p2", mint: [{ giver: "from", def: "promise-treaty", duration: 2, avoid, ...extra }] }));
+  assert.match(mint({ action: "nothing" }) ?? "", /Choose the action/);
+  assert.match(mint({ action: "battle", includes: "player:p1" }) ?? "", /can include/);
+  assert.match(mint({ action: "battle", includes: "player:spectator" }) ?? "", /can include/);
+  assert.match(mint({ action: "battle", includes: "player" }) ?? "", /can include/);
+  assert.match(mint({ action: "move", includes: "resource:gold" }) ?? "", /can include/);
+  assert.match(mint({ action: "research" }, { duration: undefined }) ?? "", /1 to 10/);
+  assert.equal(mint({ action: "research" }, { arbiter: "p2", promise: "Something else" }), null);
+  dispatch(state, act("barterRespond", "p2", { accept: true }));
+  const [promise] = courtOf(state, "p2", "promise-treaty");
+  assert.equal(promise.promise, "I will not use Research.");
+  assert.equal(promise.arbiter, undefined);
+  assert.equal(promise.duration, 2);
+
+  // Another player using the action, or the giver using another one, changes nothing.
+  assert.deepEqual(promisesBrokenBy(state, act("research", "p2")), []);
+  assert.deepEqual(promisesBrokenBy(state, act("publicize", "p1")), []);
+  state.play!.turn = "p1";
+  state.players.p1.resources.gear = 20;
+  const tech = state.items.find(item => item.zone === "board:research" && item.def !== "steampower")!;
+  assert.notEqual(dispatch(state, act("research", "p1", { ...tap(state), tech: "nope" })), null);
+  assert.equal(courtOf(state, "p2", "promise-treaty").length, 1);
+  assert.equal(dispatch(state, act("research", "p1", { ...tap(state), tech: tech.id })), null);
+  assert.equal(tech.zone, "court:p1");
+  assert.equal(courtOf(state, "p2", "promise-treaty").length, 0);
+  assert.deepEqual(courtOf(state, "p1", "promise-ban").map(item => item.reason), [{ kind: "promise", player: "p2", promise: "I will not use Research." }]);
+  assert.match(state.play!.notice!.text, /p1 used Research and broke their promise to p2/);
+});
+
+test("a promise about an action can be limited to what the action includes", () => {
+  const state = playing("hammers");
+  const broken = (avoid: { action: string; includes?: string }, action: Action) => {
+    const item = give(state, "p2", "promise-treaty", "p1");
+    item.avoid = avoid;
+    const result = promisesBrokenBy(state, action).includes(item);
+    state.items.splice(state.items.indexOf(item), 1);
+    return result;
+  };
+  const tile = tileIndex(6, 10);
+  state.armies = [{ id: "a1", owner: "p1", tile, strength: 1 }, { id: "a2", owner: "p2", tile: neighbors(tile)[0], strength: 1 }];
+  state.tiles[tile].terrain = "forest";
+  const attack = act("battle", "p1", { army: "a1", tile: neighbors(tile)[0] });
+  assert.equal(broken({ action: "battle", includes: "player:p2" }, attack), true);
+  assert.equal(broken({ action: "battle", includes: "player:p3" }, attack), false);
+  const offer = act("barter", "p1", { to: "p2", give: { resources: { gold: 1, food: 0 } }, take: { resources: { mana: 2 } }, mint: [{ def: "peace-treaty", giver: "to" }] });
+  for (const [includes, expected] of [["player:p2", true], ["resource:gold", true], ["resource:mana", true], ["resource:food", false], ["card:peace-treaty", true], ["card:trade-treaty", false]] as const)
+    assert.equal(broken({ action: "barter", includes }, offer), expected, includes);
+  const build = act("build", "p1", { def: "barracks" });
+  assert.equal(broken({ action: "build", includes: "card:barracks" }, build), true);
+  assert.equal(broken({ action: "build", includes: "card:smith" }, build), false);
+  assert.equal(broken({ action: "harvest", includes: "resource:lumber" }, act("harvest", "p1", { army: "a1" })), true);
+  assert.equal(broken({ action: "harvest", includes: "resource:food" }, act("harvest", "p1", { army: "a1" })), false);
+  assert.equal(broken({ action: "move" }, act("activateMove", "p1", { army: "a1" })), true);
+  const tech = give(state, "p2", "peace-diplomacy");
+  assert.equal(broken({ action: "publicize", includes: "player:p2" }, act("publicize", "p1", { tech: tech.id })), true);
+  assert.equal(broken({ action: "publicize", includes: "card:peace-diplomacy" }, act("publicize", "p1", { tech: tech.id })), true);
+  assert.equal(broken({ action: "publicize", includes: "card:trade-diplomacy" }, act("publicize", "p1", { tech: tech.id })), false);
+});
+
+test("a Barter that breaks a promise cannot create a new Promise Treaty", () => {
+  const state = playing("hammers");
+  give(state, "p1", "promise-diplomacy");
+  const promise = give(state, "p2", "promise-treaty", "p1");
+  Object.assign(promise, { avoid: { action: "barter" }, promise: "I will not use Barter.", duration: 3 });
+  const offer = { ...tap(state), to: "p2", mint: [{ giver: "from", def: "promise-treaty", duration: 2, avoid: { action: "battle" } }] };
+  assert.match(dispatch(state, act("barter", "p1", offer)) ?? "", /breaks a promise/);
+  assert.equal(courtOf(state, "p1", "promise-ban").length, 0);
+  state.players.p1.resources.gold = 3;
+  assert.equal(dispatch(state, act("barter", "p1", { ...tap(state), to: "p2", give: { resources: { gold: 1 } } })), null);
+  assert.equal(courtOf(state, "p1", "promise-ban").length, 1);
+});
+
+test("Promise Treaties run out; with an arbiter there is a last verdict first", () => {
+  const state = playing("hammers");
+  const promise = (extra: Partial<Item>) => Object.assign(give(state, "p2", "promise-treaty", "p1"), { promise: "Be kind.", ...extra });
+  const own = promise({ avoid: { action: "battle" }, duration: 1 });
+  const old = promise({ arbiter: "p2" });
+  const kept = promise({ arbiter: "p2", duration: 1 });
+  const silent = promise({ arbiter: "p2", duration: 1 });
+  const longer = promise({ arbiter: "p2", duration: 3 });
+  seasonsChangeTreaties(state);
+  assert.equal(state.items.includes(own), false);
+  assert.deepEqual([old.duration, kept.duration, longer.duration], [undefined, 0, 2]);
+  assert.deepEqual(state.play!.verdicts.map(entry => entry.treaty), [kept.id, silent.id]);
+  assert.equal(dispatch(state, act("verdict", "p2", { treaty: kept.id, broken: false })), null);
+  assert.equal(state.items.includes(kept), false);
+  seasonsChangeTreaties(state);
+  assert.equal(state.items.includes(silent), false);
+  assert.equal(state.play!.verdicts.length, 0);
+  assert.equal(state.items.includes(old) && state.items.includes(longer), true);
+  seasonsChangeTreaties(state);
+  assert.equal(dispatch(state, act("verdict", "p2", { treaty: longer.id, broken: true })), null);
+  assert.equal(courtOf(state, "p1", "promise-ban").length, 1);
 });

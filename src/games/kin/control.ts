@@ -21,7 +21,7 @@ const mine = (state: KinState, player: string) => state.armies.filter(army => ar
 const army = (state: KinState, id: unknown) => state.armies.find(candidate => candidate.id === id);
 
 // Forrow lets you Harvest plains for food.
-const harvestResource = (state: KinState, player: string, terrain: string): string | undefined =>
+export const harvestResource = (state: KinState, player: string, terrain: string): string | undefined =>
   HARVEST[terrain] ?? (terrain === "plains" && hasChar(state, player, "forrow") ? "food" : undefined);
 
 // Goros lets you pay the Recruit with gold instead of food, Daegobark with mana. Returns what is paid with, or null when none is affordable.
@@ -59,8 +59,11 @@ export function reinforceOptions(state: KinState, player: string): { army: strin
     .filter(option => option.partners.length > 0);
 }
 
+const onTileBuilding = (state: KinState, tile: number) => state.buildings.some(building => building.kind === "tile" && building.tile === tile);
+
+// Nobody can Harvest on a tile with a tile building, whoever owns it.
 export const harvestOptions = (state: KinState, player: string): string[] =>
-  mine(state, player).filter(a => !a.status && harvestResource(state, player, state.tiles[a.tile].terrain)).map(a => a.id);
+  mine(state, player).filter(a => !a.status && !onTileBuilding(state, a.tile) && harvestResource(state, player, state.tiles[a.tile].terrain)).map(a => a.id);
 
 export const embarkOptions = (state: KinState, player: string): { army: string; tiles: number[] }[] =>
   mine(state, player).map(a => ({ army: a.id, tiles: embarkTiles(state, a) })).filter(option => option.tiles.length > 0);
@@ -149,7 +152,7 @@ export function reinforce(state: KinState, player: string, action: Record<string
 export function validateHarvest(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = start(state, player, action, "harvest");
   if (typeof source === "string") return source;
-  return harvestOptions(state, player).includes(String(action.army)) ? null : "Choose one of your armies on farmland, forest or a mountain that is not exhausted.";
+  return harvestOptions(state, player).includes(String(action.army)) ? null : "Choose one of your armies on farmland, forest or a mountain, that is not exhausted and not on a tile building.";
 }
 
 export function harvest(state: KinState, player: string, action: Record<string, unknown>) {

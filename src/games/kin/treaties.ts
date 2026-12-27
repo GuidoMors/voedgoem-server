@@ -1,12 +1,13 @@
-import { addItem, hasCard } from "./cards";
+import { addItem, cardParameter, hasCard } from "./cards";
 import { cardById } from "./cards.data";
 import { untappedRelics } from "./relics";
+import { promiseActions, promiseIncludes, promisedActionError, promisesBrokenBy, promiseText } from "./promises";
 import { activationError, endTurn, setTapped } from "./play";
 import { onBarter } from "./tactics";
 import { hasChar, onTradeGiven } from "./neutrals";
 import { diplomatGift } from "./lumon";
 import { BASIC, TRADEGOOD, tradespeople } from "./streams";
-import type { Action, BarterGoods, BarterOffer, BarterTreaty, Building, Item, KinState } from "./types";
+import type { Action, BarterGoods, BarterOffer, BarterTreaty, BanReason, Building, Item, KinState } from "./types";
 import { neighbors, sideCorners, sideNeighbor, vertexTiles } from "./world";
 
 export const TREATY_TYPES = ["trade", "access", "peace", "faction", "promise", "vassal"] as const;
@@ -84,7 +85,11 @@ export function connected(state: KinState, a: string, b: string): boolean {
 
 // What a player could put in a Barter, for the UI.
 export function barterInfo(state: KinState, player: string) {
+  const promisers = state.order.filter(giver => hasTech(state, giver, diplomacyDef("promise")) && !hasBan(state, giver, "promise"));
   return {
+    // What each player who can give a Promise Treaty can promise not to use, and what those actions can include.
+    promises: Object.fromEntries(promisers.map(giver => [giver, promiseActions(state, giver)])),
+    promiseIncludes: promisers.length > 0 ? promiseIncludes() : {},
     targets: state.order.filter(other => other !== player).map(other => ({
       player: other, connected: connected(state, player, other),
       giveMintable: TREATY_TYPES.filter(type => hasTech(state, player, diplomacyDef(type)) && !treatyAllowed(state, type, player, other, [])),
@@ -107,9 +112,9 @@ function dissolveAll(state: KinState, type: TreatyType, player: string) {
 }
 
 // Gaining a ban dissolves every treaty of that type you hold or gave out.
-function giveBan(state: KinState, player: string, type: TreatyType) {
+function giveBan(state: KinState, player: string, type: TreatyType, reason: BanReason) {
   dissolveAll(state, type, player);
-  if (!hasBan(state, player, type)) addItem(state, banDef(type), court(player), player);
+  if (!hasBan(state, player, type)) addItem(state, banDef(type), court(player), player).reason = reason;
 }
 
 // A new chapter starts: every treaty and ban leaves the courts. Nothing counts as broken, so there are no penalties.
@@ -118,7 +123,7 @@ export function dissolveForChapter(state: KinState) {
 }
 
 // A treaty is broken: it ends, and the penalty written on it applies. The Vassal Treaty also costs a vassal a hostage and its gold.
-export function breakTreaty(state: KinState, breaker: string, item: Item) {
+export function breakTreaty(state: KinState, breaker: string, item: Item, reason: BanReason) {
   const type = treatyType(item.def);
   if (!type) return;
   // Student of the Ways: the Ethereal cannot break a Faction Treaty.
@@ -126,7 +131,7 @@ export function breakTreaty(state: KinState, breaker: string, item: Item) {
   const lord = item.owner;
   const giver = item.giver;
   removeItem(state, item);
-  if (type === "access" || type === "peace" || type === "promise" || type === "vassal") giveBan(state, breaker, type);
+  if (type === "access" || type === "peace" || type === "promise" || type === "vassal") giveBan(state, breaker, type, reason);
   if (type === "vassal" && breaker === giver && lord) {
     const hostage = Object.values(state.cards).find(card => card.owner === breaker && !card.hostageOf);
     if (hostage) {
@@ -144,7 +149,7 @@ export function breakTreaty(state: KinState, breaker: string, item: Item) {
 export function breakOnAttack(state: KinState, attacker: string, defender: string) {
   const ends = (item: Item) => (item.owner === attacker && item.giver === defender) || (item.owner === defender && item.giver === attacker);
   for (const item of state.items.filter(candidate => treatyType(candidate.def) && treatyType(candidate.def) !== "promise" && ends(candidate))) {
-    if (state.items.includes(item)) breakTreaty(state, attacker, item);
+    if (state.items.includes(item)) breakTreaty(state, attacker, item, { kind: "attack", player: defender });
   }
 }
 
@@ -181,7 +186,8 @@ function readMint(value: unknown): BarterTreaty[] | string {
       giver: raw.giver,
       ...(raw.duration !== undefined ? { duration: Number(raw.duration) } : {}),
       ...(raw.promise !== undefined ? { promise: String(raw.promise).trim() } : {}),
-      ...(raw.arbiter !== undefined ? { arbiter: String(raw.arbiter) } : {})
+      ...(raw.arbiter !== undefined ? { arbiter: String(raw.arbiter) } : {}),
+      ...(raw.avoid ? { avoid: { action: String(raw.avoid.action), ...(raw.avoid.includes ? { includes: String(raw.avoid.includes) } : {}) } } : {})
     });
   }
   return result;
@@ -240,10 +246,17 @@ export function readOffer(state: KinState, player: string, action: Record<string
     pending.push({ type, giver, receiver });
     const error = treatyAllowed(state, type, giver, receiver, pending);
     if (error) return error;
-    const parameter = cardById("peace-treaty")?.parameters?.["max-duration"];
-    const maxPeaceDuration = typeof parameter === "number" ? parameter : 10;
-    if (type === "peace" && !(Number.isInteger(entry.duration) && entry.duration! >= 1 && entry.duration! <= maxPeaceDuration)) return `A Peace Treaty lasts 1 to ${maxPeaceDuration} rounds.`;
-    if (type === "promise") {
+    if (type === "peace" || type === "promise") {
+      const longest = cardParameter(treatyDef(type), "max-duration", 10);
+      if (!Number.isInteger(entry.duration) || entry.duration! < 1 || entry.duration! > longest) return `A ${cardById(treatyDef(type))?.name} lasts 1 to ${longest} rounds.`;
+    }
+    if (type === "promise" && entry.avoid) {
+      const wrong = promisedActionError(state, giver, entry.avoid);
+      if (wrong) return wrong;
+      // The game itself sees whether this promise is broken, so its text is fixed and it has no arbiter.
+      entry.promise = promiseText(state, entry.avoid);
+      delete entry.arbiter;
+    } else if (type === "promise") {
       if (!entry.promise || entry.promise.length > 200) return "Write the promise in up to 200 characters.";
       if (!entry.arbiter || !state.order.includes(entry.arbiter) || entry.arbiter === giver) return "Choose another player as the arbiter.";
     }
@@ -256,8 +269,11 @@ export function readOffer(state: KinState, player: string, action: Record<string
 export function validateBarter(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = activationError(state, player, action, "barter");
   if (typeof source === "string") return source;
-  const offer = readOffer(state, player, action);
-  return typeof offer === "string" ? offer : null;
+  const read = readOffer(state, player, action);
+  if (typeof read === "string") return read;
+  // Breaking a promise gives a Promise Ban right away, so the same Barter cannot create a Promise Treaty.
+  const promises = read.offer.mint.some(entry => entry.def === treatyDef("promise"));
+  return promises && promisesBrokenBy(state, action as Action).length > 0 ? "This Barter breaks a promise of yours. That gives you a Promise Ban, so it cannot include a new Promise Treaty." : null;
 }
 
 // The card is tapped as payment. Now the other player answers.
@@ -319,6 +335,7 @@ export function respond(state: KinState, accept: boolean) {
       if (entry.duration !== undefined) item.duration = entry.duration;
       if (entry.promise !== undefined) item.promise = entry.promise;
       if (entry.arbiter !== undefined) item.arbiter = entry.arbiter;
+      if (entry.avoid !== undefined) item.avoid = entry.avoid;
       if (treatyType(entry.def) === "trade") onTradeGiven(state, giver, receiver);
       if (treatyType(entry.def) === "trade") tradespeople(state, receiver, giver);
     }
@@ -350,12 +367,16 @@ export function dissolve(state: KinState, player: string, action: Record<string,
 
 // --- Seasons Change and the Lapsed Treaties event ---
 
-// Peace Treaties lose a round and are dissolved at 0.
+// Peace and Promise Treaties lose a round and are dissolved at 0. A promise with an arbiter first gets a last verdict about the round
+// that just ended; without an answer before the next Seasons Change it counts as kept. Promises from older saves have no duration.
 export function seasonsChangeTreaties(state: KinState) {
   for (const item of [...state.items]) {
-    if (item.def !== treatyDef("peace") || item.duration === undefined) continue;
-    item.duration -= 1;
-    if (item.duration <= 0) removeItem(state, item);
+    if ((item.def !== treatyDef("peace") && item.def !== treatyDef("promise")) || item.duration === undefined) continue;
+    const waited = item.duration <= 0;
+    item.duration = Math.max(0, item.duration - 1);
+    if (item.duration > 0) continue;
+    if (item.arbiter && !waited) state.play!.verdicts.push(...(openPromises(state).includes(item) ? [{ treaty: item.id, arbiter: item.arbiter }] : []));
+    else removeItem(state, item);
   }
 }
 
@@ -385,5 +406,6 @@ export function validateVerdict(state: KinState, player: string, action: Action)
 export function verdict(state: KinState, action: Action) {
   const item = state.items.find(candidate => candidate.id === action.treaty);
   state.play!.verdicts = state.play!.verdicts.filter(entry => entry.treaty !== action.treaty);
-  if (item && action.broken === true) breakTreaty(state, item.giver!, item);
+  if (item && action.broken === true) breakTreaty(state, item.giver!, item, { kind: "promise", player: item.owner!, promise: item.promise });
+  else if (item?.duration === 0) removeItem(state, item);
 }

@@ -1,4 +1,4 @@
-import { hasCard, maxArmyStrength } from "./cards";
+import { isSimplified, hasCard, maxArmyStrength } from "./cards";
 import { KIN_RULES } from "./cards.data";
 import { arkBoardOf, garrison, wallBlocks } from "./buildings";
 import { characterById } from "./draft";
@@ -69,10 +69,10 @@ export function battleTargets(state: KinState, army: Army): number[] {
 export const battleOptions = (state: KinState, player: string): { army: string; targets: number[] }[] =>
   armiesOf(state, player).map(army => ({ army: army.id, targets: battleTargets(state, army) })).filter(option => option.targets.length > 0);
 
-export const canBattle = (state: KinState, player: string) => battleOptions(state, player).length > 0;
+export const canBattle = (state: KinState, player: string) => battleSources(state, player).length > 0 && battleOptions(state, player).length > 0;
 
 // The player on the target tile: the owner of an army there, otherwise the owner of its building.
-function defenderOn(state: KinState, attacker: string, tile: number): string | null {
+export function defenderOn(state: KinState, attacker: string, tile: number): string | null {
   const army = state.armies.find(other => other.tile === tile && other.owner !== attacker);
   if (army) return army.owner;
   return buildingsOn(state, tile).find(building => building.owner !== attacker)?.owner ?? null;
@@ -87,9 +87,14 @@ export function defenderBase(state: KinState, defender: string, tile: number) {
   return { army: defendingArmies(state, defender, tile).reduce((sum, army) => sum + army.strength, 0), garrison: building && !state.sabotaged?.includes(building.id) ? garrison(state, building) : 0 };
 }
 
-// Control characters the defender can tap as their general. Horus only has his gold-based power as an attacker.
+// What a player can tap as their general, attacking or defending: a Control character. A simplified game has no characters, so there
+// activation cards lead the battles.
+export const battleSources = (state: KinState, player: string): Source[] =>
+  sourcesFor(state, player, "control").filter(source => source.kind === "character" ? !lumonBarred(state, player, source.id) : isSimplified(state));
+
+// What the defender can tap as their general. Horus only has his gold-based power as an attacker.
 export const defenderGenerals = (state: KinState, defender: string): Source[] =>
-  sourcesFor(state, defender, "control").filter(source => source.kind === "character" && !lumonBarred(state, defender, source.id)).map(source => characterAbilitySource(state, defender, source, "horus") ? { ...source, power: 0 } : source);
+  battleSources(state, defender).map(source => characterAbilitySource(state, defender, source, "horus") ? { ...source, power: 0 } : source);
 
 // Barendam's Smite: 2 mana adds 2 strength to the pool of a battle where he is the general.
 export const SMITE = 2;
@@ -122,13 +127,14 @@ function readDice(state: KinState, player: string, value: unknown, pool: number)
 export function validateBattle(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = activationError(state, player, action, "battle", "control");
   if (typeof source === "string") return source;
+  if (source.kind === "character" && lumonBarred(state, player, source.id)) return "Lumon cannot be used as a general by another player.";
+  if (!battleSources(state, player).some(option => option.kind === source.kind && option.id === source.id)) return "A Battle needs a Control character as your general. Activation cards can only do that in a simplified game.";
   const option = battleOptions(state, player).find(candidate => candidate.army === action.army);
   if (!option) return "Choose one of your armies, not exhausted, next to an army or building of another player.";
   if (!option.targets.includes(action.tile as number)) return "Choose an adjacent tile with an army or building of another player.";
   const army = state.armies.find(candidate => candidate.id === action.army)!;
   if (action.smite === true && !canSmite(state, player, source.kind === "character" ? source.id : null)) return "Smite needs Barendam as your general and 2 mana.";
   if (action.predict !== undefined && !canPredict(state, player, source.kind === "character" ? source.id : null, action.predict)) return "A prediction needs Liangzhuge as your general, 1 influence and a whole number of hits.";
-  if (source.kind === "character" && lumonBarred(state, player, source.id)) return "Lumon cannot be used as a general by another player.";
   const power = source.kind === "character" && source.id === "horus" ? characterPower(state, player, source.id, source.power) : source.power;
   const dice = readDice(state, player, action.dice, power + smiteOf(state, player, source.id, action.smite) + army.strength);
   return typeof dice === "string" ? dice : null;
@@ -193,7 +199,7 @@ export function validateBattleRespond(state: KinState, player: string, action: R
   let general: string | null = null;
   if (action.general !== undefined && action.general !== null) {
     const chosen = defenderGenerals(state, player).find(source => source.id === action.general);
-    if (!chosen) return "Choose an untapped Control character in your court as your general, or none.";
+    if (!chosen) return `Choose an untapped Control ${isSimplified(state) ? "activation card" : "character"} in your court as your general, or none.`;
     power = dominates(state, battle.attacker, battle.source.kind === "character" ? battle.source.id : null) ? 0 : chosen.power;
     general = chosen.id;
   }
@@ -433,7 +439,7 @@ function resolveDice(state: KinState): ReactionState[] {
   if (hasCard(state, battle.attacker, "relic-seekers") && relics >= 1 && attackerSide.ambush >= relics) {
     reactions.push({
       kind: "steal", owner: battle.attacker, title: "Relic Seekers",
-      text: `Steal 1 relic from ${state.players[battle.defender].username} instead of taking a general hostage?`,
+      text: `Steal 1 relic from ${state.players[battle.defender].username}${isSimplified(state) ? "" : " instead of taking a general hostage"}?`,
       options: [{ id: "steal", label: "Steal a relic" }], min: 0, max: 1
     });
   }
@@ -454,14 +460,14 @@ function ambush(state: KinState) {
   const defenderSide = report.defender;
   const player = battle.defender;
   const defenderRelics = state.players[player]?.resources.relic ?? 0;
-  // Relic Seekers: with an ambush total of at least the defender's relics, the attacker steals 1 relic instead of a hostage.
+  // Activation cards are never taken hostage. Relic Seekers: with an ambush total of at least the defender's relics, the attacker steals 1 relic instead of a hostage.
   const stealing = round.steal === true && defenderRelics >= 1 && attackerSide.ambush >= defenderRelics;
   if (stealing) {
     state.players[player].resources.relic = defenderRelics - 1;
     state.players[battle.attacker].resources.relic = (state.players[battle.attacker].resources.relic ?? 0) + 1;
   }
   const takeable = (cardId: string, hits: number, ambushTotal: number, power: number, tileBuilt: boolean, owner: string) =>
-    !tileBuilt && hits >= 1 && ambushTotal > power && !IMMUNE_TO_HOSTAGE.includes(state.cards[cardId].def) && state.cards[cardId].owner === owner && !redeemed(state, owner);
+    !!state.cards[cardId] && !tileBuilt && hits >= 1 && ambushTotal > power && !IMMUNE_TO_HOSTAGE.includes(state.cards[cardId].def) && state.cards[cardId].owner === owner && !redeemed(state, owner);
   if (!stealing && round.defenderGeneral && takeable(round.defenderGeneral.id, defenderSide.unblocked, attackerSide.ambush, round.defenderGeneral.power, !!round.defenderTileBuilt, player)) {
     hostage(state, round.defenderGeneral.id, battle.attacker, player, report);
   }
