@@ -389,6 +389,14 @@ export interface ExplorationState {
   placing: boolean;
 }
 
+export interface EmpireState {
+  emperor: string;
+  // Who places each neutral village, and how many are placed.
+  queue: string[];
+  placed: number;
+  placing: boolean;
+}
+
 export interface GameResult {
   winner: string;
   reason: string;
@@ -446,6 +454,7 @@ export interface KinState {
   commonwealth?: CommonwealthState;
   kingdom?: KingdomState;
   exploration?: ExplorationState;
+  empire?: EmpireState;
   result?: GameResult | null;
   log: LogEntry[];
   recorded: boolean;

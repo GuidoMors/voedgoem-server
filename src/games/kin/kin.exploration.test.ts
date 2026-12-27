@@ -36,7 +36,7 @@ function beforeExploration(): KinState {
   state.chapter = {
     current: "new-dawn", leader: null,
     history: [{ chapter: "new-dawn", winner: "p2", round: 2 }], points: { p2: 1 },
-    pending: { player: "p2", choices: ["commonwealth", "kingdom", "exploration"] }
+    pending: { player: "p2", choices: ["commonwealth", "kingdom", "empire", "exploration"] }
   };
   dealBoardCards(state);
   return state;
@@ -354,7 +354,7 @@ test("chapter transitions clean Exploration before starting the next chapter, pr
   state.chapter!.history = [{ chapter: "new-dawn", winner: "p1", round: 2 }];
   state.chapter!.points = { p1: 1 };
   endControl(state);
-  assert.deepEqual(state.chapter!.pending, { player: "p2", choices: ["commonwealth", "kingdom"] });
+  assert.deepEqual(state.chapter!.pending, { player: "p2", choices: ["commonwealth", "kingdom", "empire"] });
   send(state, "chooseChapter", "p2", { chapter: "kingdom" });
   assert.equal(state.exploration, undefined);
   assert.equal(state.kingdom!.king, "p2");

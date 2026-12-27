@@ -15,6 +15,7 @@ import { LEAVAVEL_CONVERT, movingForest, rejuvenationTargets, swapTiles } from "
 import { DEDICATIONS, dedicatedBuildings, isDeepOnes, shadowOptions } from "./deepones";
 import { refineMax, transferOptions } from "./hammers";
 import { TRADEGOOD, TSUNAMI_COST, tradeTreaties, tradegoods, tsunamiTargets, tsunami } from "./streams";
+import { ownerName } from "./empire";
 import type { Army, KinState, PlayPhase } from "./types";
 
 // The abilities of the neutral characters. Passive abilities are checked where they apply (see the calls to hasChar); the tap
@@ -48,7 +49,7 @@ export function borrowTargets(state: KinState, player: string): string[] {
 }
 
 const BASIC = ["gold", "lumber", "stone", "food"];
-const name = (state: KinState, player: string) => state.players[player].username;
+const name = (state: KinState, player: string) => ownerName(state, player);
 const amount = (state: KinState, player: string, resource: string) => state.players[player].resources[resource] ?? 0;
 const gain = (state: KinState, player: string, resource: string, count = 1) => {
   state.players[player].resources[resource] = amount(state, player, resource) + count;

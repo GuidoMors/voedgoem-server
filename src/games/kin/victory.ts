@@ -1,8 +1,9 @@
 import { population } from "./buildings";
 import { cardById, KIN_RULES } from "./cards.data";
-import { treatyDef, treatyType } from "./treaties";
+import { dissolveForChapter, treatyDef, treatyType } from "./treaties";
 import { cleanupCommonwealth } from "./commonwealth";
 import { cleanupKingdom } from "./kingdom";
+import { authority, cityStatesBuildings, cleanupEmpire } from "./empire";
 import { cleanupExploration } from "./exploration";
 import { lawBoard } from "./laws";
 import { KINS } from "./kins";
@@ -16,7 +17,7 @@ export type Area = (typeof AREAS)[number];
 export type Standing = Record<Area, number>;
 
 // The chapters that can be played so far. The other chapters come with their own milestones.
-export const AVAILABLE_CHAPTERS = ["new-dawn", "commonwealth", "kingdom", "exploration"] as const;
+export const AVAILABLE_CHAPTERS = ["new-dawn", "commonwealth", "kingdom", "empire", "exploration"] as const;
 export const AREAS_NEEDED = KIN_RULES.newDawn["areas-needed"];
 
 // A vassal gave out their Vassal Treaty: everything they have counts for the player who holds it, and they cannot win.
@@ -56,6 +57,24 @@ export function explorationWinner(state: KinState): string | null {
   if (ranked.length === 1 || ranked[0][1].relics > ranked[1][1].relics) return ranked[0][0];
   const leader = state.chapter?.leader;
   return leader ? victoryLord(state, leader) : null;
+}
+
+// Authority of each player who can win, with that of the vassals in their chain.
+export function victoryAuthority(state: KinState): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const player of state.order) {
+    const lord = victoryLord(state, player);
+    if (lord) result[lord] = (result[lord] ?? 0) + authority(state, player);
+  }
+  return result;
+}
+
+// The most authority wins once the City States own no village or city any more; a tie goes to the Emperor.
+export function empireWinner(state: KinState): string | null {
+  if (!state.empire || state.empire.placing || cityStatesBuildings(state).length > 0) return null;
+  const ranked = Object.entries(victoryAuthority(state)).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return null;
+  return ranked.length === 1 || ranked[0][1] > ranked[1][1] ? ranked[0][0] : victoryLord(state, state.empire.emperor);
 }
 
 export function victoryGold(state: KinState): Record<string, number> {
@@ -135,6 +154,7 @@ export function checkVictory(state: KinState): boolean {
   if (state.result || state.chapter?.pending) return true;
   const chapter = chapterOf(state);
   const winner = chapter.current === "exploration" ? explorationWinner(state)
+    : chapter.current === "empire" ? empireWinner(state)
     : chapter.current === "kingdom" ? kingdomWinner(state) : chapter.current === "commonwealth" ? commonwealthWinner(state) : newDawnWinner(state);
   if (!winner) return false;
   const previous = chapter.history[chapter.history.length - 1];
@@ -212,6 +232,9 @@ export function chooseChapter(state: KinState, player: string, action: Record<st
   cleanupCommonwealth(state);
   cleanupKingdom(state);
   cleanupExploration(state);
+  cleanupEmpire(state);
+  // Before a collapsed Kin is replaced, so that the new Kin keeps the treaties it starts with.
+  dissolveForChapter(state);
   chapter.current = String(action.chapter);
   chapter.leader = player;
   chapter.pending = null;

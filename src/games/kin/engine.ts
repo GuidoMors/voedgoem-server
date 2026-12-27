@@ -11,6 +11,7 @@ import { ruthless, validateRuthless } from "./streams";
 import { consentRespond, drift, resolvePredictions, validateConsent, validateDrift } from "./ark";
 import { quantum, royalEnact, validateQuantum, validateRoyalEnact, validateVote, vote } from "./council";
 import { ironGrip, rebel, validateIronGrip, validateRebel } from "./kingdom";
+import { placeNeutralVillage, surpress, unify, validateNeutralVillage, validateSurpress, validateUnify } from "./empire";
 import { placeExplorationRuins, validateExplorationRuins } from "./exploration";
 import { bid, fold, playTactic, validateBid, validateFold, validatePlayTactic } from "./tactics";
 import { embark, harvest, recruit, reinforce, validateEmbark, validateHarvest, validateRecruit, validateReinforce } from "./control";
@@ -93,6 +94,9 @@ function removePlayer(state: KinState, id: string) {
 
 const HANDLERS: Record<string, ActionHandler> = {
   placeExplorationRuins: { validate: (state, action) => validateExplorationRuins(state, action.actor.id, action), apply: (state, action) => placeExplorationRuins(state, action) },
+  placeNeutralVillage: { validate: (state, action) => validateNeutralVillage(state, action.actor.id, action), apply: (state, action) => placeNeutralVillage(state, action) },
+  unify: { validate: (state, action) => validateUnify(state, action.actor.id, action), apply: (state, action) => unify(state, action.actor.id, action) },
+  surpress: { validate: (state, action) => validateSurpress(state, action.actor.id, action), apply: (state, action) => surpress(state, action.actor.id, action) },
   royalEnact: { validate: (state, action) => validateRoyalEnact(state, action.actor.id, action), apply: (state, action) => royalEnact(state, action) },
   ironGrip: { validate: (state, action) => validateIronGrip(state, action.actor.id, action), apply: (state, action) => ironGrip(state, action.actor.id, action) },
   rebel: { validate: (state, action) => validateRebel(state, action.actor.id, action), apply: (state, action) => rebel(state, action.actor.id, action) },
@@ -471,6 +475,7 @@ const HANDLERS: Record<string, ActionHandler> = {
       delete state.commonwealth;
       delete state.kingdom;
       delete state.exploration;
+      delete state.empire;
       delete state.result;
       state.rng = createRng(seed);
       state.recorded = false;
@@ -485,6 +490,7 @@ export function dispatch(state: KinState, action: Action): string | null {
   if (state.result && action.type !== "abort") return "The game is over.";
   if (state.chapter?.pending && !["chooseChapter", "abort"].includes(action.type)) return "The chapter winner must choose the next chapter.";
   if (state.exploration?.placing && !["placeExplorationRuins", "abort"].includes(action.type)) return "Finish placing the Exploration ruins first.";
+  if (state.empire?.placing && !["placeNeutralVillage", "abort"].includes(action.type)) return "Finish placing the neutral villages first.";
   const pending = state.play?.schemer ? "schemerRespond" : state.play?.donation ? "donate" : state.play?.oppose ? "opposeRespond" : null;
   if (pending && ![pending, "forcePass", "abort"].includes(action.type)) return "Finish the Commonwealth decision first.";
   if (state.play?.reactions?.length && action.type !== "reactionRespond" && action.type !== "forcePass") return "A reaction is waiting for an answer.";
@@ -503,7 +509,7 @@ export function dispatch(state: KinState, action: Action): string | null {
   for (const player of Object.values(state.players)) {
     if (player.relicsTapped !== undefined) player.relicsTapped = tappedRelics(player);
   }
-  while (!state.result && !state.chapter?.pending && !state.exploration?.placing && state.play && !state.play.schemer && !state.play.donation && !state.play.oppose && (state.play.forcePass?.includes(state.play.turn) || (state.play.phase === "event" && eventOptions(state, state.play.turn).length === 0))) {
+  while (!state.result && !state.chapter?.pending && !state.exploration?.placing && !state.empire?.placing && state.play && !state.play.schemer && !state.play.donation && !state.play.oppose && (state.play.forcePass?.includes(state.play.turn) || (state.play.phase === "event" && eventOptions(state, state.play.turn).length === 0))) {
     const autoPass: Action = { type: "pass", actor: { id: state.play.turn, username: state.players[state.play.turn].username, isHost: false } };
     if (state.play.reactions?.length || HANDLERS.pass.validate(state, autoPass)) break;
     pass(state);

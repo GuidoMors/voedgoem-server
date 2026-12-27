@@ -11,6 +11,7 @@ import { characterAbilitySource, characterPower, hasChar } from "./neutrals";
 import { influence, spendInfluence } from "./hanshu";
 import { canHunt, huntTiles, intimidates, lumonBarred, redeemed } from "./lumon";
 import { answerRiverToll, canPlea, startPlea } from "./streams";
+import { CITY_STATES, demagogue, isPlayer } from "./empire";
 import type { Army, BattleReport, BattleSide, BattleState, Building, DiceChoice, DiceKind, KinState, ReactionState } from "./types";
 
 // Battle: an army attacks an adjacent tile with an army or a tile or center building of another player.
@@ -161,10 +162,13 @@ export function battle(state: KinState, player: string, action: Record<string, u
     const building = mainBuilding(state, tile, defender)!;
     destroy(state, building);
     play.report = emptyReport(state, player, defender, tile, battleSource, army, building);
+    demagogue(state, player, building.def);
     endTurn(state);
     return;
   }
   play.battle = { attacker: player, defender, army: army.id, tile, source: { kind: source.kind, id: source.id }, generalPower: power, ...(smite ? { smite } : {}), ...(predict !== undefined ? { predict } : {}), dice };
+  // The City States have nobody to ask: a strategic die for each strength in their pool.
+  if (defender === CITY_STATES) battleRespond(state, CITY_STATES, { dice: { strategic: base.army + base.garrison } });
 }
 
 function emptyReport(state: KinState, attacker: string, defender: string, tile: number, source: Source, army: Army, building: Building): BattleReport {
@@ -261,7 +265,7 @@ function hostage(state: KinState, cardId: string, taker: string, from: string, r
 function greatFeasts(state: KinState, players: string[], disbanded: number) {
   if (disbanded < 1) return;
   for (const who of players) {
-    if (hasCard(state, who, "great-feasts")) state.players[who].resources.food = (state.players[who].resources.food ?? 0) + disbanded;
+    if (isPlayer(state, who) && hasCard(state, who, "great-feasts")) state.players[who].resources.food = (state.players[who].resources.food ?? 0) + disbanded;
   }
 }
 
@@ -371,6 +375,7 @@ function proceed(state: KinState) {
 function finish(state: KinState) {
   const play = state.play!;
   play.report = play.battle!.round!.report;
+  demagogue(state, play.report.attacker.player, play.report.destroyed);
   play.battle = null;
   play.reactions = [];
   endTurn(state);
@@ -414,7 +419,8 @@ function resolveDice(state: KinState): ReactionState[] {
     { who: battle.defender, other: battle.attacker, general: round.defenderGeneral?.id, unblocked: defenderSide.unblocked },
     { who: battle.attacker, other: battle.defender, general: attackerGeneral, unblocked: attackerSide.unblocked }
   ]) {
-    if (entry.general !== "bulu" || entry.unblocked < 1 || !hasChar(state, entry.who, "bulu")) continue;
+    // The City States have no court for Bulu to join.
+    if (!isPlayer(state, entry.other) || entry.general !== "bulu" || entry.unblocked < 1 || !hasChar(state, entry.who, "bulu")) continue;
     // Without the influence there is nothing to choose: Bulu leaves.
     if (influence(state, entry.who) < 1) { buluLeaves(state, entry.other); continue; }
     reactions.push({
@@ -423,7 +429,7 @@ function resolveDice(state: KinState): ReactionState[] {
       options: [{ id: "pay", label: "Pay 1 influence" }, { id: "leave", label: "Bulu joins the opponent" }], min: 1, max: 1
     });
   }
-  const relics = state.players[battle.defender].resources.relic ?? 0;
+  const relics = state.players[battle.defender]?.resources.relic ?? 0;
   if (hasCard(state, battle.attacker, "relic-seekers") && relics >= 1 && attackerSide.ambush >= relics) {
     reactions.push({
       kind: "steal", owner: battle.attacker, title: "Relic Seekers",
@@ -447,7 +453,7 @@ function ambush(state: KinState) {
   const attackerSide = report.attacker;
   const defenderSide = report.defender;
   const player = battle.defender;
-  const defenderRelics = state.players[player].resources.relic ?? 0;
+  const defenderRelics = state.players[player]?.resources.relic ?? 0;
   // Relic Seekers: with an ambush total of at least the defender's relics, the attacker steals 1 relic instead of a hostage.
   const stealing = round.steal === true && defenderRelics >= 1 && attackerSide.ambush >= defenderRelics;
   if (stealing) {
@@ -459,7 +465,7 @@ function ambush(state: KinState) {
   if (!stealing && round.defenderGeneral && takeable(round.defenderGeneral.id, defenderSide.unblocked, attackerSide.ambush, round.defenderGeneral.power, !!round.defenderTileBuilt, player)) {
     hostage(state, round.defenderGeneral.id, battle.attacker, player, report);
   }
-  if (battle.source.kind === "character" && takeable(battle.source.id, attackerSide.unblocked, defenderSide.ambush, round.attackerPower, !!round.attackerTileBuilt, battle.attacker)) {
+  if (isPlayer(state, player) && battle.source.kind === "character" && takeable(battle.source.id, attackerSide.unblocked, defenderSide.ambush, round.attackerPower, !!round.attackerTileBuilt, battle.attacker)) {
     hostage(state, battle.source.id, player, battle.attacker, report);
   }
 }

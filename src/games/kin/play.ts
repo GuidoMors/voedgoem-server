@@ -4,6 +4,7 @@ import { canExpand } from "./expansion";
 import { forbiddenBy } from "./laws";
 import { rewardCommonwealthAction, startCommonwealth } from "./commonwealth";
 import { startKingdom } from "./kingdom";
+import { empirePlacement, startEmpire } from "./empire";
 import { startExploration } from "./exploration";
 import { canControl } from "./control";
 import { checkVictory } from "./victory";
@@ -230,9 +231,15 @@ export function startPlay(state: KinState) {
     if (state.chapter!.current === "commonwealth") startCommonwealth(state, state.chapter!.leader!);
     if (state.chapter!.current === "kingdom") startKingdom(state, state.chapter!.leader!);
     if (state.chapter!.current === "exploration") startExploration(state);
+    if (state.chapter!.current === "empire") startEmpire(state, state.chapter!.leader!);
   }
   state.play = { phase: "event", turn: naturalOrder(state)[0], passes: 0, move: null, barter: null, verdicts: [] };
   if (state.exploration?.placing) return;
+  const placement = empirePlacement(state);
+  if (placement) {
+    state.play.turn = placement.player;
+    return;
+  }
   beginChapterPlay(state);
 }
 
@@ -263,8 +270,8 @@ export const hasActionCard = (state: KinState, player: string, def: string) =>
   !forbiddenBy(state, def, player) && state.items.some(item => item.def === def && (item.zone === "board:phase" || item.zone === `court:${player}`));
 
 // What every Discovery action has in common: your turn, the Discovery phase, nothing in progress, the action card is available
-// and the chosen character or activation card is untapped. Returns the error or the card to tap.
-export function activationError(state: KinState, player: string, action: Record<string, unknown>, def: string, phase: PlayPhase = "discovery"): string | Source {
+// and the chosen character or activation card is untapped. Returns the error or the card to tap. `anySource`: cards of other archetypes may pay too.
+export function activationError(state: KinState, player: string, action: Record<string, unknown>, def: string, phase: PlayPhase = "discovery", anySource?: Source[]): string | Source {
   const play = state.play;
   const label = phase[0].toUpperCase() + phase.slice(1);
   if (!play) return "The game is not being played yet.";
@@ -280,6 +287,7 @@ export function activationError(state: KinState, player: string, action: Record<
   const forbidding = forbiddenBy(state, def, player);
   if (forbidding) return `${forbidding.name} is enacted: ${cardById(def)?.name ?? def} is forbidden.`;
   if (!hasActionCard(state, player, def)) return `You do not have the ${cardById(def)?.name ?? def} action card.`;
+  if (anySource) return anySource.find(source => source.kind === action.kind && source.id === action.card) ?? "Choose one of your untapped characters or activation cards.";
   return findSource(state, player, phase, String(action.kind), String(action.card)) ?? `Choose one of your untapped ${label} characters or activation cards.`;
 }
 

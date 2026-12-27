@@ -4,6 +4,7 @@ import { DEDICATIONS } from "./deepones";
 import { kinPicker, lastTilePlacer, riverMaker, tilePlacer } from "./engine";
 import { KINS } from "./kins";
 import { ruinsSpots } from "./archeology";
+import { empirePlacement } from "./empire";
 import { explorationPlacer } from "./exploration";
 import { setupChoices } from "./setup";
 import type { KinState } from "./types";
@@ -15,6 +16,8 @@ export function kinBotMove(state: KinState, id: string, options: { forcePass: bo
   if (state.result) return null;
   if (state.chapter?.pending) return state.chapter.pending.player === id ? { type: "chooseChapter", chapter: state.chapter.pending.choices[0] } : null;
   if (state.exploration?.placing) return explorationPlacer(state) === id ? { type: "placeExplorationRuins", tile: pick(ruinsSpots(state)) } : null;
+  const placement = empirePlacement(state);
+  if (placement) return placement.player === id ? { type: "placeNeutralVillage", tile: pick(placement.tiles) } : null;
   if (state.phase === "draft" && state.world && state.world.step !== "done") {
     const world = state.world;
     const board = state.tiles.map(tile => tile.terrain);

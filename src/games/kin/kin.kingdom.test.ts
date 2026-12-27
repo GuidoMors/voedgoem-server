@@ -436,7 +436,7 @@ test("chapter selection starts Kingdom and later cleans it up before Commonwealt
   assert.equal(state.kingdom, undefined);
   assert.equal(state.commonwealth!.leader, "p1");
   assert.equal(state.commonwealth!.regularLaws.deck.includes("general-blockade"), true);
-  assert.equal(state.items.filter(item => item.def === "vassal-treaty").length, 3);
+  assert.equal(state.items.filter(item => item.def === "vassal-treaty").length, 0);
   assert.equal(state.items.some(item => item.def === "righteous-ruler"), false);
   assert.equal(state.round, 4);
 });

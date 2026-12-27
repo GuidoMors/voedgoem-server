@@ -4,6 +4,7 @@ import { onTradeGiven, hasChar } from "./neutrals";
 import { activationError, endTurn, setTapped, type Source } from "./play";
 import { announce } from "./tactics";
 import { breakOnAttack, breakTreaty, treatyAllowed, treatyDef, treatyType } from "./treaties";
+import { ownerName } from "./empire";
 import type { KinState, ReactionState } from "./types";
 import { neighbors, sideEdge, tileDistance } from "./world";
 
@@ -15,7 +16,7 @@ export const TSUNAMI_COST = 3;
 export const BASIC = ["gold", "lumber", "stone", "food"];
 
 const amount = (state: KinState, player: string, resource: string) => state.players[player].resources[resource] ?? 0;
-const name = (state: KinState, player: string) => state.players[player].username;
+const name = (state: KinState, player: string) => ownerName(state, player);
 
 export const tradegoods = (state: KinState, player: string) => amount(state, player, TRADEGOOD);
 

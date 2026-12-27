@@ -14,7 +14,8 @@ export const CARD_BEHAVIORS = new Set([
   "explore", "embark", "seasons-change", "attrition", "archeology", "council",
   "taxation", "oppose", "overthrow", "commonwealth-donation", "tactician",
   "lapsed-treaties", "chosen-thrall", "whispered-gifts", "calculators",
-  "mass-harvest", "rebel", "iron-grip", "royal-enact"
+  "mass-harvest", "rebel", "iron-grip", "royal-enact",
+  "unify", "surpress"
 ]);
 
 export const TACTIC_BEHAVIORS = new Set([

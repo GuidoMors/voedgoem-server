@@ -14,6 +14,7 @@ const outputs = [
 // Rulebook file -> Kin id (see kins.ts); null for the shared blueprints.
 const FILES = {
   "06-buildings.md": null,
+  "11-4-empire.md": null,
   "12-1-kin-the-ethereal.md": "ethereal",
   "12-2-kin-dynasty-of-hanshu.md": "hanshu",
   "12-3-kin-wanderers.md": "wanderers",

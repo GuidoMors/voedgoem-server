@@ -250,7 +250,7 @@ test("the Opposition can win at the initial step, but victory is only checked af
   for (const player of state.order) send(state, "pass", player);
   assert.equal(state.chapter!.history.at(-1)!.winner, "p2");
   assert.equal(state.chapter!.history.at(-1)!.chapter, "commonwealth");
-  assert.deepEqual(state.chapter!.pending, { player: "p2", choices: ["kingdom", "exploration"] });
+  assert.deepEqual(state.chapter!.pending, { player: "p2", choices: ["kingdom", "empire", "exploration"] });
 });
 
 test("the same player winning New Dawn and Commonwealth wins a long game", () => {

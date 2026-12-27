@@ -112,6 +112,11 @@ function giveBan(state: KinState, player: string, type: TreatyType) {
   if (!hasBan(state, player, type)) addItem(state, banDef(type), court(player), player);
 }
 
+// A new chapter starts: every treaty and ban leaves the courts. Nothing counts as broken, so there are no penalties.
+export function dissolveForChapter(state: KinState) {
+  for (const item of [...state.items]) if (["treaty", "ban"].includes(cardById(item.def)?.kind ?? "")) removeItem(state, item);
+}
+
 // A treaty is broken: it ends, and the penalty written on it applies. The Vassal Treaty also costs a vassal a hostage and its gold.
 export function breakTreaty(state: KinState, breaker: string, item: Item) {
   const type = treatyType(item.def);

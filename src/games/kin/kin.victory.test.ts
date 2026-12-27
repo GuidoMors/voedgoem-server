@@ -167,12 +167,30 @@ test("long and campaign games offer implemented chapters after New Dawn instead 
     endControl(state);
     assert.equal(state.result, undefined);
     assert.equal(state.chapter!.points.p1, 1);
-    assert.deepEqual(state.chapter!.pending, { player: "p1", choices: ["commonwealth", "kingdom", "exploration"] });
+    assert.deepEqual(state.chapter!.pending, { player: "p1", choices: ["commonwealth", "kingdom", "empire", "exploration"] });
     assert.match(dispatch(state, act("pass", "p1")) ?? "", /choose the next chapter/);
     assert.match(dispatch(state, act("chooseChapter", "p2", { chapter: "commonwealth" })) ?? "", /winner/);
     assert.equal(dispatch(state, act("chooseChapter", "p1", { chapter: "commonwealth" })), null);
     assert.equal(state.chapter!.current, "commonwealth");
     assert.equal(state.commonwealth!.leader, "p1");
     assert.equal(state.round, 2);
+  }
+});
+
+test("every new chapter starts without treaties and bans, and without breaking penalties", () => {
+  for (const chapter of ["commonwealth", "kingdom", "empire", "exploration"]) {
+    const state = board(4, "long");
+    endControl(state);
+    for (const type of ["trade", "access", "peace", "promise", "vassal", "faction"]) addItem(state, `${type}-treaty`, "court:p2", "p2", "p1");
+    addItem(state, "trade-ban", "court:p1", "p1");
+    addItem(state, "vassal-ban", "court:p2", "p2");
+    const kept = state.items.filter(item => !/-(treaty|ban)$/.test(item.def)).map(item => item.id);
+    const resources = structuredClone({ p1: state.players.p1.resources.gold, p2: state.players.p2.resources.gold });
+    assert.equal(dispatch(state, act("chooseChapter", "p1", { chapter })), null);
+    const left = state.items.filter(item => /-(treaty|ban)$/.test(item.def)).map(item => [item.def, item.zone, item.giver]);
+    // Kingdom hands out its own Vassal Treaties afterwards.
+    assert.deepEqual(left, chapter === "kingdom" ? [["vassal-treaty", "court:p1", "p2"]] : [], chapter);
+    assert.ok(kept.every(id => state.items.some(item => item.id === id)), "other cards stay");
+    assert.deepEqual({ p1: state.players.p1.resources.gold, p2: state.players.p2.resources.gold }, resources);
   }
 });

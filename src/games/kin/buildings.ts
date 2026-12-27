@@ -2,6 +2,7 @@ import { buildingById } from "./buildings.data";
 import { addBuilding } from "./setup";
 import { cardById } from "./cards.data";
 import { hasCard } from "./cards";
+import { isNeutralBuilding } from "./empire";
 import { hasChar } from "./neutrals";
 import { riverRoamTiles, tradegoodsProduction } from "./streams";
 import { GREAT_TREE, seedlingFree } from "./tree";
@@ -186,6 +187,8 @@ export function placementError(state: KinState, player: string, def: string, pla
 
   if (info.kind === "tile" || info.kind === "center") {
     if (def === "city") return own(tileBuildingAt(state, tile)) && tileBuildingAt(state, tile)!.def === "village" ? null : "A City is built on top of one of your villages.";
+    if (def === "neutral-city") return own(tileBuildingAt(state, tile)) && tileBuildingAt(state, tile)!.def === "neutral-village" ? null : "A Neutral City is built on top of one of your neutral villages.";
+    if (def === "neutral-village") return "A Neutral Village cannot be built.";
     if (!slotFree(state, tile)) return "That tile is already built.";
     const terrain = buildTerrain(state, player, tile);
     if (def === "village") {
@@ -218,6 +221,7 @@ export function placementError(state: KinState, player: string, def: string, pla
   if (info.kind === "slice") {
     const host = tileBuildingAt(state, tile);
     if (!own(host)) return `A ${info.name} is built inside one of your tile buildings.`;
+    if (isNeutralBuilding(host!.def)) return `No buildings can be built inside a ${buildingById(host!.def)!.name}.`;
     const side = place.side;
     if (!Number.isInteger(side) || side! < 0 || side! > 5) return "Choose a side of the tile building.";
     const adjacent = sideNeighbor(tile, side!);
@@ -346,11 +350,11 @@ export function payCost(state: KinState, player: string, def: string, basic: Rec
   for (const [resource, amount] of Object.entries(basic)) resources[resource] = stock(state, player, resource) - amount;
 }
 
-// Puts the building on the world board. A City replaces the village it is built on and keeps the slice buildings in it.
+// Puts the building on the world board. A City (or Neutral City) replaces the village it is built on and keeps the slice buildings in it.
 export function placeBuilding(state: KinState, player: string, def: string, place: Placement, dedication?: string): Building {
-  if (def === "city") {
+  if (def === "city" || def === "neutral-city") {
     const village = tileBuildingAt(state, place.tile)!;
-    village.def = "city";
+    village.def = def;
     return village;
   }
   const info = blueprintInfo(def)!;
@@ -415,6 +419,12 @@ export function production(state: KinState, player: string): Record<string, numb
       if (host?.dedication && state.tiles[building.tile].terrain === "ocean" && hasCard(state, player, "underwater-cult")) resource = host.dedication;
     }
     if (resource) result[resource] = (result[resource] ?? 0) + (building.def === "divine-sanctum" || building.def === "sleeping-city" ? 4 : 1);
+  }
+  // Neutral villages and cities: the Production of their blueprint.
+  for (const building of state.buildings) {
+    if (building.owner !== player || !isNeutralBuilding(building.def)) continue;
+    const [, amount, resource] = /^(\d+) (\w+)$/.exec(cardById(building.def)?.stats?.production ?? "") ?? [];
+    if (resource) result[resource] = (result[resource] ?? 0) + Number(amount);
   }
   const tradegood = tradegoodsProduction(state, player);
   if (tradegood > 0) result.tradegood = tradegood;

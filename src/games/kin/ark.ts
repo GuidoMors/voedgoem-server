@@ -7,6 +7,7 @@ import { neighbors } from "./world";
 import { announce, counterfuge } from "./tactics";
 import { hasChar } from "./neutrals";
 import { pleaRespond } from "./streams";
+import { isPlayer } from "./empire";
 import type { KinState } from "./types";
 
 // Archive Ark: Drifting Citadel, Calculators, Mass Harvest, and the helpers of its characters.
@@ -108,12 +109,12 @@ export function massHarvest(state: KinState, player: string) {
 
 // --- Characters ---
 
-// Coppygen: tile buildings of other players next to the Ark.
+// Coppygen: tile buildings of other players next to the Ark. The City States cannot give permission.
 export function researchTargets(state: KinState, player: string): string[] {
   const ark = arkOf(state, player);
   if (!ark) return [];
   const near = adjacent(state, player, ark.tile);
-  return state.buildings.filter(building => building.kind === "tile" && building.owner && building.owner !== player && near.includes(building.tile)).map(building => building.id);
+  return state.buildings.filter(building => building.kind === "tile" && isPlayer(state, building.owner) && building.owner !== player && near.includes(building.tile)).map(building => building.id);
 }
 
 // Aurosphoros: armies of other players next to the Ark.

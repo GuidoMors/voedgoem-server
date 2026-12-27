@@ -7,6 +7,7 @@ import { DEPLOY_ON } from "./expansion";
 import { activationError, embarkTiles, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import type { Army, KinState } from "./types";
 import { neighbors } from "./world";
+import { canEmpireAction } from "./empire";
 import { canRebel, ironGripOptions } from "./kingdom";
 
 // Control actions: Recruit, Reinforce, Harvest and Embark. Each taps one Control character or activation card.
@@ -66,6 +67,7 @@ export const embarkOptions = (state: KinState, player: string): { army: string; 
 
 // Can the player do any Control action now? A Control phase ends for players who cannot.
 export function canControl(state: KinState, player: string): boolean {
+  if (canEmpireAction(state, player)) return true;
   if (!sourcesFor(state, player, "control").length) return false;
   const has = (def: string) => hasActionCard(state, player, def);
   return (has("recruit") && (recruitOptions(state, player).length > 0 || (canYuguan(state, player) && recruitOptions(state, player, true).length > 0)))

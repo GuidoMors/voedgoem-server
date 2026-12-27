@@ -8,6 +8,7 @@ import { nextInt, shuffle } from "./rng";
 import { SUBTERFUGE_CARDS, TACTICS_CARDS } from "./tactics.data";
 import { PUBLIC_ZONE, RESEARCH_ZONE, makePublic } from "./tech";
 import { removeItem, treatyType } from "./treaties";
+import { ownerName } from "./empire";
 import type { Army, BarterGoods, BarterOffer, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
 
 // Tactics and Subterfuge (24-tactics-subterfuge.md). The Tactician event auctions a card of the tactics deck. Tactics cards are
@@ -34,7 +35,7 @@ export const subterfugeBoard = (state: KinState): SubterfugeBoard =>
   state.subterfuge ??= { deck: shuffle(state.rng, SUBTERFUGE.map(card => card.id)), discard: [], hands: {} };
 
 const gold = (state: KinState, player: string) => state.players[player].resources.gold ?? 0;
-const name = (state: KinState, player: string) => state.players[player].username;
+const name = (state: KinState, player: string) => ownerName(state, player);
 
 export function announce(state: KinState, text: string) {
   const play = state.play!;

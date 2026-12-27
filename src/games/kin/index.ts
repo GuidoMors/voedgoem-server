@@ -1,8 +1,9 @@
 import type { GameModule } from "../types";
 import { armyLimit, population, production } from "./buildings";
-import { AREAS_NEEDED, areaLeaders, standings, victoryGold } from "./victory";
+import { AREAS_NEEDED, areaLeaders, standings, victoryAuthority, victoryGold } from "./victory";
 import { relicTapError, tappedRelics } from "./relics";
 import { choosesRuins, exploreOptions, reclaimOptions, ruinsSpots } from "./archeology";
+import { CITY_STATES, CITY_STATES_NAME, cityStatesBuildings, empirePlacement, surpressOptions, surpressSources, unifyOptions } from "./empire";
 import { explorationPlacer } from "./exploration";
 import { oxyliumTiles } from "./ark";
 import { eventOptions } from "./events";
@@ -121,7 +122,7 @@ export const kin: GameModule<KinState> = {
 
   snapshot(state, viewerId, connected) {
     const viewer = state.players[viewerId];
-    const chapterDecision = !!(state.chapter?.pending || state.exploration?.placing || state.play?.schemer || state.play?.donation || state.play?.oppose);
+    const chapterDecision = !!(state.chapter?.pending || state.exploration?.placing || state.empire?.placing || state.play?.schemer || state.play?.donation || state.play?.oppose);
     const board = state.kingdom ? lawBoard(state) : state.laws;
     return {
       phase: state.phase,
@@ -171,6 +172,17 @@ export const kin: GameModule<KinState> = {
           player: explorationPlacer(state),
           tiles: state.exploration.placing ? ruinsSpots(state) : [],
           ruins: (state.blocks ?? []).filter(block => block.kind === "ruins").length
+        } : null,
+        empire: state.empire ? {
+          emperor: state.empire.emperor,
+          placing: state.empire.placing,
+          placed: state.empire.placed,
+          target: state.empire.queue.length,
+          player: empirePlacement(state)?.player ?? null,
+          takeover: empirePlacement(state)?.takeover ?? false,
+          tiles: empirePlacement(state)?.tiles ?? [],
+          cityStates: { id: CITY_STATES, name: CITY_STATES_NAME, buildings: cityStatesBuildings(state).length },
+          authority: victoryAuthority(state)
         } : null,
         kingdom: state.kingdom ? {
           ...state.kingdom,
@@ -228,6 +240,10 @@ export const kin: GameModule<KinState> = {
             ? {
               sources: sourcesFor(state, state.play.turn, "control"),
               rebel: canRebel(state, state.play.turn),
+              unify: unifyOptions(state, state.play.turn),
+              surpress: surpressOptions(state, state.play.turn),
+              // Surpress can be paid with a card of any archetype.
+              surpressSources: state.empire ? surpressSources(state, state.play.turn) : [],
               ironGrip: ironGripOptions(state, state.play.turn),
               armies: [],
               research: [],
