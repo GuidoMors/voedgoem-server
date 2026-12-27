@@ -1,8 +1,8 @@
 import { parseStoredAvatar } from "./avatar";
 import type { Env, SessionUser } from "./env";
+import { readSessionCookie, SESSION_DAYS } from "./session-cookie";
 
 const PBKDF2_ITERATIONS = 100_000; // Workers cap PBKDF2 at 100k iterations
-const SESSION_DAYS = 30;
 const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 symbols, no modulo bias
 const encoder = new TextEncoder();
 
@@ -61,15 +61,20 @@ export async function createSession(env: Env, userId: string): Promise<string> {
   return token;
 }
 
-export function readToken(request: Request, url: URL): string | null {
+export interface Credential { token: string; fromCookie: boolean }
+
+export function readToken(request: Request, url: URL): Credential | null {
   const header = request.headers.get("Authorization");
-  if (header?.startsWith("Bearer ")) return header.slice(7).trim() || null;
-  return url.searchParams.get("token");
+  const explicit = header?.startsWith("Bearer ") ? header.slice(7).trim() : url.searchParams.get("token");
+  if (explicit) return { token: explicit, fromCookie: false };
+  const cookie = readSessionCookie(request);
+  return cookie ? { token: cookie, fromCookie: true } : null;
 }
 
-export async function authenticate(request: Request, env: Env, url: URL): Promise<SessionUser | null> {
-  const token = readToken(request, url);
-  if (!token) return null;
+export const authenticate = async (env: Env, credential: Credential | null) =>
+  credential ? findSessionUser(env, credential.token) : null;
+
+export async function findSessionUser(env: Env, token: string): Promise<SessionUser | null> {
   const row = await env.DB.prepare(`
     SELECT u."id", u."username", u."isAdmin", u."isHoster", u."isDisplay", u."avatar" FROM "sessions" s
     JOIN "users" u ON u."id" = s."userId"

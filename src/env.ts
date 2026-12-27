@@ -5,6 +5,8 @@ export interface Env {
   LOBBY: DurableObjectNamespace;
   RATE_LIMITER: DurableObjectNamespace;
   CORS_ORIGINS: string;
+  /** Set only by `npm run dev`. */
+  LOCAL_DEV?: string;
 }
 
 export interface SessionUser {

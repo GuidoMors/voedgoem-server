@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var LOCAL_DEV:true",
     "kin:verify": "node scripts/verify-kin-generated.mjs",
     "predev": "node scripts/build-words.mjs && node scripts/build-wordle-list.mjs && node scripts/build-game-registry.mjs",
     "words": "node scripts/build-words.mjs",

@@ -24,9 +24,15 @@ This is a living record of decisions that shape the server. It describes the cur
 
 **Rationale:** Account and historical records require relational queries, while live game state is naturally scoped to one lobby.
 
+## Share accounts with CommonTime
+
+**Decision:** Voedgoem owns accounts, passwords and sessions. CommonTime (`availability-planner`) reaches them through the `Accounts` entrypoint over a service binding, and links its own user rows by `accountId`. Both sites use one HttpOnly cookie on `voedgoem.app`, so both APIs must run on a `voedgoem.app` subdomain. Admin roles stay separate per site; only Voedgoem admins can create recovery keys.
+
+**Rationale:** One place checks passwords and rate limits, while each site keeps its own database. The entrypoint is not reachable over public HTTP.
+
 ## Keep authentication secrets hashed
 
-**Decision:** Passwords are PBKDF2 hashes; bearer session tokens and recovery keys are stored only as SHA-256 hashes. Recovery keys are returned once when generated.
+**Decision:** Passwords are PBKDF2 hashes; session tokens and recovery keys are stored only as SHA-256 hashes. Recovery keys are returned once when generated.
 
 **Rationale:** A database read should not expose reusable credentials or recovery secrets.
 

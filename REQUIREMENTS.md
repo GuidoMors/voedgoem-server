@@ -5,7 +5,7 @@ This document records agreed behavior for the Voedgoem backend and important cro
 ## Accounts and access
 
 - Users register with a unique 2-20 character username containing only letters, digits, and underscores, and a password of 3-128 characters.
-- Passwords are stored as PBKDF2 hashes. Session tokens are random bearer credentials; only their SHA-256 hashes are stored, and sessions expire after 30 days.
+- Passwords are stored as PBKDF2 hashes. New passwords need at least 6 characters; older, shorter ones keep working. Accounts and logins are shared with CommonTime: signing in or out on one site does so on both. Session tokens are random; only their SHA-256 hashes are stored, and sessions expire after 30 days.
 - A user may reset their password using their recovery key. Resetting invalidates that recovery key and deletes the user's active sessions.
 - Admin privileges are assigned through the operator script (`npm run admin:grant -- <username>`); they are not self-service.
 - Admins can list users, create display accounts, generate/reset a user's recovery key, create game lobbies, close any lobby, and use lobby bot controls.
@@ -77,7 +77,8 @@ The current routes are implemented in `src/index.ts`. Principal routes:
 | `POST` | `/api/auth/login` | Sign in and create session |
 | `POST` | `/api/auth/reset-password` | Reset using a recovery key |
 | `GET` | `/api/auth/me` | Authenticated user |
-| `POST` | `/api/auth/logout` | Revoke current bearer session |
+| `POST` | `/api/auth/logout` | Revoke current session on both sites |
+| `POST` | `/api/auth/adopt` | Turn an older frontend's bearer token into the shared cookie |
 | `PUT` | `/api/profile/avatar` | Update non-display profile avatar |
 | `GET` | `/api/games` | List registered games |
 | `GET` | `/api/lobbies` | List lobbies |

@@ -11,35 +11,31 @@ import { QUESTIONS_EN } from "./games/waar-ligt-dat-land/questions-en";
 import { QUESTIONS } from "./games/waar-ligt-dat-land/questions";
 import { GAME_STATS } from "./stats";
 import {
-  authenticate, createSession, generateRecoveryKey, hashPassword, hashRecoveryKey, randomId, sha256Hex, verifyPassword
-} from "./auth";
-import { normalizeRateLimitIp, normalizeRateLimitUsername } from "./rate-limiter-policy";
+  endSession, issueRecoveryKey, loginAccount, registerAccount, resetAccountPassword, validateNewCredentials, type SignedIn
+} from "./accounts";
+import { authenticate, hashPassword, randomId, readToken } from "./auth";
+import { HttpError } from "./http-error";
+import { normalizeRateLimitIp } from "./rate-limiter-policy";
+import { sessionCookie } from "./session-cookie";
 
-interface RateLimiterStub {
-  evaluate(
-    checks: Array<{ policy: string; key: string }>,
-    action: "check" | "failure" | "success"
-  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
-}
-
+export { Accounts } from "./accounts-entrypoint";
 export { Lobby } from "./lobby";
 export { RateLimiter } from "./rate-limiter";
-
-class HttpError extends Error {
-  constructor(public status: number, message: string, public headers?: Record<string, string>) {
-    super(message);
-  }
-}
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
-function corsHeaders(request: Request, env: Env): Record<string, string> {
+const allowedOrigin = (request: Request, env: Env) => {
   const origin = request.headers.get("Origin");
-  const allowed = env.CORS_ORIGINS.split(",").map(item => item.trim()).filter(Boolean);
-  if (!origin || !allowed.includes(origin)) return {};
+  return origin && env.CORS_ORIGINS.split(",").some(item => item.trim() === origin) ? origin : null;
+};
+
+function corsHeaders(request: Request, env: Env): Record<string, string> {
+  const origin = allowedOrigin(request, env);
+  if (!origin) return {};
   return {
     "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     "Access-Control-Max-Age": "86400",
@@ -57,125 +53,26 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-function validateCredentials(username: string, password: string) {
-  if (!/^[A-Za-z0-9_]{2,20}$/.test(username)) throw new HttpError(400, "Username must be 2-20 letters, numbers or underscores.");
-  if (password.length < 3 || password.length > 128) throw new HttpError(400, "Password must be 3-128 characters.");
-}
-
-const rateLimiterStub = (env: Env) =>
-  env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("auth")) as unknown as RateLimiterStub;
-
-async function checkLoginLimit(request: Request, env: Env, username: string) {
-  const ip = normalizeRateLimitIp(request);
-  const normalizedUsername = normalizeRateLimitUsername(username);
-  return rateLimiterStub(env).evaluate([
-    { policy: "login:ip", key: ip },
-    { policy: "login:user", key: normalizedUsername },
-    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
-  ], "check");
-}
-
-async function recordLoginFailure(request: Request, env: Env, username: string) {
-  const ip = normalizeRateLimitIp(request);
-  const normalizedUsername = normalizeRateLimitUsername(username);
-  return rateLimiterStub(env).evaluate([
-    { policy: "login:ip", key: ip },
-    { policy: "login:user", key: normalizedUsername },
-    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
-  ], "failure");
-}
-
-async function recordLoginSuccess(request: Request, env: Env, username: string) {
-  const ip = normalizeRateLimitIp(request);
-  const normalizedUsername = normalizeRateLimitUsername(username);
-  await rateLimiterStub(env).evaluate([
-    { policy: "login:user", key: normalizedUsername },
-    { policy: "login:pair", key: `${ip}:${normalizedUsername}` }
-  ], "success");
-}
-
-async function checkRegistrationLimit(request: Request, env: Env) {
-  const ip = normalizeRateLimitIp(request);
-  return rateLimiterStub(env).evaluate([
-    { policy: "register:ip:hour", key: ip },
-    { policy: "register:ip:day", key: ip }
-  ], "check");
-}
-
-async function recordRegistrationFailure(request: Request, env: Env) {
-  const ip = normalizeRateLimitIp(request);
-  return rateLimiterStub(env).evaluate([
-    { policy: "register:ip:hour", key: ip },
-    { policy: "register:ip:day", key: ip }
-  ], "failure");
-}
-
-async function recordRegistrationSuccess(request: Request, env: Env) {
-  const ip = normalizeRateLimitIp(request);
-  await rateLimiterStub(env).evaluate([
-    { policy: "register:ip:hour", key: ip },
-    { policy: "register:ip:day", key: ip }
-  ], "success");
+function signedIn(request: Request, { token, user }: SignedIn, status: number) {
+  // The token in the body is for browser tabs that still run a frontend from before the shared cookie.
+  const response = json({ token, user }, status);
+  response.headers.append("Set-Cookie", sessionCookie(token, request.headers.get("Origin")));
+  return response;
 }
 
 async function register(request: Request, env: Env) {
   const body = await readBody(request);
-  const username = text(body.username).trim();
-  const password = text(body.password);
-  validateCredentials(username, password);
-  const registrationLimit = await checkRegistrationLimit(request, env);
-  if (!registrationLimit.allowed) {
-    throw new HttpError(429, "Too many attempts. Try again later.", {
-      "Retry-After": String(registrationLimit.retryAfterSeconds)
-    });
-  }
-  const id = crypto.randomUUID();
-  try {
-    await env.DB.prepare(`INSERT INTO "users" ("id", "username", "passwordHash") VALUES (?1, ?2, ?3)`)
-      .bind(id, username, await hashPassword(password)).run();
-  } catch {
-    await recordRegistrationFailure(request, env);
-    throw new HttpError(409, "That username is already taken.");
-  }
-  await recordRegistrationSuccess(request, env);
-  return json({ token: await createSession(env, id), user: { id, username, isAdmin: false, isHoster: false, isDisplay: false, avatar: null } }, 201);
+  return signedIn(request, await registerAccount(env, { username: text(body.username), password: text(body.password) }, normalizeRateLimitIp(request)), 201);
 }
 
 async function login(request: Request, env: Env) {
   const body = await readBody(request);
-  const username = text(body.username).trim();
-  const loginLimit = await checkLoginLimit(request, env, username);
-  if (!loginLimit.allowed) {
-    throw new HttpError(429, "Too many attempts. Try again later.", {
-      "Retry-After": String(loginLimit.retryAfterSeconds)
-    });
-  }
-  const row = await env.DB.prepare(`SELECT "id", "username", "passwordHash", "isAdmin", "isHoster", "isDisplay", "avatar" FROM "users" WHERE "username" = ?1`)
-    .bind(username).first<{ id: string; username: string; passwordHash: string; isAdmin: number; isHoster: number; isDisplay: number; avatar: string | null }>();
-  if (!row || !(await verifyPassword(text(body.password), row.passwordHash))) {
-    await recordLoginFailure(request, env, username);
-    throw new HttpError(401, "Username or password is incorrect.");
-  }
-  await recordLoginSuccess(request, env, username);
-  return json({ token: await createSession(env, row.id), user: { id: row.id, username: row.username, isAdmin: row.isAdmin === 1, isHoster: row.isHoster === 1, isDisplay: row.isDisplay === 1, avatar: parseStoredAvatar(row.avatar) } });
+  return signedIn(request, await loginAccount(env, { username: text(body.username), password: text(body.password) }, normalizeRateLimitIp(request)), 200);
 }
 
 async function resetPassword(request: Request, env: Env) {
   const body = await readBody(request);
-  const password = text(body.password);
-  if (password.length < 3 || password.length > 128) throw new HttpError(400, "Password must be 3-128 characters.");
-  const invalid = new HttpError(400, "Username or recovery key is invalid.");
-  const user = await env.DB.prepare(`SELECT "id", "recoveryKeyHash" FROM "users" WHERE "username" = ?1`)
-    .bind(text(body.username).trim()).first<{ id: string; recoveryKeyHash: string | null }>();
-  if (!user?.recoveryKeyHash) throw invalid;
-  const keyHash = await hashRecoveryKey(text(body.recoveryKey));
-  if (keyHash !== user.recoveryKeyHash) throw invalid;
-  const [update] = await env.DB.batch([
-    env.DB.prepare(`UPDATE "users" SET "passwordHash" = ?1, "recoveryKeyHash" = NULL WHERE "id" = ?2 AND "recoveryKeyHash" = ?3`)
-      .bind(await hashPassword(password), user.id, keyHash),
-    env.DB.prepare(`DELETE FROM "sessions" WHERE "userId" = ?1`).bind(user.id)
-  ]);
-  if (update.meta.changes !== 1) throw invalid;
+  await resetAccountPassword(env, text(body.username), text(body.recoveryKey), text(body.password));
   return json({ message: "Password updated. Sign in with your new password." });
 }
 
@@ -230,11 +127,16 @@ async function route(request: Request, env: Env): Promise<Response> {
   const method = request.method;
 
   if (path === "/api/health") return json({ ok: true });
+  // Browsers add the session cookie by themselves, also for requests started by another website.
+  // So anything that relies on it and can change something must come from one of our own pages.
+  const credential = readToken(request, url);
+  const changesState = !["GET", "HEAD"].includes(method) || request.headers.get("Upgrade") === "websocket";
+  if (credential?.fromCookie && changesState && !env.LOCAL_DEV && !allowedOrigin(request, env)) throw new HttpError(403, "Origin is not allowed.");
   if (method === "POST" && path === "/api/auth/register") return register(request, env);
   if (method === "POST" && path === "/api/auth/login") return login(request, env);
   if (method === "POST" && path === "/api/auth/reset-password") return resetPassword(request, env);
 
-  const user = await authenticate(request, env, url);
+  const user = await authenticate(env, credential);
   if (!user) throw new HttpError(401, "Not signed in.");
 
   if (method === "GET" && path === "/api/auth/me") return json({ user });
@@ -246,10 +148,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     await env.DB.prepare(`UPDATE "users" SET "avatar" = ?1 WHERE "id" = ?2`).bind(JSON.stringify(avatar), user.id).run();
     return json({ user: { ...user, avatar } });
   }
-  if (method === "POST" && path === "/api/auth/logout") {
-    const token = request.headers.get("Authorization")?.slice(7).trim();
-    if (token) await env.DB.prepare(`DELETE FROM "sessions" WHERE "tokenHash" = ?1`).bind(await sha256Hex(token)).run();
-    return new Response(null, { status: 204 });
+  // Turns a session kept in localStorage by an older frontend into the shared cookie.
+  if (method === "POST" && path === "/api/auth/adopt" && credential) {
+    if (credential.fromCookie) throw new HttpError(400, "Send the session to adopt as a bearer token.");
+    const response = json({ user });
+    response.headers.append("Set-Cookie", sessionCookie(credential.token, request.headers.get("Origin")));
+    return response;
+  }
+  if (method === "POST" && path === "/api/auth/logout" && credential) {
+    await endSession(env, credential.token);
+    return new Response(null, { status: 204, headers: { "Set-Cookie": sessionCookie(null, request.headers.get("Origin")) } });
   }
 
   if (path === "/api/chat/hub/ws" && method === "GET") return connectToHubChat(request, env, user);
@@ -511,7 +419,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       const body = await readBody(request);
       const username = text(body.username).trim();
       const password = text(body.password);
-      validateCredentials(username, password);
+      validateNewCredentials({ username, password });
       try {
         await env.DB.prepare(`INSERT INTO "users" ("id", "username", "passwordHash", "isDisplay") VALUES (?1, ?2, ?3, 1)`)
           .bind(crypto.randomUUID(), username, await hashPassword(password)).run();
@@ -522,10 +430,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     const keyMatch = path.match(/^\/api\/admin\/users\/([A-Za-z0-9-]{1,64})\/recovery-key$/);
     if (method === "POST" && keyMatch) {
-      const key = generateRecoveryKey();
-      const result = await env.DB.prepare(`UPDATE "users" SET "recoveryKeyHash" = ?1 WHERE "id" = ?2`).bind(await hashRecoveryKey(key), keyMatch[1]).run();
-      if (result.meta.changes !== 1) throw new HttpError(404, "User not found.");
-      return json({ recoveryKey: key });
+      return json({ recoveryKey: await issueRecoveryKey(env, keyMatch[1]) });
     }
     const hosterMatch = path.match(/^\/api\/admin\/users\/([A-Za-z0-9-]{1,64})\/hoster$/);
     if (method === "POST" && hosterMatch) {

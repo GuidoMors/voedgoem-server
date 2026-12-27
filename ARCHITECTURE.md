@@ -20,7 +20,7 @@ Browser (sibling ../voedgoem frontend)
 `src/index.ts` is the fetch and scheduled-event entry point. It:
 
 1. Handles health, registration, login, and password-reset routes.
-2. Authenticates bearer sessions for protected routes.
+2. Authenticates sessions for protected routes: the shared HttpOnly `voedgoem_session` cookie, or a bearer/query token from older frontends. State-changing and WebSocket requests that rely on the cookie must come from an origin in `CORS_ORIGINS` (`npm run dev` skips this check).
 3. Applies configured CORS headers.
 4. Serves game, lobby, statistics, profile, and admin endpoints.
 5. Routes lobby WebSocket upgrades through the `LOBBY` Durable Object namespace.
@@ -37,7 +37,7 @@ Admins are authorized by `isAdmin`. The separate `isHoster` flag grants lobby cr
 Schema evolution is recorded in `migrations/`:
 
 - `users`: account credentials, admin/hoster/display flags, recovery-key hash, avatar, creation time.
-- `sessions`: hashed bearer token, account reference, expiration.
+- `sessions`: hashed session token, account reference, expiration.
 - `lobbies`: lobby ID, game ID, display name, host, optional password hash, creation time.
 - `gameResults`: per-player completed-game role, result flags, score and extra fields.
 - `wordFeedback`: retained legacy data from the removed 31 Seconds feedback feature.
