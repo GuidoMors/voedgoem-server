@@ -30,8 +30,10 @@ import { publicizeOptions, researchOptions } from "./tech";
 import { barterInfo, dissolvable } from "./treaties";
 import { RIVER_COUNT, edgeId, riverNext, riverShouldStop, riverStarts } from "./world";
 import { kinBotMove } from "./bots";
+import { loadSave, saveRest } from "./saves";
 import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState } from "./types";
 import { COMMONWEALTH_LAWS } from "./cards.data";
+import { DISPLAY_VIEWER } from "../../viewer";
 
 const DESCRIPTION = "An asymmetric strategy game for up to 10 players. Pick a Kin, build, trade, fight and win the chapter.";
 
@@ -44,6 +46,7 @@ export const kin: GameModule<KinState> = {
     maxUsers: MAX_USERS
   },
   perViewer: true,
+  logFields: ["history"],
 
   create: () => createState(),
 
@@ -53,6 +56,8 @@ export const kin: GameModule<KinState> = {
     state.options.chapter ??= "new-dawn";
     state.options.leader ??= null;
     state.log ??= [];
+    state.history ??= [];
+    if (state.phase !== "lobby") state.gameId ??= crypto.randomUUID();
     state.cards ??= {};
     state.buildings ??= [];
     state.armies ??= [];
@@ -77,8 +82,20 @@ export const kin: GameModule<KinState> = {
     const { type: _type, actor: _actor, ...payload } = message;
     const action: Action = { ...payload, type: message.type, actor: { id: actor.userId, username: actor.username, isHost: actor.isHost } };
     const error = dispatch(state, action);
+    if (!error && action.type === "start") state.gameId = crypto.randomUUID();
     return error ? { error } : "save";
   },
+
+  // A state that breaks the snapshot, a bot or a turn would make the lobby unusable, so all of those are tried first.
+  load: (data, people, actor) => loadSave(data, people, actor, state => {
+    for (const id of [...state.order, DISPLAY_VIEWER]) JSON.stringify(kin.snapshot(state, id, new Set(state.order)));
+    for (const id of state.order) kinBotMove(state, id);
+    for (const id of state.order) {
+      const copy = structuredClone(state);
+      const move = kinBotMove(copy, id);
+      if (move) dispatch(copy, { ...move, type: String(move.type), actor: { id, username: copy.players[id].username, isHost: false } });
+    }
+  }),
 
   botMove: kinBotMove,
 
@@ -108,6 +125,7 @@ export const kin: GameModule<KinState> = {
     state.recorded = true;
     const winner = state.result.winner;
     return {
+      ...(state.gameId ? { resultId: `kin:${state.gameId}` } : {}),
       players: state.order
         .filter(userId => !userId.startsWith("bot-") && !!state.players[userId])
         .map(userId => {
@@ -361,6 +379,11 @@ export const kin: GameModule<KinState> = {
           : []
       },
       eventCount: state.log.length,
+      // What a save file needs besides the rest of the snapshot, secrets included. An admin's bot views use the main snapshot's copy.
+      ...(viewerId.startsWith("bot-") ? {} : {
+        history: state.history,
+        save: state.phase === "lobby" || viewerId === DISPLAY_VIEWER ? null : saveRest(state)
+      }),
       victory: state.order.length > 0 && state.phase !== "lobby" ? {
         chapter: state.chapter?.current ?? "new-dawn",
         leader: state.chapter?.leader ?? null,

@@ -39,3 +39,15 @@ Force pass mode is separate from global Autopilot. Run focused tests with
 `npm test -- --test-name-pattern=Exploration` or select relevant tests under
 `src/games/kin/`; test state migrations and private snapshots as well as action
 validation.
+
+## History, saving and loading
+
+`history.ts` writes the sentences of the History tab: `dispatch` calls `recordAction` before an action and the returned function after it. Add a
+line in `describe` for every new action. Never put a hidden choice in `text`; use `secret`. `announce` texts are added by themselves.
+
+Save files are made in the browser. `saveRest` puts what the snapshot lacks into `snapshot.save`, secrets included: the user chose fully readable
+and editable files that everybody can save, so every browser in the lobby receives the full state. The server stores no saves.
+
+`loadSave` checks an uploaded game (`POST /api/lobbies/:id/load`, then `load` of the module). Files can be edited, so nothing in them is trusted: a new
+optional state field must be added to `OPTIONAL`, and the state is tried out before it replaces the game. `gameId` travels with the file, so a
+game that is finished more than once is stored in the statistics only once.

@@ -121,6 +121,18 @@ export interface LogEntry {
   action: Action;
 }
 
+// One sentence of the history players can read (see history.ts).
+export interface HistoryEntry {
+  id: number;
+  round: number;
+  phase: string;
+  // Starts the sentence with this player; without it the text is a whole sentence. Players in the text are written as {id}.
+  player?: string;
+  text: string;
+  // Only shown to `player`.
+  secret?: string;
+}
+
 export type PlayPhase = "event" | "discovery" | "expansion" | "control";
 
 // What is tapped to pay for an action: a character, an activation card, or the Graphiscope tactics card (discarded when used).
@@ -478,5 +490,9 @@ export interface KinState {
   empire?: EmpireState;
   result?: GameResult | null;
   log: LogEntry[];
+  // What happened in this game, for the History tab; empty in the lobby.
+  history: HistoryEntry[];
+  // Identifies the game in the statistics, also after it was saved and loaded elsewhere. Set when the game starts.
+  gameId?: string;
   recorded: boolean;
 }

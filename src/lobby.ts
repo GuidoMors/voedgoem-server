@@ -335,6 +335,8 @@ export class Lobby extends DurableObject<Env> {
       return new Response(null, { status: 204 });
     }
 
+    if (url.pathname === "/load" && request.method === "POST") return this.loadSave(request);
+
     if (url.pathname === "/close") {
       for (const ws of this.ctx.getWebSockets()) {
         try { ws.close(1000, "Lobby closed"); } catch { /* already closed */ }
@@ -396,6 +398,35 @@ export class Lobby extends DurableObject<Env> {
       await this.activateConnection(server);
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // Replaces the game by a save file that someone in the lobby uploaded. The current game stays when anything is wrong with it.
+  private async loadSave(request: Request): Promise<Response> {
+    const fail = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } });
+    const userId = request.headers.get("x-user-id") ?? "";
+    let data: unknown;
+    try { data = await request.json(); } catch { return fail(400, "The save file could not be read."); }
+    const state = this.state;
+    const game = this.module();
+    if (!state || !game.load) return fail(400, "This game cannot load save files.");
+    const connected = this.connectedUserIds();
+    const username = connected.get(userId);
+    if (!username || !this.authenticatedSocketsForUser(userId).length) return fail(403, "Join the lobby before you load a game.");
+    const loaded = game.load(data, connected, { userId, username });
+    if ("error" in loaded) return fail(400, loaded.error);
+    const previous = state.data;
+    state.data = loaded.state;
+    try {
+      await this.save();
+    } catch (error) {
+      console.error("Could not store a loaded game.", error);
+      state.data = previous;
+      return fail(413, "This saved game is too large to load.");
+    }
+    // The loaded log can reuse ids of entries that connections already have.
+    this.sentLogs = new WeakMap();
+    await this.commit();
+    return new Response(null, { status: 204 });
   }
 
   private async activateConnection(ws: WebSocket) {
@@ -723,7 +754,7 @@ export class Lobby extends DurableObject<Env> {
       if (humans.length || result.cookaloorHighScore) {
         const matchSequence = (state.matchSequence ?? 0) + 1;
         state.matchSequence = matchSequence;
-        const resultId = `${state.game}:${this.ctx.id.toString()}:${matchSequence}`;
+        const resultId = result.resultId ?? `${state.game}:${this.ctx.id.toString()}:${matchSequence}`;
         const pending = state.pendingGameResults ??= [];
         if (!pending.some(entry => entry.resultId === resultId)) {
           const now = Date.now();

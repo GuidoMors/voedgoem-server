@@ -1,3 +1,4 @@
+import { recordAction } from "./history";
 import { createRng, nextFloat, randomSeed } from "./rng";
 import { relicTapError, tappedRelics, untappedRelics } from "./relics";
 import { kinById } from "./kins";
@@ -56,6 +57,7 @@ export function createState(seed: number = randomSeed()): KinState {
     world: null,
     play: null,
     log: [],
+    history: [],
     recorded: false
   };
 }
@@ -493,6 +495,9 @@ const HANDLERS: Record<string, ActionHandler> = {
       delete state.predictions;
       delete state.sabotaged;
       delete state.chapterUsed;
+      delete state.charPower;
+      delete state.borrowed;
+      delete state.thralls;
       delete state.commonwealth;
       delete state.kingdom;
       delete state.exploration;
@@ -500,6 +505,8 @@ const HANDLERS: Record<string, ActionHandler> = {
       delete state.result;
       state.rng = createRng(seed);
       state.recorded = false;
+      state.history = [];
+      delete state.gameId;
       for (const player of Object.values(state.players)) player.resources = {};
     }
   }
@@ -523,6 +530,7 @@ export function dispatch(state: KinState, action: Action): string | null {
     return null;
   }
   if (state.play && action.type !== "forcePass") delete state.play.selectionStep;
+  const record = recordAction(state, action);
   resolvePredictions(state, action);
   const broken = promisesBrokenBy(state, action);
   handler.apply(state, action);
@@ -537,6 +545,7 @@ export function dispatch(state: KinState, action: Action): string | null {
     if (state.play.reactions?.length || HANDLERS.pass.validate(state, autoPass)) break;
     pass(state);
   }
+  record();
   state.log.push({ seq: state.log.length + 1, action });
   return null;
 }

@@ -8,6 +8,7 @@ import { nextInt, shuffle } from "./rng";
 import { SUBTERFUGE_CARDS, TACTICS_CARDS } from "./tactics.data";
 import { PUBLIC_ZONE, RESEARCH_ZONE, makePublic } from "./tech";
 import { removeItem, treatyType } from "./treaties";
+import { hear } from "./history";
 import { ownerName } from "./empire";
 import type { Army, BarterGoods, BarterOffer, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
 
@@ -43,6 +44,7 @@ const gold = (state: KinState, player: string) => state.players[player].resource
 const name = (state: KinState, player: string) => ownerName(state, player);
 
 export function announce(state: KinState, text: string) {
+  hear(text);
   const play = state.play!;
   play.notice = { id: (play.notice?.id ?? 0) + 1, text };
 }

@@ -87,6 +87,9 @@ export interface GameModule<S> {
   volatileMs?: number | ((state: S) => number);
   // Autopiloted bots are also asked for a move on every tick; botMove() must then pace itself.
   realtimeBots?: boolean;
+  // Turns a saved game that a player uploaded into a new state, or explains what is wrong with it. `people` are the users
+  // (id -> username) who may take a seat. The data comes from a file anyone can edit, so nothing in it can be trusted.
+  load?(data: unknown, people: Map<string, string>, actor: { userId: string; username: string }): { state: S } | { error: string };
   // Returns the finished game's per-player results once, then marks them as recorded.
   takeResult?(state: S): GameResult | null;
   snapshot(state: S, viewerId: string, connected: Set<string>): Record<string, unknown>;
@@ -106,6 +109,8 @@ export interface CookaloorHighScore {
 
 export interface GameResult {
   cookaloorHighScore?: CookaloorHighScore;
+  // Set when the same game can finish more than once, for example after loading a save: only the first result counts.
+  resultId?: string;
   // flag, score and extra are game-specific (see stats.ts for what each game stores in them).
   players: {
     userId: string;

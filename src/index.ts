@@ -76,6 +76,9 @@ async function resetPassword(request: Request, env: Env) {
   return json({ message: "Password updated. Sign in with your new password." });
 }
 
+// A lobby can store at most 2 MB.
+const MAX_SAVE_LENGTH = 1_500_000;
+
 const lobbyStub = (env: Env, id: string) => env.LOBBY.get(env.LOBBY.idFromName(id));
 
 interface LobbyRow { id: string; game: string; name: string; hostId: string; hostName: string; createdAt: string; isPasswordProtected: boolean }
@@ -280,6 +283,18 @@ async function route(request: Request, env: Env): Promise<Response> {
     await env.DB.prepare(`INSERT INTO "lobbies" ("id", "game", "name", "hostId", "passwordHash") VALUES (?1, ?2, ?3, ?4, ?5)`)
       .bind(id, game, name, user.id, passwordHash).run();
     return json({ lobby: { ...await findLobby(env, id), playerCount: 0, maxPlayers: GAMES[game].maxPlayers } }, 201);
+  }
+
+  const loadMatch = method === "POST" && path.match(/^\/api\/lobbies\/([A-Za-z0-9_-]{1,32})\/load$/);
+  if (loadMatch) {
+    if (user.isDisplay) throw new HttpError(403, "Display accounts cannot load games.");
+    await findLobby(env, loadMatch[1]);
+    const body = await request.text();
+    if (body.length > MAX_SAVE_LENGTH) throw new HttpError(413, "This saved game is too large to load.");
+    const response = await lobbyStub(env, loadMatch[1]).fetch("https://lobby/load", { method: "POST", headers: { "x-user-id": user.id }, body });
+    if (response.ok) return new Response(null, { status: 204 });
+    const { error } = await response.json<{ error?: string }>().catch(() => ({ error: undefined }));
+    throw new HttpError(response.status, error ?? "Could not load the game.");
   }
 
   const lobbyMatch = path.match(/^\/api\/lobbies\/([A-Za-z0-9_-]{1,32})(\/ws)?$/);
