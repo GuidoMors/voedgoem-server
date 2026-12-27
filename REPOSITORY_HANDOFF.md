@@ -1,5 +1,12 @@
 # Repository Handoff
 
+## Session close: accounts shared with CommonTime
+
+- Merged server `8e86d1a` and frontend `da521c2` to `main` from `feature/shared-login`, with matching changes in `availability-planner` and `commontime`.
+- One account and one login cookie for both sites; see DECISIONS.md in the server repository.
+- Validated with server tests (864 pass), frontend tests (158 pass), type-checks, builds, and headless Chromium on both sites locally and live. Not tested in Safari.
+- API version `5e4e6ff9` was deployed on 2026-12-27, at `api.voedgoem.app` and the old `workers.dev` address. The CommonTime migration ran and its 11 users were linked.
+
 ## Session close: Droewgoem redesign and fixes
 
 - Merged server `65e5ba4` and frontend `059e768` to `main` from `feature/droewgoem-redesign`.
