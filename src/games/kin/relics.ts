@@ -5,6 +5,17 @@ export const tappedRelics = (player: KinPlayer) =>
 export const untappedRelics = (player: KinPlayer) =>
   Math.max(0, (player.resources.relic ?? 0) - tappedRelics(player));
 
+// The game as it would be when the player taps all their relics for one basic resource. Only for looking ahead.
+export function relicOutlooks(state: KinState, id: string): KinState[] {
+  const player = state.players[id];
+  const relics = untappedRelics(player);
+  if (relics === 0) return [];
+  return ["gold", "lumber", "stone", "food"].map(resource => ({
+    ...state,
+    players: { ...state.players, [id]: { ...player, resources: { ...player.resources, [resource]: (player.resources[resource] ?? 0) + relics } } }
+  }));
+}
+
 export function relicTapError(state: KinState, player: string): string | null {
   const play = state.play;
   if (!play) return "The game is not being played yet.";

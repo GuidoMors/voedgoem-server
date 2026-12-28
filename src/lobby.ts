@@ -80,7 +80,8 @@ const isAuthenticated = (who: Attachment) => isLobbyAuthenticated(who);
 
 const MAX_BOTS = 20;
 
-const MAX_MESSAGE_LENGTH = 1000;
+// Room for the largest Kin barter: two written promises, every new treaty and all characters stay under 2,700 characters.
+const MAX_MESSAGE_LENGTH = 4000;
 const MAX_CHAT_MESSAGE_LENGTH = 500;
 const MAX_CHAT_MESSAGES = 100;
 const CHAT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -491,9 +492,13 @@ export class Lobby extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     const state = this.state;
-    if (typeof raw !== "string" || raw.length > MAX_MESSAGE_LENGTH) return;
+    if (typeof raw !== "string") return;
     const who = ws.deserializeAttachment() as Attachment | null;
     if (!who) return;
+    if (raw.length > MAX_MESSAGE_LENGTH) {
+      if (isAuthenticated(who)) try { ws.send(JSON.stringify({ type: "error", message: "That message is too long to send." })); } catch { /* socket is going away */ }
+      return;
+    }
 
     let message: Record<string, unknown>;
     try {
@@ -666,8 +671,13 @@ export class Lobby extends DurableObject<Env> {
           }
           bot.forcePass = message.enabled;
         } else if (message.type === "bot:remove") {
+          const removed = removeBotMembership(game as Parameters<typeof removeBotMembership>[0], state.data, bot.id);
+          // A game that refuses to lose a player keeps its bot, or nobody could play that seat any more.
+          if (!removed && state.game === "kin" && game.participants(state.data).has(bot.id)) {
+            ws.send(JSON.stringify({ type: "error", message: `${bot.username} cannot be removed while the game is running.` }));
+            return;
+          }
           state.bots = bots.filter(item => item.id !== bot.id);
-          removeBotMembership(game as Parameters<typeof removeBotMembership>[0], state.data, bot.id);
         } else {
           const inner = message.message;
           if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return;

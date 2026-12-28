@@ -82,14 +82,17 @@ test("abort returns to the lobby and stays replayable", () => {
   assert.equal(state.seats.length, 2);
 });
 
-test("event log replays to the same state and survives JSON save/load", () => {
+test("the same actions give the same state, which survives JSON save/load", () => {
   const state = lobbyWith(4);
-  dispatch(state, act("setOptions", "p1", true, { mode: "campaign", testing: true }));
-  dispatch(state, act("kick", "p1", true, { userId: "p3" }));
-  dispatch(state, act("start", "p1", true));
-  dispatch(state, act("abort", "p1", true));
-  assert.equal(state.log.length, 8);
-  const rebuilt = replay(123, state.log.map(entry => entry.action));
+  const actions = [
+    act("setOptions", "p1", true, { mode: "campaign", testing: true }),
+    act("kick", "p1", true, { userId: "p3" }),
+    act("start", "p1", true),
+    act("abort", "p1", true)
+  ];
+  for (const action of actions) dispatch(state, action);
+  assert.equal(state.eventCount, 8);
+  const rebuilt = replay(123, [...[1, 2, 3, 4].map(index => act("join", `p${index}`, index === 1)), ...actions]);
   assert.equal(serialize(rebuilt), serialize(state));
   const loaded = deserialize(serialize(state));
   assert.deepEqual(loaded, state);

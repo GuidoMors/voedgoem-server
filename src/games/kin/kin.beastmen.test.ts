@@ -98,7 +98,7 @@ test("Salvage returns the building type's printed resource cost", () => {
   assert.equal(state.players.p1.resources.food, 2);
 });
 
-test("a Warband Camp needs a desert, and Desert Dwellers lets a Barracks stand on one", () => {
+test("a Warband Camp needs a desert, and a Barracks can be built in a tile building on any terrain", () => {
   const state = playing();
   state.buildings = [];
   state.world!.rivers = {};
@@ -112,8 +112,6 @@ test("a Warband Camp needs a desert, and Desert Dwellers lets a Barracks stand o
   state.tiles[camp].terrain = "desert";
   assert.doesNotMatch(placementError(state, "p1", "warband-camp", { tile: camp }) ?? "", /desert/);
   state.tiles[tile].terrain = "desert";
-  assert.match(placementError(state, "p1", "barracks", { tile, side: 0 }) ?? "", /plains or snow/);
-  addItem(state, "desert-dwellers", "court:p1", "p1");
   assert.equal(placementError(state, "p1", "barracks", { tile, side: 0 }), null);
 });
 

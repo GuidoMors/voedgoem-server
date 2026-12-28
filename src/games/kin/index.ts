@@ -22,7 +22,7 @@ import { canCraft } from "./hammers";
 import { calculatorOptions, driftTiles, isArkPlayer, massHarvestYield } from "./ark";
 import { battleOptions, battleSources, canPredict, canSmite, defenderBase, defenderGenerals, unlockedDice } from "./battle";
 import { characterPicker, characterRound, eligibleCharacters } from "./draft";
-import { createState, dispatch, kinPicker, lastTilePlacer, riverMaker, tilePlacer } from "./engine";
+import { createState, dispatch, isLatePass, kinPicker, lastTilePlacer, riverMaker, tilePlacer } from "./engine";
 import { KINS } from "./kins";
 import { setupChoices } from "./setup";
 import { hasActionCard, moveTargets, movableArmies, sourcesFor, startPlay } from "./play";
@@ -55,7 +55,10 @@ export const kin: GameModule<KinState> = {
     state.options ??= { mode: "short", chapter: "new-dawn", leader: null, testing: false };
     state.options.chapter ??= "new-dawn";
     state.options.leader ??= null;
-    state.log ??= [];
+    // Older games kept every action.
+    const old = state as { log?: unknown[] };
+    state.eventCount ??= old.log?.length ?? 0;
+    delete old.log;
     state.history ??= [];
     if (state.phase !== "lobby") state.gameId ??= crypto.randomUUID();
     state.cards ??= {};
@@ -81,10 +84,11 @@ export const kin: GameModule<KinState> = {
     if (typeof message.type !== "string") return "ignore";
     const { type: _type, actor: _actor, ...payload } = message;
     const action: Action = { ...payload, type: message.type, actor: { id: actor.userId, username: actor.username, isHost: actor.isHost } };
+    const latePass = isLatePass(state, action);
     const error = dispatch(state, action);
     if (!error && action.type === "start") state.gameId = crypto.randomUUID();
     // The browser also shares what you are selecting. When that arrives after the turn has moved on, nobody did anything wrong.
-    if (error && action.type === "selectionStep") return "ignore";
+    if (error && (action.type === "selectionStep" || latePass)) return "ignore";
     return error ? { error } : "save";
   },
 
@@ -112,8 +116,9 @@ export const kin: GameModule<KinState> = {
     return false;
   },
 
+  // Players can only be removed before the game starts: everything on the board belongs to them.
   kick(state, userId) {
-    if (!state.players[userId]) return false;
+    if (state.phase !== "lobby" || !state.players[userId]) return false;
     delete state.players[userId];
     state.seats = state.seats.filter(id => id !== userId);
     if (state.options.leader === userId) state.options.leader = null;
@@ -380,7 +385,7 @@ export const kin: GameModule<KinState> = {
           }, state.tiles.map(tile => tile.terrain), vertex))
           : []
       },
-      eventCount: state.log.length,
+      eventCount: state.eventCount,
       // What a save file needs besides the rest of the snapshot, secrets included. An admin's bot views use the main snapshot's copy.
       ...(viewerId.startsWith("bot-") ? {} : {
         history: state.history,

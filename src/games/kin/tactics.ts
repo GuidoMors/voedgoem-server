@@ -333,13 +333,13 @@ function victimOf(state: KinState, card: string, target: string): string | null 
   return null;
 }
 
-// The same kind of target, in the court of the player who played the card; used when Retaliation turns an effect around.
-function retaliationTarget(state: KinState, player: string, card: string): string | null {
-  return tacticTargets(state, player, card)?.find(choice => {
+// The same kind of targets, but of the player who played the card; used when Retaliation turns an effect around.
+function retaliationTargets(state: KinState, player: string, card: string): TargetChoice[] {
+  return tacticTargets(state, player, card)?.filter(choice => {
     if (card === "diplomatic-maneuvering") return state.items.find(item => item.id === choice.id)?.owner === player;
     if (card === "alchemical-plague") return tappable(state).find(entry => entry.id === choice.id)?.owner === player;
     return state.armies.find(army => army.id === choice.id)?.owner === player;
-  })?.id ?? null;
+  }) ?? [];
 }
 
 // Retaliation in a player's hand: the card is spent and true is returned.
@@ -367,6 +367,17 @@ function applyTactic(state: KinState, card: string, target: string) {
 // Playing a tactics card uses the turn, like any other action.
 export function playTactic(state: KinState, player: string, action: Record<string, unknown>) {
   resolveTactic(state, player, action);
+  // Retaliation: the turn ends once its player has chosen the target.
+  if (state.play!.reactions?.length) return;
+  state.play!.passes = 0;
+  endTurn(state);
+}
+
+// The player of Retaliation chose what the tactics card hits instead.
+export function answerRetaliation(state: KinState, reaction: ReactionState, target: string) {
+  const { player, card } = reaction.data as { player: string; card: string };
+  applyTactic(state, card, target);
+  announce(state, `${name(state, reaction.owner)}'s Retaliation turned ${cardName(card)} on ${name(state, player)}: ${reaction.options.find(option => option.id === target)?.label}.`);
   state.play!.passes = 0;
   endTurn(state);
 }
@@ -383,9 +394,14 @@ function resolveTactic(state: KinState, player: string, action: Record<string, u
   }
   const victim = victimOf(state, card, target);
   if (victim && victim !== player && retaliates(state, victim)) {
-    const own = retaliationTarget(state, player, card);
-    if (own) applyTactic(state, card, own);
-    return announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${own ? "it hit them instead" : "it had no effect"}.`);
+    const options = retaliationTargets(state, player, card);
+    if (options.length === 1) applyTactic(state, card, options[0].id);
+    if (options.length > 1) (state.play!.reactions ??= []).push({
+      kind: "retaliation", owner: victim, title: "Retaliation",
+      text: `${state.players[player].username} played ${cardName(card)} on ${label}. Your Retaliation turns it around: choose what it hits instead.`,
+      options, min: 1, max: 1, data: { player, card }
+    });
+    return announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${options.length > 1 ? "they choose what it hits instead" : options.length === 1 ? "it hit them instead" : "it had no effect"}.`);
   }
   applyTactic(state, card, target);
   announce(state, `${name(state, player)} played ${cardName(card)}: ${label}.`);

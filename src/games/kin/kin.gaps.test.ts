@@ -98,7 +98,8 @@ test("migration fills missing modern state fields safely", () => {
   delete state.world;
   delete state.play;
   state.options = undefined;
-  state.log = undefined;
+  state.eventCount = undefined;
+  state.log = [{ seq: 1, action: {} }, { seq: 2, action: {} }];
   kin.migrate!(state as never);
   const migrated = state as unknown as KinState;
   assert.deepEqual(migrated.cards, {});
@@ -109,7 +110,9 @@ test("migration fills missing modern state fields safely", () => {
   assert.equal(migrated.world, null);
   assert.equal(migrated.play, null);
   assert.deepEqual(migrated.options, { mode: "short", chapter: "new-dawn", leader: null, testing: false });
-  assert.deepEqual(migrated.log, []);
+  // Older games kept every action; now only their number is left.
+  assert.equal(migrated.eventCount, 2);
+  assert.equal("log" in migrated, false);
 });
 
 test("viewer snapshots keep private subterfuge, predictions and quantum choices hidden", () => {

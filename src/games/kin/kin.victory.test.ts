@@ -5,7 +5,7 @@ import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { addItem } from "./cards";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
-import { areaLeaders, newDawnWinner, standings } from "./victory";
+import { AVAILABLE_CHAPTERS, areaLeaders, newDawnWinner, replacementKins, standings } from "./victory";
 import type { Action, GameMode, KinState } from "./types";
 
 const act = (type: string, id: string, extra: Record<string, unknown> = {}): Action => ({ type, actor: { id, username: id, isHost: id === "p1" }, ...extra });
@@ -193,4 +193,33 @@ test("every new chapter starts without treaties and bans, and without breaking p
     assert.ok(kept.every(id => state.items.some(item => item.id === id)), "other cards stay");
     assert.deepEqual({ p1: state.players.p1.resources.gold, p2: state.players.p2.resources.gold }, resources);
   }
+});
+
+test("the most campaign points win the campaign, also when somebody else wins the last chapter", () => {
+  const won = (...winners: string[]) => {
+    const state = board(4, "campaign");
+    state.chapter = {
+      current: "new-dawn", leader: null, points: {},
+      history: winners.map((winner, index) => ({ chapter: AVAILABLE_CHAPTERS[index + 1], winner, round: index + 1 }))
+    };
+    for (const winner of winners) state.chapter.points[winner] = (state.chapter.points[winner] ?? 0) + 1;
+    endControl(state);
+    return state.result;
+  };
+  assert.equal(won("p2", "p2", "p2", "p2")!.winner, "p2");
+  assert.match(won("p2", "p2", "p2", "p2")!.reason, /most campaign points/);
+  // 2 against 2, with p1 winning the last chapter.
+  assert.equal(won("p2", "p2", "p3", "p1")!.winner, "p1");
+});
+
+test("a campaign ends when the leader in points cannot be caught any more", () => {
+  const after = (points: number, unusedKins: number) => {
+    const state = board(4, "campaign");
+    state.chapter = { current: "new-dawn", leader: null, history: [], points: { p1: points } };
+    state.chapter.retiredKins = replacementKins(state).slice(unusedKins);
+    endControl(state);
+    return state.result;
+  };
+  assert.equal(after(1, 1), undefined, "2 points, and 2 chapters may still follow");
+  assert.match(after(2, 1)!.reason, /catch up/);
 });

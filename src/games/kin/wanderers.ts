@@ -11,7 +11,7 @@ export interface NomadOption {
 }
 
 const villageTarget = (state: KinState, village: Building, tile: number) =>
-  state.tiles[tile].terrain === "snow" && slotFree(state, tile)
+  state.tiles[tile].terrain === "snow" && slotFree(state, tile) && !state.armies.some(army => army.tile === tile && army.owner !== village.owner)
   && !state.buildings.some(other => other.kind === "tile" && other.tile >= 0 && other.id !== village.id && tileDistance(other.tile, tile) < 3);
 
 export function nomadOptions(state: KinState, player: string): NomadOption[] {

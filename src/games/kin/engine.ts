@@ -31,8 +31,8 @@ import {
 } from "./world";
 import { GAME_MODES, MAX_PLAYERS, MIN_PLAYERS, STATE_VERSION, type Action, type GameMode, type KinState } from "./types";
 
-// Every change to the game goes through dispatch(): the action is validated, applied to the plain-data state and appended to the log.
-// Replaying the logged actions on a fresh state with the same seed always reproduces the same state.
+// Every change to the game goes through dispatch(): the action is validated, and applied to the plain-data state.
+// Replaying the same actions on a fresh state with the same seed always reproduces the same state.
 interface ActionHandler {
   // Returns an error message, or null when the action is legal.
   validate(state: KinState, action: Action): string | null;
@@ -56,7 +56,7 @@ export function createState(seed: number = randomSeed()): KinState {
     tiles: [],
     world: null,
     play: null,
-    log: [],
+    eventCount: 0,
     history: [],
     recorded: false
   };
@@ -332,17 +332,20 @@ const HANDLERS: Record<string, ActionHandler> = {
     validate(state, action) {
       if (!state.play) return "The game is not being played yet.";
       if (!state.order.includes(action.actor.id)) return "Only players can force pass.";
+      if (action.enabled === false) return null;
       return state.play.turn === action.actor.id ? "Use Pass on your own turn." : null;
     },
     apply(state, action) {
       const players = state.play!.forcePass ??= [];
-      if (!players.includes(action.actor.id)) players.push(action.actor.id);
+      if (action.enabled === false) state.play!.forcePass = players.filter(id => id !== action.actor.id);
+      else if (!players.includes(action.actor.id)) players.push(action.actor.id);
     }
   },
   pass: {
     validate(state, action) {
       if (!state.play) return "The game is not being played yet.";
       if (state.play.turn !== action.actor.id) return "It is not your turn.";
+      if (isLatePass(state, action)) return "The turn has changed.";
       if (state.play.barter) return "Wait for the answer to your barter offer.";
       if (state.play.battle) return "Wait for the defender of your battle.";
       if (state.play.council) return "Vote in the council first.";
@@ -421,7 +424,7 @@ const HANDLERS: Record<string, ActionHandler> = {
       if (!move) return "You are not moving an army.";
       if (move.player !== action.actor.id) return "It is not your turn.";
       const army = state.armies.find(candidate => candidate.id === move.army)!;
-      return mayStopOn(state, move.player, army.tile) ? null : "You may pass buildings of a player who gave you access, but not end a Move on them.";
+      return !move.moved || mayStopOn(state, move.player, army.tile, army.id) ? null : "A Move cannot end on a tile with another army of yours, or on a building of a player who gave you access.";
     },
     apply: state => stopMove(state)
   },
@@ -512,8 +515,12 @@ const HANDLERS: Record<string, ActionHandler> = {
   }
 };
 
+// The browser says in which phase Pass was pressed: a second click that arrives late must not pass in the next phase.
+export const isLatePass = (state: KinState, action: Record<string, unknown>) =>
+  action.type === "pass" && action.phase !== undefined && (action.round !== state.round || action.phase !== state.play?.phase);
+
 export function dispatch(state: KinState, action: Action): string | null {
-  const handler = HANDLERS[action.type];
+  const handler = Object.hasOwn(HANDLERS, action.type) ? HANDLERS[action.type] : undefined;
   if (!handler) return "Unknown action.";
   if (state.result && action.type !== "abort") return "The game is over.";
   if (state.chapter?.pending && !["chooseChapter", "abort"].includes(action.type)) return "The chapter winner must choose the next chapter.";
@@ -521,12 +528,12 @@ export function dispatch(state: KinState, action: Action): string | null {
   if (state.empire?.placing && !["placeNeutralVillage", "abort"].includes(action.type)) return "Finish placing the neutral villages first.";
   const pending = state.play?.schemer ? "schemerRespond" : state.play?.donation ? "donate" : state.play?.oppose ? "opposeRespond" : null;
   if (pending && ![pending, "forcePass", "abort"].includes(action.type)) return "Finish the Commonwealth decision first.";
-  if (state.play?.reactions?.length && action.type !== "reactionRespond" && action.type !== "forcePass") return "A reaction is waiting for an answer.";
+  if (state.play?.reactions?.length && !["reactionRespond", "forcePass", "abort"].includes(action.type)) return "A reaction is waiting for an answer.";
   const error = handler.validate(state, action);
   if (error) return error;
   if (action.type === "selectionStep") {
     handler.apply(state, action);
-    state.log.push({ seq: state.log.length + 1, action });
+    state.eventCount += 1;
     return null;
   }
   if (state.play && action.type !== "forcePass") delete state.play.selectionStep;
@@ -546,7 +553,7 @@ export function dispatch(state: KinState, action: Action): string | null {
     pass(state);
   }
   record();
-  state.log.push({ seq: state.log.length + 1, action });
+  state.eventCount += 1;
   return null;
 }
 
@@ -566,6 +573,6 @@ export function serialize(state: KinState): string {
 export function deserialize(json: string): KinState {
   const parsed = JSON.parse(json) as Partial<KinState>;
   if (!parsed || typeof parsed !== "object" || parsed.version !== STATE_VERSION) throw new Error("Unsupported save version.");
-  if (!parsed.players || !parsed.seats || !parsed.rng || !parsed.options || !parsed.log) throw new Error("The save file is incomplete.");
+  if (!parsed.players || !parsed.seats || !parsed.rng || !parsed.options) throw new Error("The save file is incomplete.");
   return parsed as KinState;
 }

@@ -22,16 +22,13 @@ import type { Army, KinState, PlayPhase } from "./types";
 // abilities are activated with the `ability` action, and Znort's Cowardly with `flee`. A hostage cannot use its ability.
 
 export const hasChar = (state: KinState, player: string, id: string): boolean => {
-  const birchawe = state.cards.birchawe;
-  if (id === "birchawe" && state.borrowed?.birchawe) return false;
-  if (state.borrowed?.birchawe === id) return !!birchawe && birchawe.owner === player && !birchawe.hostageOf;
-  const card = state.cards[id];
-  return !!card && card.owner === player && !card.hostageOf;
+  return characterAbilityHolder(state, player, id) !== null;
 };
 
 export const characterAbilitySource = (state: KinState, player: string, source: { kind: string; id: string }, id: string): boolean =>
   source.kind === "character" && hasChar(state, player, id) && (source.id === id || state.borrowed?.[source.id] === id);
 
+// The card in a player's court that has this ability. An ability Birchawe borrowed also stays with its own character.
 export const characterAbilityHolder = (state: KinState, player: string, id: string): string | null => {
   if (state.borrowed?.birchawe === id && state.cards.birchawe?.owner === player && !state.cards.birchawe.hostageOf) return "birchawe";
   if (id === "birchawe" && state.borrowed?.birchawe) return null;
@@ -58,7 +55,6 @@ const gain = (state: KinState, player: string, resource: string, count = 1) => {
 // Ostraria: power of the Access Treaties in your court (max 5). Horus: your gold (max 5), only as an attacking general.
 export function characterPower(state: KinState, player: string, id: string, base: number): number {
   const ability = abilityOf(state, id);
-  if (id !== "birchawe" && state.borrowed?.birchawe === id) return base;
   if (ability === "ostraria") return state.charPower?.[ability] ?? base;
   if (ability === "horus") return Math.min(5, amount(state, player, "gold"));
   // Trotskyr, The Great Fortifier: the number of Forts you own, to a maximum of 5.
@@ -483,7 +479,7 @@ function grogRoll(state: KinState, player: string, action: Record<string, unknow
 export function fleeTiles(state: KinState, defender: string): number[] {
   const battle = state.play?.battle;
   const holder = characterAbilityHolder(state, defender, "znort");
-  if (!battle || battle.defender !== defender || battle.round || !holder || state.cards[holder].tapped) return [];
+  if (!battle || battle.defender !== defender || battle.round || state.play?.consent || !holder || state.cards[holder].tapped) return [];
   if (!state.armies.some(army => army.tile === battle.tile && army.owner === defender)) return [];
   return adjacent(state, defender, battle.tile).filter(tile =>
     state.tiles[tile].terrain === "plains" && isUnbuiltTile(state, tile) && !state.armies.some(army => army.tile === tile) && !wallBlocks(state, defender, battle.tile, tile));
@@ -493,6 +489,7 @@ export function validateFlee(state: KinState, player: string, action: Record<str
   const battle = state.play?.battle;
   if (!battle) return "There is no battle to flee from.";
   if (battle.defender !== player) return "The battle is not against you.";
+  if (state.play?.consent) return "You chose your general already: it is too late to flee.";
   return fleeTiles(state, player).includes(action.tile as number) ? null : "Znort needs to be untapped, with an unbuilt plains next to the attacked army.";
 }
 

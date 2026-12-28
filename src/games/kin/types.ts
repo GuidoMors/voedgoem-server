@@ -116,11 +116,6 @@ export interface Tile {
 
 export type Action = { type: string; actor: { id: string; username: string; isHost: boolean } } & Record<string, unknown>;
 
-export interface LogEntry {
-  seq: number;
-  action: Action;
-}
-
 // One sentence of the history players can read (see history.ts).
 export interface HistoryEntry {
   id: number;
@@ -223,7 +218,7 @@ export interface BattleRound {
 // A decision a player has to take (or may decline) in the middle of an action. The reactions are a queue in `play.reactions`: the first
 // one is active and blocks every other action until its owner answers with `reactionRespond` and between `min` and `max` of the option ids.
 export interface ReactionState {
-  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay";
+  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay" | "retaliation";
   owner: string;
   title: string;
   text: string;
@@ -489,7 +484,8 @@ export interface KinState {
   exploration?: ExplorationState;
   empire?: EmpireState;
   result?: GameResult | null;
-  log: LogEntry[];
+  // How many actions were done in this lobby. The actions themselves are not kept: they made long games too large to save.
+  eventCount: number;
   // What happened in this game, for the History tab; empty in the lobby.
   history: HistoryEntry[];
   // Identifies the game in the statistics, also after it was saved and loaded elsewhere. Set when the game starts.

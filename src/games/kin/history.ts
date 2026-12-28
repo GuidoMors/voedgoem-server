@@ -62,7 +62,7 @@ function describe(state: KinState, action: Action): string | Line | null {
     case "placeExplorationRuins": return `placed ruins on ${tileName(action.tile)}.`;
     case "placeNeutralVillage": return `placed a neutral village on ${tileName(action.tile)}.`;
     case "tapRelics": return `tapped ${action.amount} relic${action.amount === 1 ? "" : "s"} for ${action.amount} ${action.resource}.`;
-    case "forcePass": return "passes for the rest of the phase.";
+    case "forcePass": return action.enabled === false ? "stops passing." : "passes for the rest of the phase.";
     case "pass": return "passed.";
     case "activateMove": return `started a Move with ${armyText()}, using ${source()}.`;
     case "build": return `built ${an(buildingName(action.def))} on ${tileName((action.place as { tile?: number } | undefined)?.tile)}, using ${source()}.`;

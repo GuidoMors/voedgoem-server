@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createState, dispatch, tilePlacer } from "./engine";
-import { eligibleCharacters, characterPicker, characterRound } from "./draft";
+import { characterById, eligibleCharacters, characterPicker, characterRound } from "./draft";
+import { kin } from "./index";
 import { addItem } from "./cards";
 import { abilityOptions, characterAbilityHolder, characterPower, hasChar, onTradeGiven, inReinforceReach } from "./neutrals";
 import { harvestOptions, recruitPayment, reinforceOptions } from "./control";
@@ -93,7 +94,7 @@ test("a hostage cannot use its ability", () => {
   assert.notEqual(dispatch(state, act("ability", "p1", { character: "steen" })), null);
 });
 
-test("Birchawe borrows Fjarjarl's Seafarer and suppresses it for its original owner", () => {
+test("Birchawe borrows Fjarjarl's Seafarer, which its original owner keeps", () => {
   const state = playing();
   const army = state.armies.find(candidate => candidate.owner === "p1" && candidate.tile >= 0)!;
   const from = army.tile;
@@ -111,7 +112,8 @@ test("Birchawe borrows Fjarjarl's Seafarer and suppresses it for its original ow
   state.play!.move = { player: "p1", army: army.id, source: { kind: "character", id: "birchawe" }, speed: 1, moved: false };
 
   assert.equal(hasChar(state, "p1", "fjarjarl"), true);
-  assert.equal(hasChar(state, "p2", "fjarjarl"), false);
+  assert.equal(hasChar(state, "p2", "fjarjarl"), true);
+  assert.equal(characterAbilityHolder(state, "p2", "fjarjarl"), "fjarjarl");
   assert.equal(characterAbilityHolder(state, "p1", "fjarjarl"), "birchawe");
   assert.equal(moveTargets(state, state.play!.move!).find(step => step.tile === to)?.cost, 2 / 3);
 });
@@ -346,4 +348,30 @@ test("a tapped Znort cannot flee", () => {
   state.cards.znort.tapped = true;
   for (const tile of neighbors(HOME)) assert.match(dispatch(state, act("flee", "p1", { tile })) ?? "", /untapped/);
   assert.ok(state.play!.battle);
+});
+
+test("after Qumono's Merciful Plea it is too late for Znort to flee", () => {
+  const state = attacked();
+  claim(state, "qumono");
+  state.players.p1.resources.mana = 2;
+  state.players.p2.resources.gold = 2;
+  const power = characterById("qumono")!.power;
+  assert.equal(dispatch(state, act("battleRespond", "p1", { general: "qumono", dice: { strategic: power + 2 }, plea: true })), null);
+  assert.ok(state.play!.consent);
+  const shown = kin.snapshot(state, "p1", new Set(state.order)) as { world: { play: { battle: { flee: { tiles: number[] } } } } };
+  assert.deepEqual(shown.world.play.battle.flee.tiles, []);
+  assert.match(dispatch(state, act("flee", "p1", { tile: neighbors(HOME).find(tile => tile !== NEXT)! })) ?? "", /too late to flee/);
+  assert.equal(dispatch(state, act("consentRespond", "p2", { accept: true })), null);
+  assert.equal(state.players.p1.resources.gold, 2);
+});
+
+test("a player cannot be removed during a game, and the host can always abort", () => {
+  const state = attacked();
+  assert.equal(kin.kick!(state, "p2"), false);
+  assert.ok(state.players.p2);
+  state.play!.reactions = [{ kind: "steal", owner: "p2", title: "", text: "", options: [], min: 0, max: 1 }];
+  assert.match(dispatch(state, act("pass", "p2")) ?? "", /reaction/);
+  assert.equal(dispatch(state, act("abort", "p1")), null);
+  assert.equal(state.phase, "lobby");
+  assert.equal(dispatch(state, act("constructor", "p1")), "Unknown action.");
 });

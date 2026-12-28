@@ -179,6 +179,9 @@ test("Drifting Citadel moves the Ark to an adjacent unbuilt tile of any type", (
   state.play!.phase = "discovery";
   const action = { kind: "item", card: card.id };
   assert.match(String(dispatch(state, act("driftingCitadel", "p1", { ...action, tile: built }))), /unbuilt/);
+  state.armies.push({ id: "enemy", owner: "p2", tile: free, strength: 1 });
+  assert.match(String(dispatch(state, act("driftingCitadel", "p1", { ...action, tile: free }))), /army of another player/);
+  state.armies.pop();
   assert.equal(dispatch(state, act("driftingCitadel", "p1", { ...action, tile: free })), null);
   assert.equal(ark.tile, free);
 });

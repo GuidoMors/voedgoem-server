@@ -77,7 +77,7 @@ export function answerRiverToll(state: KinState, reaction: ReactionState, choice
 // --- River Roamers ---
 
 // Edges of rivers that touch each other (one river flowing into another) form one water system.
-function riverSystems(state: KinState): Map<string, number> {
+export function riverSystems(state: KinState): Map<string, number> {
   const parent = new Map<string, string>();
   const find = (vertex: string): string => {
     let root = vertex;
@@ -100,7 +100,7 @@ function riverSystems(state: KinState): Map<string, number> {
   return result;
 }
 
-const riverSystemsAt = (systems: Map<string, number>, tile: number): number[] =>
+export const riverSystemsAt = (systems: Map<string, number>, tile: number): number[] =>
   [0, 1, 2, 3, 4, 5].flatMap(side => systems.has(sideEdge(tile, side)) ? [systems.get(sideEdge(tile, side))!] : []);
 
 // River Roamers: tiles on the same river as a village (or city) of yours, whether or not an army or building is next to them.
@@ -165,6 +165,8 @@ export function pleaRespond(state: KinState, accept: boolean) {
   const consent = play.consent!;
   const answer = consent.plea!;
   play.consent = null;
+  // In older games the defender could still flee after the plea: that battle is over already.
+  if (!play.battle) return;
   if (!accept) {
     play.battle = null;
     play.passes = 0;

@@ -99,6 +99,9 @@ test("Nomads moves a village to an adjacent free snow tile", () => {
   const source = sourcesFor(state, "p1", "discovery")[0];
   assert.ok(source);
   const move = { village, tile: target, kind: source.kind, card: source.id };
+  state.armies.push({ id: "enemy", owner: "p2", tile: target, strength: 1 });
+  assert.notEqual(dispatch(state, act("nomads", "p1", move)), null, "not onto an army of another player");
+  state.armies.pop();
   assert.equal(dispatch(state, act("nomads", "p1", { ...move, tile: from })) === null, false);
   assert.equal(dispatch(state, act("nomads", "p1", move)), null);
   assert.equal(state.buildings.find(building => building.id === village)!.tile, target);

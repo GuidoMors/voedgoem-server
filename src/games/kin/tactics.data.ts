@@ -66,6 +66,6 @@ export const SUBTERFUGE_CARDS: readonly { id: string; name: string; text: string
   {
     "id": "retaliation",
     "name": "Retaliation",
-    "text": "When someone plays a subterfuge card or tactics card against you Then: play this to the effects happen to them instead of you"
+    "text": "When someone plays a subterfuge card or tactics card against you Then: play this to have the effects happen to them instead of you"
   }
 ];

@@ -123,11 +123,11 @@ test("slice buildings go inside your tile buildings, one per side, with their ow
   placeBuilding(state, "p1", "worksite", { tile: HOME, side: side(HOME, a) });
   assert.match(placementError(state, "p1", "smith", { tile: HOME, side: side(HOME, a) }) ?? "", /already built/);
 
-  // A Barracks is built on plains or snow; a village on forest cannot exist, so the check is about the tile under it.
+  // A Barracks has no conditions of its own.
   assert.equal(placementError(state, "p1", "barracks", { tile: HOME, side: side(HOME, b) }), null);
   state.items = state.items.filter(item => item.def !== "mountain-folk");
   state.tiles[HOME].terrain = "mountain";
-  assert.match(placementError(state, "p1", "barracks", { tile: HOME, side: side(HOME, b) }) ?? "", /plains or snow/);
+  assert.equal(placementError(state, "p1", "barracks", { tile: HOME, side: side(HOME, b) }), null);
   state.tiles[HOME].terrain = "plains";
   assert.equal(placementError(state, "p1", "smith", { tile: HOME, side: side(HOME, b) }), null);
 });

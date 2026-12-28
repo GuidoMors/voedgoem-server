@@ -169,11 +169,24 @@ export function beginChapter(state: KinState) {
   startPlay(state);
 }
 
+// The most campaign points win the campaign. On a tie, the tied player who won a chapter most recently wins.
+function campaignWinner(chapter: NonNullable<KinState["chapter"]>): string {
+  const most = Math.max(...Object.values(chapter.points));
+  return [...chapter.history].reverse().find(entry => chapter.points[entry.winner] === most)?.winner ?? chapter.history[chapter.history.length - 1].winner;
+}
+
+// Whether nobody can draw level with the first player any more. Each chapter after this one needs a Kin that was not used yet, to
+// replace the one that collapses, so those Kin limit how many points a rival can still win.
+function uncatchable(state: KinState, collapsing: boolean): boolean {
+  const points = state.order.map(player => state.chapter!.points[player] ?? 0).sort((a, b) => b - a);
+  return points.length > 1 && points[0] - points[1] > replacementKins(state).length + (collapsing ? 0 : 1);
+}
+
 // Called when the Control phase has ended. A winner ends the game when the game type says so; otherwise play goes on.
 export function checkVictory(state: KinState): boolean {
   if (state.result || state.chapter?.pending) return true;
   const chapter = chapterOf(state);
-  const winner = chapter.current === "exploration" ? explorationWinner(state)
+  let winner = chapter.current === "exploration" ? explorationWinner(state)
     : chapter.current === "empire" ? empireWinner(state)
     : chapter.current === "kingdom" ? kingdomWinner(state) : chapter.current === "commonwealth" ? commonwealthWinner(state) : newDawnWinner(state);
   if (!winner) return false;
@@ -191,10 +204,15 @@ export function checkVictory(state: KinState): boolean {
   else if (chaptersLeft.length === 0) reason = mode === "long" ? "No chapters remain, so the winner of the last chapter wins." : "All chapters have been played.";
   const collapse = mode === "campaign" ? chapter.leader : chapter.leader !== winner ? chapter.leader : null;
   if (mode !== "short" && collapse && replacementKins(state).length === 0) reason = "A Kin collapsed and no unpicked Kin remain.";
+  if (reason === null && mode === "campaign" && uncatchable(state, collapse !== null)) reason = "Nobody can catch up with the campaign points of the leader any more.";
   if (reason === null) {
     chapter.pending = { player: winner, choices: chaptersLeft };
     chapter.collapse = collapse;
     return true;
+  }
+  if (mode === "campaign") {
+    winner = campaignWinner(chapter);
+    reason += " The player with the most campaign points wins.";
   }
   state.result = { winner, reason, mode, chapter: chapter.current, round: state.round, areas: areaLeaders(state), points: { ...chapter.points } };
   state.phase = "results";

@@ -46,7 +46,7 @@ export const recruitOptions = (state: KinState, player: string, free = false): s
   !free && recruitPayment(state, player) === null ? []
     : mine(state, player).filter(a => a.strength < maxArmyStrength(state, player) && canRecruitOn(state, a)).map(a => a.id);
 
-// Yuguan: recruit for 1 influence, without tapping the activation source.
+// Yuguan: recruit for 1 influence instead of the normal cost. A source is still tapped.
 export const canYuguan = (state: KinState, player: string) => hasChar(state, player, "yuguan") && influence(state, player) >= 1;
 
 // For each army that could Reinforce, the armies of the same player it could exchange strength with: adjacent ones, or two tiles
@@ -109,11 +109,7 @@ export function recruit(state: KinState, player: string, action: Record<string, 
   const strengthGain = cardParameter("recruit", "strength-gain", 1);
   if (action.yuguan === true) {
     spendInfluence(state, player, 1);
-    army(state, action.army)!.strength += strengthGain;
-    state.play!.passes = 0;
-    return endTurn(state);
-  }
-  state.players[player].resources[recruitPayment(state, player, chosenPayment(action))!] -= recruitCost(state, player);
+  } else state.players[player].resources[recruitPayment(state, player, chosenPayment(action))!] -= recruitCost(state, player);
   army(state, action.army)!.strength += strengthGain;
   finish(state, source);
 }

@@ -25,13 +25,13 @@ const technologies = (state: KinState, player: string) => state.items.filter(ite
 export function driftTiles(state: KinState, player: string): number[] {
   const ark = arkOf(state, player);
   if (!ark) return [];
-  return neighbors(ark.tile).filter(tile => isUnbuiltTile(state, tile) && !wallBlocks(state, player, ark.tile, tile));
+  return neighbors(ark.tile).filter(tile => isUnbuiltTile(state, tile) && !state.armies.some(army => army.tile === tile && army.owner !== player) && !wallBlocks(state, player, ark.tile, tile));
 }
 
 export function validateDrift(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = activationError(state, player, action, "drifting-citadel");
   if (typeof source === "string") return source;
-  return driftTiles(state, player).includes(action.tile as number) ? null : "Choose an unbuilt tile next to the Ark.";
+  return driftTiles(state, player).includes(action.tile as number) ? null : "Choose an unbuilt tile next to the Ark, without an army of another player.";
 }
 
 export function drift(state: KinState, player: string, action: Record<string, unknown>) {

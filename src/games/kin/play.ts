@@ -1,4 +1,5 @@
 import { cardParameter, hasCard } from "./cards";
+import { riverSystems, riverSystemsAt } from "./streams";
 import { produce, roadBetween, sideBetween, wallBlocks } from "./buildings";
 import { canExpand } from "./expansion";
 import { forbiddenBy } from "./laws";
@@ -14,6 +15,7 @@ import { holdsTreaty, seasonsChangeTreaties } from "./treaties";
 import type { Army, KinState, MoveState, PlayPhase, ReactionState, SourceKind } from "./types";
 import { discardTactic, hasPlayableTactic } from "./tactics";
 import { characterPower, hasAbilityFor, hasChar } from "./neutrals";
+import { relicOutlooks } from "./relics";
 import { influence, spendInfluence } from "./hanshu";
 import { hammersSeasons } from "./hammers";
 import { deepSeasons, thrallInMove } from "./deepones";
@@ -87,10 +89,10 @@ function accessible(state: KinState, player: string, tile: number): boolean {
   return building.def !== "fort" && holdsTreaty(state, player, building.owner!, "access");
 }
 
-// A Move may not end on a building of someone whose Access Treaty you hold.
-const mustNotStop = (state: KinState, player: string, tile: number) => {
+// A Move may not end on a building of someone whose Access Treaty you hold, nor on a tile with another army of yours.
+const mustNotStop = (state: KinState, player: string, tile: number, moving: string) => {
   const building = guestBuilding(state, tile);
-  return !!building && building.owner !== player;
+  return (!!building && building.owner !== player) || state.armies.some(army => army.tile === tile && army.id !== moving);
 };
 
 // Fjarjarl, Seafarer: Moves made with him count ocean tiles at ⅓ for embarked armies.
@@ -139,14 +141,14 @@ function rawSteps(state: KinState, player: string, from: number, speed: number, 
 }
 
 // A tile where the Move may not end is only worth entering when the army can carry on to a tile where it may.
-function canEndFrom(state: KinState, player: string, tile: number, speed: number): boolean {
-  if (!mustNotStop(state, player, tile)) return true;
-  return rawSteps(state, player, tile, speed).some(step => canEndFrom(state, player, step.tile, speed - step.cost));
+function canEndFrom(state: KinState, player: string, tile: number, speed: number, moving: string): boolean {
+  if (!mustNotStop(state, player, tile, moving)) return true;
+  return rawSteps(state, player, tile, speed).some(step => canEndFrom(state, player, step.tile, speed - step.cost, moving));
 }
 
 export function legalSteps(state: KinState, army: Army, speed: number, seafarer = false): { tile: number; cost: number }[] {
   if (army.status) return [];
-  return rawSteps(state, army.owner, army.tile, speed, !!army.embarked && state.tiles[army.tile].terrain === "ocean", seafarer).filter(step => canEndFrom(state, army.owner, step.tile, speed - step.cost));
+  return rawSteps(state, army.owner, army.tile, speed, !!army.embarked && state.tiles[army.tile].terrain === "ocean", seafarer).filter(step => canEndFrom(state, army.owner, step.tile, speed - step.cost, army.id));
 }
 
 // Ocean tiles an army on a Harbor of its owner can embark onto.
@@ -154,10 +156,10 @@ export function embarkTiles(state: KinState, army: Army): number[] {
   if (army.tile < 0 || army.embarked || hasCard(state, army.owner, "benthic-walkers")) return [];
   const harbor = state.buildings.some(building => building.def === "harbor" && building.owner === army.owner && building.tile === army.tile);
   if (!harbor || blockedByNeighbour(state, army.owner, army.tile)) return [];
-  return neighbors(army.tile).filter(tile => state.tiles[tile].terrain === "ocean" && accessible(state, army.owner, tile));
+  return neighbors(army.tile).filter(tile => state.tiles[tile].terrain === "ocean" && accessible(state, army.owner, tile) && !state.armies.some(other => other.tile === tile));
 }
 
-export const mayStopOn = (state: KinState, player: string, tile: number) => !mustNotStop(state, player, tile);
+export const mayStopOn = (state: KinState, player: string, tile: number, moving: string) => !mustNotStop(state, player, tile, moving);
 
 export const armiesOf = (state: KinState, player: string) => state.armies.filter(army => army.owner === player && army.tile >= 0);
 
@@ -170,7 +172,9 @@ export function movableArmies(state: KinState, player: string): Army[] {
 function canActivate(state: KinState, player: string): boolean {
   const phase = state.play!.phase;
   // Move, Research, Publicize, Barter and Dissolve are implemented; only Discovery needs a check and it is never skipped.
-  if (phase === "expansion") return canExpand(state, player) || hasPlayableTactic(state, player) || hasAbilityFor(state, player, "expansion");
+  // Relics can be tapped at any moment of your turn, and what they give can be enough to build or deploy.
+  if (phase === "expansion") return canExpand(state, player) || hasPlayableTactic(state, player) || hasAbilityFor(state, player, "expansion")
+    || relicOutlooks(state, player).some(outlook => canExpand(outlook, player));
   if (phase === "control") return canControl(state, player);
   return phase === "discovery" && movableArmies(state, player).length > 0;
 }
@@ -335,22 +339,22 @@ export function moveTargets(state: KinState, move: MoveState) {
   return legalSteps(state, army, move.speed, isSeafarer(state, move.player));
 }
 
-function riverTollReaction(state: KinState, mover: string, from: number, to: number): ReactionState | null {
+// Velzero: crossing a river demands a toll when that river also touches a village of theirs within 3 tiles of the crossing.
+function riverTollReactions(state: KinState, mover: string, from: number, to: number): ReactionState[] {
   const side = sideBetween(from, to);
-  if (side === null || !state.world?.rivers || !(sideEdge(from, side) in state.world.rivers)) return null;
-  for (const demander of state.order) {
-    if (demander === mover || !hasChar(state, demander, "velzero")) continue;
-    const village = state.buildings.some(building => building.def === "village" && building.owner === demander && building.tile >= 0
-      && Math.min(tileDistance(building.tile, from), tileDistance(building.tile, to)) <= 3 && [0, 1, 2, 3, 4, 5].some(edge => sideEdge(building.tile, edge) === sideEdge(from, side)));
-    if (!village) continue;
-    return {
+  if (side === null || !state.world?.rivers || !(sideEdge(from, side) in state.world.rivers)) return [];
+  const systems = riverSystems(state);
+  const crossed = systems.get(sideEdge(from, side))!;
+  return state.order
+    .filter(demander => demander !== mover && hasChar(state, demander, "velzero") && state.buildings.some(building =>
+      building.def === "village" && building.owner === demander && building.tile >= 0
+      && Math.min(tileDistance(building.tile, from), tileDistance(building.tile, to)) <= 3 && riverSystemsAt(systems, building.tile).includes(crossed)))
+    .map(demander => ({
       kind: "river-toll", owner: demander, title: "River Toll",
       text: "Demand 1 gold from " + state.players[mover].username + " for crossing your river, or let the army pass.",
       options: [{ id: "demand", label: "Demand 1 gold" }], min: 0, max: 1,
       data: { mover, demander }
-    };
-  }
-  return null;
+    }));
 }
 export function validateMoveStep(state: KinState, player: string, tile: unknown, blocks?: unknown): string | null {
   const move = currentMove(state);
@@ -377,8 +381,8 @@ export function moveStep(state: KinState, tile: number, blocks: string[] = []) {
   if (state.tiles[tile].terrain !== "ocean") army.embarked = false;
   move.speed = Math.round((move.speed - step.cost) * 1e6) / 1e6;
   move.moved = true;
-  const toll = riverTollReaction(state, move.player, from, tile);
-  if (toll) (state.play!.reactions ??= []).push(toll);
+  const tolls = riverTollReactions(state, move.player, from, tile);
+  if (tolls.length > 0) (state.play!.reactions ??= []).push(...tolls);
   if (!state.play!.reactions?.length && moveTargets(state, move).length === 0) finishMove(state);
 }
 

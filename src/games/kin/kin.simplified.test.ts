@@ -189,6 +189,8 @@ test("Alchemical Plague and Trojan Trade tap activation cards in a simplified ga
     const target = activations(state, "p2")[0];
     assert.ok(tacticTargets(state, "p1", "alchemical-plague")!.some(choice => choice.id === target.id && /Activation Card \(power \d\) in p2's court/.test(choice.label)));
     send(state, "playTactic", "p1", { card: "alchemical-plague", target: target.id });
+    // Retaliation: its player chooses which card of the other player is tapped instead.
+    if (retaliation) send(state, "reactionRespond", "p2", { choices: [state.play!.reactions![0].options[0].id] });
     assert.equal(target.tapped, !retaliation);
     assert.equal(activations(state, "p1").filter(item => item.tapped).length, retaliation ? 1 : 0);
   };

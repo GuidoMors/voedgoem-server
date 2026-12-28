@@ -242,10 +242,6 @@ export function placementError(state: KinState, player: string, def: string, pla
         if (terrain === "plains" && hasCard(state, player, "rice-fields")) return null;
         return terrain === "farmland" || terrain === "forest" || terrain === "mountain" ? null : "The adjacent tile of a Worksite must be farmland, forest or a mountain.";
       }
-      case "barracks": {
-        const terrain = buildTerrain(state, player, tile);
-        return terrain === "plains" || terrain === "snow" ? null : "A Barracks is built on plains or snow.";
-      }
       case "market":
         // Open Markets (Lumon): no river is needed.
         if (!riverNear(state, tile, side!) && !hasCard(state, player, "open-markets")) return "An adjacent edge of a Market must be a river.";

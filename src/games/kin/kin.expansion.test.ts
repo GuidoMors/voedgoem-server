@@ -8,7 +8,7 @@ import { buildOptions, canExpand, demolishOptions, deployOptions } from "./expan
 import { sourcesFor } from "./play";
 import { createRng, nextInt } from "./rng";
 import { addBuilding, setupChoices } from "./setup";
-import { sideNeighbor, tileIndex } from "./world";
+import { neighbors, sideNeighbor, tileIndex } from "./world";
 import type { Action, KinState } from "./types";
 
 const act = (type: string, id: string, extra: Record<string, unknown> = {}): Action => ({ type, actor: { id, username: id, isHost: id === "p1" }, ...extra });
@@ -138,6 +138,10 @@ test("Deploy costs 2 food and puts a new army on a Barracks until the army limit
   addItem(state, "honorless", "court:p1", "p1");
   assert.deepEqual(deployOptions(state, "p1"), []);
   state.players.p1.resources.food = 5;
+  // Two armies cannot share a tile, so the army has to leave the Barracks first.
+  state.armies[0].tile = HOME;
+  assert.deepEqual(deployOptions(state, "p1"), []);
+  state.armies[0].tile = neighbors(HOME)[0];
   assert.deepEqual(deployOptions(state, "p1"), [barracks.id]);
   assert.match(dispatch(state, act("deploy", "p1", { kind: first.kind, card: first.id, building: "nope" })) ?? "", /Choose one of your buildings/);
   assert.equal(dispatch(state, act("deploy", "p1", { kind: first.kind, card: first.id, building: barracks.id })), null);

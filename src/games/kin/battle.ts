@@ -5,7 +5,7 @@ import { characterById } from "./draft";
 import { adjacent, activationError, armiesOf, endTurn, resumeMove, setTapped, sourcesFor, type Source } from "./play";
 import { rollDie } from "./rng";
 import { breakOnAttack } from "./treaties";
-import { announce, counterattack, dolomorActivate, dolomorReaction, dolomorStrike } from "./tactics";
+import { announce, answerRetaliation, counterattack, dolomorActivate, dolomorReaction, dolomorStrike } from "./tactics";
 import { dominates, iheratPay, iheratReaction, thrallInBattle } from "./deepones";
 import { characterAbilitySource, characterPower, hasChar } from "./neutrals";
 import { influence, spendInfluence } from "./hanshu";
@@ -531,6 +531,7 @@ export function reactionRespond(state: KinState, player: string, action: Record<
     if (!play.reactions!.length) resumeMove(state);
     return;
   }
+  if (reaction.kind === "retaliation") return answerRetaliation(state, reaction, choices[0]);
   const battle = play.battle!;
   const round = battle.round!;
   const { report } = round;

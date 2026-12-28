@@ -7,8 +7,13 @@ import type { Action, KinState } from "./types";
 
 const act = (type: string, id = "p1", extra: Record<string, unknown> = {}): Action =>
   ({ type, actor: { id, username: id, isHost: id === "p1" }, ...extra });
-const send = (state: KinState, type: string, id = "p1", extra: Record<string, unknown> = {}) =>
-  assert.equal(dispatch(state, act(type, id, extra)), null);
+// The actions of each game, to play it again.
+const played = new WeakMap<KinState, Action[]>();
+const send = (state: KinState, type: string, id = "p1", extra: Record<string, unknown> = {}) => {
+  const action = act(type, id, extra);
+  assert.equal(dispatch(state, action), null);
+  played.set(state, [...(played.get(state) ?? []), action]);
+};
 
 function lobby(ids = ["p1", "p2", "p3"]): KinState {
   const state = createState(7);
@@ -117,7 +122,7 @@ test("each chapter is handed out in the last setup step, with its leader visible
     assert.equal(state.items.length, items, "nothing is handed out twice");
     assert.match(dispatch(state, act("beginChapter")) ?? "", /setup step/);
     send(saved, "beginChapter", "p1");
-    assert.equal(serialize(replay(7, state.log.map(entry => entry.action))), serialize(state));
+    assert.equal(serialize(replay(7, played.get(state)!)), serialize(state));
     send(state, "abort");
     assert.equal(state.chapter, undefined);
     assert.deepEqual([state.options.chapter, state.options.leader], [chapter, "p2"]);

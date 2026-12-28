@@ -7,7 +7,7 @@ import { kin } from "./index";
 import { kinBotMove } from "./bots";
 import { legalSteps, sourcesFor } from "./play";
 import { sideBetween } from "./buildings";
-import { neighbors, sideEdge } from "./world";
+import { neighbors, sideEdge, tileIndex } from "./world";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
 import type { Action, KinState } from "./types";
@@ -115,6 +115,46 @@ test("force pass skips every turn in this phase and expires at the next phase", 
   assert.deepEqual(state.play!.forcePass, []);
   assert.equal(dispatch(state, act("pass", "p1")), null);
   assert.equal(state.play!.turn, "p2");
+});
+
+test("force pass can be taken back", () => {
+  const state = playing("hammers");
+  state.order.push("p2");
+  state.players.p2 = { id: "p2", username: "p2", connected: true, resources: {} };
+  state.world!.kinPicks.p2 = "tree";
+  assert.equal(dispatch(state, act("forcePass", "p2")), null);
+  assert.equal(dispatch(state, act("forcePass", "p2", { enabled: false })), null);
+  assert.deepEqual(state.play!.forcePass, []);
+  assert.equal(dispatch(state, act("pass", "p1")), null);
+  assert.equal(state.play!.turn, "p2");
+  assert.equal(state.play!.phase, "discovery");
+});
+
+test("a second click on Pass that arrives in the next phase does not pass there", () => {
+  const state = playing("hammers");
+  state.play!.phase = "discovery";
+  const pass = { type: "pass", round: state.round, phase: "discovery" };
+  const actor = { userId: "p1", username: "p1", isHost: true, isAdmin: false };
+  state.play!.phase = "control";
+  assert.equal(kin.handle(state, actor, pass, { connected: new Map([["p1", "p1"]]) }), "ignore");
+  assert.equal(state.play!.phase, "control");
+  assert.equal(kin.handle(state, actor, { ...pass, phase: "control" }, { connected: new Map([["p1", "p1"]]) }), "save");
+});
+
+test("the Expansion phase waits for a player who can build after tapping a relic", () => {
+  for (const relic of [0, 2]) {
+    const state = playing("hammers");
+    const player = state.players.p1;
+    for (const name of Object.keys(player.resources)) player.resources[name] = 0;
+    player.resources.relic = relic;
+    // One untapped Expansion card, and no characters or armies that can do something without resources.
+    state.armies = [];
+    for (const card of Object.values(state.cards)) card.tapped = true;
+    addItem(state, "activation-expansion", "court:p1", "p1");
+    state.play!.phase = "discovery";
+    assert.equal(dispatch(state, act("pass", "p1")), null);
+    assert.equal(state.play!.phase, relic ? "expansion" : "control");
+  }
 });
 
 test("a human force pass and enabling force pass for every bot advances the phase", () => {
@@ -326,4 +366,45 @@ test("the snapshot shows the round loop and Move options", () => {
   assert.equal(world.play.phase, "discovery");
   assert.ok(world.play.options.sources.length > 0);
   assert.ok(world.play.options.armies.length > 0);
+});
+
+test("an army may pass another army of its player, but not stop there", () => {
+  const state = playing("hammers");
+  const from = tileIndex(6, 6), middle = tileIndex(6, 7);
+  state.tiles.forEach(tile => { tile.terrain = "plains"; });
+  state.world!.rivers = {};
+  state.buildings = [];
+  state.armies = [{ id: "a1", owner: "p1", tile: from, strength: 1 }, { id: "a2", owner: "p1", tile: middle, strength: 1 }];
+  assert.equal(legalSteps(state, state.armies[0], 2).some(step => step.tile === middle), false);
+  assert.equal(legalSteps(state, state.armies[0], 4).some(step => step.tile === middle), true);
+  state.play!.move = { player: "p1", army: "a1", source: { kind: "character", id: "test" }, speed: 4, moved: false };
+  assert.equal(dispatch(state, act("moveStep", "p1", { tile: middle })), null);
+  assert.match(dispatch(state, act("moveStop", "p1")) ?? "", /another army of yours/);
+  assert.equal(dispatch(state, act("moveStep", "p1", { tile: tileIndex(6, 8) })), null);
+  assert.equal(state.play!.move, null);
+});
+
+test("River Toll counts every crossing of the river of the village, within 3 tiles", () => {
+  // The river runs along the east side of a row of tiles; the village lies at its start.
+  const toll = (rowsAway: number, connected = true) => {
+    const state = playing("hammers");
+    state.order.push("p2");
+    state.players.p2 = { id: "p2", username: "p2", connected: true, resources: {} };
+    state.cards.velzero = { id: "velzero", def: "velzero", owner: "p2", zone: "court:p2", tapped: false };
+    state.tiles.forEach(tile => { tile.terrain = "plains"; });
+    const village = tileIndex(2, 6);
+    state.buildings = [{ id: "v", def: "village", owner: "p2", kind: "tile", tile: village }];
+    const from = tileIndex(2 + rowsAway, 6), to = tileIndex(2 + rowsAway, 7);
+    state.world!.rivers = {};
+    for (let row = 2; row <= 2 + rowsAway; row++) for (const side of row % 2 ? [0, 1, 2] : [1])
+      if (connected || row > 2) state.world!.rivers[sideEdge(tileIndex(row, 6), side)] = 0;
+    if (!connected) for (const side of [0, 5]) delete state.world!.rivers[sideEdge(tileIndex(3, 6), side)];
+    state.armies = [{ id: "a1", owner: "p1", tile: from, strength: 1 }];
+    state.play!.move = { player: "p1", army: "a1", source: { kind: "character", id: "test" }, speed: 12, moved: false };
+    assert.equal(dispatch(state, act("moveStep", "p1", { tile: to })), null);
+    return state.play!.reactions?.[0]?.kind;
+  };
+  assert.equal(toll(2), "river-toll");
+  assert.equal(toll(4), undefined, "too far away");
+  assert.equal(toll(2, false), undefined, "another river");
 });

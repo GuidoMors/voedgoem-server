@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { kinBotMove } from "./bots";
 import { createState, dispatch, tilePlacer } from "./engine";
 import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { addItem } from "./cards";
@@ -286,4 +287,23 @@ test("Counterattack removes 3 strength from the attacking army, and skips the ba
   assert.equal(state.armies.find(army => army.id === "a2")!.strength, 2);
   assert.equal(state.play!.report!.disbanded[0], "a1");
   assert.deepEqual(state.subterfuge.discard, ["counterattack"]);
+});
+
+test("Retaliation lets its player choose between several targets, and the turn ends after that", () => {
+  const state = tactics(["blackmail"]);
+  state.armies = [{ id: "a1", owner: "p2", tile: 40, strength: 2 }, { id: "a2", owner: "p1", tile: 41, strength: 1 }, { id: "a3", owner: "p1", tile: 42, strength: 1 }] as KinState["armies"];
+  state.subterfuge = { deck: [], discard: [], hands: { p2: ["retaliation"] } };
+  assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
+  const reaction = state.play!.reactions![0];
+  assert.equal(reaction.owner, "p2");
+  assert.deepEqual(reaction.options.map(option => option.id), ["a2", "a3"]);
+  assert.equal(state.armies.length, 3);
+  assert.equal(state.play!.turn, "p1");
+  assert.deepEqual(kinBotMove(state, "p2")?.type, "reactionRespond");
+  assert.match(dispatch(state, act("reactionRespond", "p1", { choices: ["a2"] })) ?? "", /not yours/);
+  assert.match(dispatch(state, act("reactionRespond", "p2", { choices: ["a1"] })) ?? "", /valid/);
+  assert.equal(dispatch(state, act("reactionRespond", "p2", { choices: ["a3"] })), null);
+  assert.deepEqual(state.armies.map(army => army.id), ["a1", "a2"]);
+  assert.equal(state.play!.reactions!.length, 0);
+  assert.equal(state.play!.turn, "p2");
 });

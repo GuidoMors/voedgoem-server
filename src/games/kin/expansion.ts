@@ -89,7 +89,8 @@ const canPayDeploy = (state: KinState, player: string) => (state.players[player]
 export const deployOptions = (state: KinState, player: string): string[] =>
   !canPayDeploy(state, player) || state.armies.filter(army => army.owner === player).length >= armyLimit(state, player)
     ? []
-    : state.buildings.filter(building => building.owner === player && building.tile >= 0 && DEPLOY_ON.includes(building.def)).map(building => building.id);
+    : state.buildings.filter(building => building.owner === player && building.tile >= 0 && DEPLOY_ON.includes(building.def)
+      && !state.armies.some(army => army.tile === building.tile)).map(building => building.id);
 
 // Can any Expansion action be done with the cards the player has untapped? The phase ends for players who cannot.
 export function canExpand(state: KinState, player: string): boolean {
@@ -242,7 +243,7 @@ export function validateDeploy(state: KinState, player: string, action: Record<s
   if (typeof source === "string") return source;
   if (state.armies.filter(army => army.owner === player).length >= armyLimit(state, player)) return "You already have as many armies as your army limit.";
   if (!canPayDeploy(state, player)) return `Deploying costs ${deployCost()} food.`;
-  return deployOptions(state, player).includes(String(action.building)) ? null : "Choose one of your buildings that armies can be deployed on.";
+  return deployOptions(state, player).includes(String(action.building)) ? null : "Choose one of your buildings that armies can be deployed on, without an army on its tile.";
 }
 
 export function deploy(state: KinState, player: string, action: Record<string, unknown>) {

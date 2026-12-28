@@ -108,7 +108,7 @@ test("Woodkin: a village can be built on a forest", () => {
   assert.equal(placementError(state, "p1", "village", { tile: HOME }), null);
   addBuilding(state, { def: "village", owner: "p1", kind: "tile", tile: HOME });
   addItem(state, "barracks", "court:p1", "p1");
-  assert.match(placementError(state, "p1", "barracks", { tile: HOME, side: 0 }) ?? "", /plains or snow/);
+  assert.equal(placementError(state, "p1", "barracks", { tile: HOME, side: 0 }), null);
 });
 
 // A chain of tiles from the Great Tree to a forest 3 tiles away.
@@ -237,7 +237,8 @@ test("Birchawe borrows the ability of a character in another court until the end
   assert.match(String(dispatch(state, act("ability", "p1", { character: "birchawe", target: "birchawe" }))), /another player/);
   assert.equal(dispatch(state, act("ability", "p1", { character: "birchawe", target: "daegobark" })), null);
   assert.equal(hasChar(state, "p1", "daegobark"), true);
-  assert.equal(hasChar(state, "p2", "daegobark"), false);
+  assert.equal(hasChar(state, "p2", "daegobark"), true, "its own player keeps the ability");
+  assert.equal(hasChar(state, "p1", "birchawe"), false);
   assert.equal(state.players.p1.resources.mana, 2);
   assert.equal(state.cards.birchawe.tapped, true);
   // A borrowed tap ability is used through Birchawe, once he is untapped.

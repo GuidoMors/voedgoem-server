@@ -77,7 +77,7 @@ test("Influential: voters of the enacted law gain influence; Yamanano adds 3 vot
   assert.equal(state.players.p2.resources.influence ?? 0, 0);
 });
 
-test("Yuguan recruits for 1 influence without tapping the source", () => {
+test("Yuguan recruits for 1 influence and still taps the source", () => {
   const state = playing();
   state.play!.phase = "control";
   own(state, "yuguan");
@@ -91,7 +91,7 @@ test("Yuguan recruits for 1 influence without tapping the source", () => {
   assert.equal(result, null);
   assert.equal(army.strength, 2);
   assert.equal(state.players.p1.resources.influence, 0);
-  assert.equal(source.tapped, false);
+  assert.equal(source.tapped, true);
 });
 
 test("Beiliu converts a hostage for 4 influence", () => {
