@@ -71,12 +71,13 @@ test("the cultists win when the last explorer leaves", () => {
 });
 
 // Two equally short routes: the monster sits diagonally from the ladder on a ring of tunnels.
-function forkedMonster() {
+function forkedMonster(before?: (state: DworfState) => void) {
   const game = arranged();
   const { state } = game;
   state.tunnels = { [LADDER + 1]: "SW", [LADDER + COLS]: "NE", [LADDER + COLS + 1]: "NW" };
   state.monsters = [LADDER + COLS + 1];
   state.monsterTypes = ["ogre"];
+  before?.(state);
   game.act("p0", { type: "pass", index: 0 });
   assert.equal(state.step, "monster");
   return game;
@@ -102,6 +103,28 @@ test("leaving while choosing a monster route lets the monster move on", () => {
   dworf.kick!(state, "p0");
   assert.equal(state.step, "turn");
   assert.notEqual(state.monsters[0], LADDER + COLS + 1);
+  assert.equal(state.players[state.turn].id, "p1");
+});
+
+test("a dwarf devoured in their own turn still chooses the route of the next monster, and then the turn passes on", () => {
+  const { state, act } = forkedMonster(game => {
+    // This monster moves first, onto p0.
+    game.tunnels[LADDER - 1] = "EW";
+    game.tunnels[LADDER - 2] = "EW";
+    game.monsters.unshift(LADDER - 2);
+    game.monsterTypes.unshift("ogre");
+    game.players[0].cell = LADDER - 1;
+  });
+  const [player] = state.players;
+  assert.equal(player.dead, true);
+  assert.equal(state.step, "monster");
+  assert.equal(state.players[state.turn], player);
+  const { monsterOptions } = dworf.snapshot(state, "p0", new Set()) as { monsterOptions: number[] };
+  assert.equal(monsterOptions.length, 2);
+  assert.equal(act("p1", { type: "monster", cell: monsterOptions[0] }), "ignore");
+  assert.equal(act("p0", { type: "monster", cell: monsterOptions[0] }), "save");
+  assert.equal(state.monsters[1], monsterOptions[0]);
+  assert.equal(state.step, "turn");
   assert.equal(state.players[state.turn].id, "p1");
 });
 
@@ -168,7 +191,8 @@ test("bots finish whole games at every player count, also when dwarves leave", (
           continue;
         }
         const player = state.players[state.turn];
-        assert.ok(player && !player.dead, "the turn belongs to a living dwarf");
+        // A dwarf who was devoured in their own turn still chooses the routes of the monsters after that one.
+        assert.ok(player && (!player.dead || state.step === "monster"), "the turn belongs to a living dwarf");
         const move = dworf.botMove!(state, player.id);
         assert.ok(move);
         assert.equal(act(player.id, move), "save", JSON.stringify(move));

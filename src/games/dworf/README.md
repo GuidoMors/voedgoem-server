@@ -12,6 +12,7 @@ Server game rules, state and validation notes. Consult the implementation and te
 - A player who leaves or is kicked mid-game is removed: their tunnels are shuffled into the draw pile, their abilities go to The Shop, and their turn is skipped (monsters still move). Cultists win when no living explorer is left.
 - The host's force pass works in every step: it discards a random tunnel, skips a gift, or picks a random tied monster route.
 - Eliminated players cannot be targeted. Dwarves on a destroyed tunnel flee to a monster-free tile when there is one; otherwise an explorer is devoured.
+- A dwarf who is devoured in their own turn still chooses between tied routes for the monsters that move after that; then the turn passes on.
 - Opening a lair is meant to be deadly for explorers, and surviving a monster is meant to expose a cultist.
 - `events` holds the last 8 public events (goal opened, monster moved) with the board from just before each, so clients can animate a finished turn. Never put hidden information in it.
 - Autopiloted test bots (`botMove`) only use what their own dwarf knows.
