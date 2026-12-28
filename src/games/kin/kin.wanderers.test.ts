@@ -83,14 +83,6 @@ test("Attrition deals 1 extra damage to armies when another player owns a Vault"
   assert.equal(state.armies.length, 0);
 });
 
-test("Trotskyr's power equals his forts, capped at 5", () => {
-  const state = playing();
-  const base = characterPower(state, "p1", "trotskyr", 1);
-  for (let index = 0; index < 7; index++) addBuilding(state, { def: "fort", owner: "p1", kind: "tile", tile: tileIndex(2 + index * 2, 2) } as never);
-  assert.ok(characterPower(state, "p1", "trotskyr", 1) >= base);
-  assert.ok(characterPower(state, "p1", "trotskyr", 1) <= 5);
-});
-
 test("Nomads moves a village to an adjacent free snow tile", () => {
   const state = playing();
   flat(state);

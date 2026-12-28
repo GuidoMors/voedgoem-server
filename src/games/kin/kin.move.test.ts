@@ -42,6 +42,23 @@ function playing(kinId: string, testing = false): KinState {
   return state;
 }
 
+test("a selection step that arrives late changes nothing and shows no error, but a late action does", () => {
+  const state = playing("hammers");
+  const handle = (userId: string, message: Record<string, unknown>) => kin.handle(state, { userId, username: userId, isHost: true } as never, message as never);
+  const step = { type: "selectionStep", step: "default", round: state.round, phase: state.play!.phase };
+  assert.equal(handle("p1", step), "save");
+  const stored = serialize(state);
+  // The phase has moved on, somebody else is on turn, or a decision is open.
+  assert.equal(handle("p1", { ...step, phase: "control" }), "ignore");
+  assert.equal(handle("p1", { ...step, round: state.round + 1 }), "ignore");
+  assert.equal(handle("p2", step), "ignore");
+  state.play!.reactions = [{} as never];
+  assert.equal(handle("p1", step), "ignore");
+  delete state.play!.reactions;
+  assert.equal(serialize(state), stored);
+  assert.ok((handle("p2", { type: "pass" }) as { error?: string }).error);
+});
+
 test("selection steps are public, validated, persisted and cleared by gameplay", () => {
   const state = playing("hammers");
   const round = state.round;

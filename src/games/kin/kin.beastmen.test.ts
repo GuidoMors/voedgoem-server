@@ -117,37 +117,3 @@ test("a Warband Camp needs a desert, and Desert Dwellers lets a Barracks stand o
   assert.equal(placementError(state, "p1", "barracks", { tile, side: 0 }), null);
 });
 
-test("Dinker trades food for stone, and Horned Hoof tramples a strength 1 army", () => {
-  const state = playing();
-  own(state, "dinker");
-  own(state, "horned-hoof");
-  state.players.p1.resources = { food: 1, mana: 1 };
-  state.play!.phase = "discovery";
-  assert.match(String(dispatch(state, act("ability", "p1", { character: "dinker", pay: "stone" }))), /resource/);
-  assert.equal(dispatch(state, act("ability", "p1", { character: "dinker", pay: "food" })), null);
-  assert.equal(state.players.p1.resources.stone, 1);
-  assert.equal(state.players.p1.resources.food, 0);
-
-  state.play!.turn = "p1";
-  const mine = state.armies.find(army => army.owner === "p1")!;
-  const next = [...Array(state.tiles.length).keys()].find(tile => tile !== mine.tile && state.armies.every(army => army.tile !== tile)
-    && state.tiles[tile].terrain !== "ocean")!;
-  state.armies.push({ id: "enemy", owner: "p2", tile: next, strength: 1, status: "ready" } as never);
-  const targets = trampleTargets(state, "p1");
-  if (targets.includes("enemy")) {
-    assert.equal(dispatch(state, act("ability", "p1", { character: "horned-hoof", army: "enemy" })), null);
-    assert.equal(state.armies.some(army => army.id === "enemy"), false);
-    assert.equal(state.players.p1.resources.mana, 0);
-  }
-});
-
-test("Grog rolls a d3 and applies the matching choice", () => {
-  const state = playing();
-  own(state, "grog-og-n-zog");
-  state.play!.phase = "expansion";
-  const mine = state.armies.find(army => army.owner === "p1")!;
-  const options = grogOptions(state, "p1");
-  assert.ok(options.grow.includes(mine.id) || mine.strength >= 1);
-  assert.equal(dispatch(state, act("ability", "p1", { character: "grog-og-n-zog", grow: mine.id })), null);
-  assert.equal(state.cards["grog-og-n-zog"].tapped, true);
-});

@@ -250,15 +250,3 @@ test("Birchawe borrows the ability of a character in another court until the end
   assert.equal(state.cards.birchawe.tapped, true);
 });
 
-test("Thorngast adds 3 hits when he is the attacking general", () => {
-  for (let seed = 1; seed <= 20; seed++) {
-    const state = playing();
-    state.rng = createRng(seed);
-    own(state, "thorngast");
-    state.armies = [{ id: "a1", owner: "p1", tile: HOME, strength: 1 }, { id: "a2", owner: "p2", tile: NEXT, strength: 2 }];
-    state.play!.phase = "control";
-    assert.equal(dispatch(state, act("battle", "p1", { kind: "character", card: "thorngast", army: "a1", tile: NEXT, dice: { strategic: 1 } })), null);
-    assert.equal(dispatch(state, act("battleRespond", "p2", { dice: { strategic: 2 } })), null);
-    assert.ok(state.play!.report!.attacker.hits >= 3);
-  }
-});

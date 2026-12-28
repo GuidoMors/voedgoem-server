@@ -38,7 +38,9 @@ Kin supports automated setup and game actions through `bots.ts`. Its per-bot
 Force pass mode is separate from global Autopilot. Run focused tests with
 `npm test -- --test-name-pattern=Exploration` or select relevant tests under
 `src/games/kin/`; test state migrations and private snapshots as well as action
-validation.
+validation. `kin.saves.test.ts` has a table of broken saves: add a line for every new
+check in `saves.ts`. `scripts/kin-generated.test.mjs` fails when the generated
+`*.data.ts` files differ between the server and the frontend.
 
 ## History, saving and loading
 

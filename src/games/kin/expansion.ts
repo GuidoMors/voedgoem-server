@@ -3,7 +3,7 @@ import { addItem, cardParameter, factionKinOf, hasCard } from "./cards";
 import { gainInfluence, influence, spendInfluence } from "./hanshu";
 import { KINS } from "./kins";
 import { canReclaim } from "./archeology";
-import { ARK_BOARD, armyLimit, arkBoardOf, blueprintInfo, buildPower, canAfford, costError, costOf, footprint, freeBuild, payCost, placeBuilding, placementError, placements, smithDiscount, type Cost, type Placement } from "./buildings";
+import { ARK_BOARD, BASIC_RESOURCES, armyLimit, arkBoardOf, blueprintInfo, buildPower, canAfford, costError, costOf, footprint, freeBuild, payCost, placeBuilding, placementError, placements, smithDiscount, type Cost, type Placement } from "./buildings";
 import { activationError, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import { activeLaws, discardLaw, forbiddenBy } from "./laws";
 import { breakOnAttack } from "./treaties";
@@ -37,6 +37,8 @@ export interface BuildOption {
 export interface DemolishOption {
   building: string;
   power: number;
+  // Salvage: how many basic resources of your choice you gain back, for a building that was paid with any mix of them.
+  salvage?: number;
 }
 
 // The blueprints the player could build, from their court or the building board.
@@ -75,7 +77,10 @@ export function demolishOptions(state: KinState, player: string): DemolishOption
         ? footprint(building).some(tile => armyOnTile(state, player, tile))
         : building.owner === player && armyOnTile(state, player, building.tile)
       : building.tile === ARK_BOARD && building.kind === "slice" && building.owner === player && state.buildings.some(ark => ark.def === "the-ark" && ark.owner === player && ark.tile >= 0 && armyOnTile(state, player, ark.tile))))
-    .map(building => ({ building: building.id, power: demolishPower(state, building) }));
+    .map(building => {
+      const salvage = hasCard(state, player, "salvage") ? blueprintInfo(building.def)?.cost.basic ?? 0 : 0;
+      return { building: building.id, power: demolishPower(state, building), ...(salvage > 0 ? { salvage } : {}) };
+    });
 }
 
 const deployCost = () => cardParameter("deploy", "resource-cost", 2);
@@ -255,6 +260,11 @@ export function validateDemolish(state: KinState, player: string, action: Record
   if (typeof source === "string") return source;
   const option = demolishOptions(state, player).find(candidate => candidate.building === action.building);
   if (!option) return "Choose one of your buildings with an army of yours on it, or a wall next to one of your armies.";
+  if (option.salvage) {
+    const chosen = Object.entries((action.basic ?? {}) as Record<string, number>);
+    if (chosen.some(([resource, amount]) => !BASIC_RESOURCES.includes(resource) || !Number.isInteger(amount) || amount < 0)) return "Choose gold, lumber, stone and food.";
+    if (chosen.reduce((sum, [, amount]) => sum + amount, 0) !== option.salvage) return `Salvage: choose ${option.salvage} basic resources to gain back.`;
+  }
   const paid = payment(state, player, source, action, option.power);
   return typeof paid === "string" ? paid : null;
 }
@@ -271,10 +281,11 @@ export function demolish(state: KinState, player: string, action: Record<string,
   state.buildings = state.buildings.filter(candidate => !gone.has(candidate.id));
   // Taking down another player's wall counts as an attack on them.
   if (building.kind === "edge" && building.owner && building.owner !== player) breakOnAttack(state, player, building.owner);
-  // Salvage (Beastmen): you gain back the resource cost of the demolished building.
+  // Salvage (Beastmen): you gain back the resource cost of the demolished building. Of a cost in basic resources, you choose which.
   if (hasCard(state, player, "salvage")) {
-    const spent = blueprintInfo(building.def)?.cost.resources ?? {};
-    for (const [resource, count] of Object.entries(spent)) state.players[player].resources[resource] = (state.players[player].resources[resource] ?? 0) + count;
+    const cost = blueprintInfo(building.def)?.cost;
+    const chosen = cost?.basic ? (action.basic ?? {}) as Record<string, number> : {};
+    for (const [resource, count] of [...Object.entries(cost?.resources ?? {}), ...Object.entries(chosen)]) state.players[player].resources[resource] = (state.players[player].resources[resource] ?? 0) + count;
   }
   tap(state, cards);
 }

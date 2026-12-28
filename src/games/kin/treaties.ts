@@ -5,7 +5,7 @@ import { promiseActions, promiseIncludes, promisedActionError, promisesBrokenBy,
 import { activationError, endTurn, setTapped } from "./play";
 import { onBarter } from "./tactics";
 import { hasChar, onTradeGiven } from "./neutrals";
-import { diplomatGift } from "./lumon";
+import { canBeHostage, diplomatGift } from "./lumon";
 import { BASIC, TRADEGOOD, tradespeople } from "./streams";
 import type { Action, BarterGoods, BarterOffer, BarterTreaty, BanReason, Building, Item, KinState } from "./types";
 import { neighbors, sideCorners, sideNeighbor, vertexTiles } from "./world";
@@ -133,7 +133,7 @@ export function breakTreaty(state: KinState, breaker: string, item: Item, reason
   removeItem(state, item);
   if (type === "access" || type === "peace" || type === "promise" || type === "vassal") giveBan(state, breaker, type, reason);
   if (type === "vassal" && breaker === giver && lord) {
-    const hostage = Object.values(state.cards).find(card => card.owner === breaker && !card.hostageOf);
+    const hostage = Object.values(state.cards).find(card => card.owner === breaker && canBeHostage(state, card));
     if (hostage) {
       hostage.owner = lord;
       hostage.zone = court(lord);
@@ -381,9 +381,9 @@ export function seasonsChangeTreaties(state: KinState) {
 }
 
 // Lapsed Treaties: Trade Treaties between players that are no longer connected are dissolved, and every arbiter has to judge
-// the Promise Treaties. The event card then taps.
+// the Promise Treaties. The event card then taps. Izz'Ether, Ether Trading: the Trade Treaties of his player stay, held or given.
 export const lapsedTrades = (state: KinState) => state.items.filter(item => item.def === treatyDef("trade") && item.giver && item.owner && !connected(state, item.giver, item.owner)
- );
+  && !hasChar(state, item.giver, "izz-ether") && !hasChar(state, item.owner, "izz-ether"));
 const openPromises = (state: KinState) => state.items.filter(item => item.def === treatyDef("promise") && item.arbiter && !state.play!.verdicts.some(verdict => verdict.treaty === item.id));
 
 export const canLapse = (state: KinState) => lapsedTrades(state).length > 0 || openPromises(state).length > 0;

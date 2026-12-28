@@ -464,3 +464,13 @@ test("autopilot completes royal decisions and Quantum Collapse without invalid p
   assert.equal(kinBotMove(state, "p2"), null);
   assert.equal(kinBotMove(state, "p1", { forcePass: false }), null);
 });
+
+test("Iron Grip and Rebel each end the turn", () => {
+  const state = game();
+  state.laws!.discard = ["stockpiles"];
+  send(state, "ironGrip", "p1", { ...source(state), law: "stockpiles", track: "rebel" });
+  assert.equal(state.play!.turn, "p2");
+  armies(state, { p1: 1, p2: 9 });
+  send(state, "rebel", "p2", source(state, "p2"));
+  assert.equal(state.play!.turn, "p3");
+});

@@ -65,7 +65,7 @@ export function convertTargets(state: KinState, player: string): string[] {
 
 export const prishnaCanPay = (state: KinState, player: string) => BASIC.every(resource => (state.players[player].resources[resource] ?? 0) >= 1);
 
-// Anant, Redemption: with 7 virtue none of your characters can be taken hostage.
+// Anant, Redemption: with 7 virtue none of your characters can be taken hostage, claimed as the Chosen Thrall, or leave you like Bulu.
 export const redeemed = (state: KinState, player: string) => hasChar(state, player, "anant") && virtue(state, player) >= 7;
 
 // Goldenmane, Intimidating Presence: with 5 virtue, armies with less than 3 strength cannot battle you.
@@ -78,5 +78,10 @@ export const huntTiles = (state: KinState, player: string, army: Army): number[]
 export const canHunt = (state: KinState, player: string, general: string | null | undefined) =>
   general === "taahira" && hasChar(state, player, "taahira") && virtue(state, player) >= 2;
 
-// The White Prophet: other players cannot use Lumon as their general.
-export const lumonBarred = (state: KinState, player: string, id: string) => id === "lumon" && !hasCard(state, player, "the-white-prophet");
+// The White Prophet and Otherworldly Presence: nobody can use Lumon or the Ethereal as a general, attacking or defending, or take them hostage.
+const PROPHETS = ["ethereal", "lumon"];
+export const canLead = (id: string) => !PROPHETS.includes(id);
+
+// Whether this character can be taken hostage from its owner now, in a Battle or for a broken Vassal Treaty.
+export const canBeHostage = (state: KinState, card: KinState["cards"][string]) =>
+  !!card.owner && !card.hostageOf && !PROPHETS.includes(card.def) && !redeemed(state, card.owner);

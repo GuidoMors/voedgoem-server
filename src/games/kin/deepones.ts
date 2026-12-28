@@ -1,4 +1,5 @@
 import { characterAbilityHolder, hasChar } from "./neutrals";
+import { redeemed } from "./lumon";
 import { adjacent } from "./play";
 import { announce, subterfugeBoard } from "./tactics";
 import { characterById } from "./draft";
@@ -74,9 +75,12 @@ function claimThrall(state: KinState, deep: string, id: string) {
   announce(state, `${characterById(card.def)?.name ?? id} of ${name(state, from)} was the Chosen Thrall of ${name(state, deep)} and joined their court.`);
 }
 
+// Anant, Redemption: his player's characters cannot be claimed. The Battle or Move goes on, and the choice stays secret and in play.
+const protectedThrall = (state: KinState, id: string) => !!state.cards[id]?.owner && redeemed(state, state.cards[id].owner!);
+
 // A general used in combat against the Deep Ones: true when it was the Chosen Thrall; the Battle is then cancelled.
 export function thrallInBattle(state: KinState, deep: string, general: string): boolean {
-  if (state.thralls?.[deep] !== general || state.cards[general]?.owner === deep) return false;
+  if (state.thralls?.[deep] !== general || state.cards[general]?.owner === deep || protectedThrall(state, general)) return false;
   claimThrall(state, deep, general);
   return true;
 }
@@ -87,6 +91,7 @@ export function thrallInMove(state: KinState, move: MoveState, tile: number): bo
   for (const deep of Object.keys(state.thralls ?? {})) {
     if (deep === move.player || state.thralls![deep] !== move.source.id) continue;
     if (!adjacent(state, deep, tile).some(next => state.armies.some(army => army.tile === next && army.owner === deep))) continue;
+    if (protectedThrall(state, move.source.id)) continue;
     claimThrall(state, deep, move.source.id);
     return true;
   }

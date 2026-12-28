@@ -17,6 +17,7 @@ export interface Placement {
 }
 
 // "2 lumber, 1 stone" is { lumber: 2, stone: 1 }; "2 basic resources" can be any mix of gold, lumber, stone and food.
+// "3 of every basic resource" is 3 of each of them.
 export interface Cost {
   resources: Record<string, number>;
   basic: number;
@@ -28,6 +29,8 @@ const SIDES = [0, 1, 2, 3, 4, 5];
 function parseCost(text: string): Cost {
   const cost: Cost = { resources: {}, basic: 0 };
   text = text.replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, "$1");
+  const every = /(\d+) of every basic resource/.exec(text);
+  if (every) return { resources: Object.fromEntries(BASIC_RESOURCES.map(resource => [resource, Number(every[1])])), basic: 0 };
   for (const [, amount, what] of text.matchAll(/(\d+) (basic resources|\w+)/g)) {
     if (what === "basic resources") cost.basic += Number(amount);
     else cost.resources[what === "relics" ? "relic" : what] = (cost.resources[what === "relics" ? "relic" : what] ?? 0) + Number(amount);

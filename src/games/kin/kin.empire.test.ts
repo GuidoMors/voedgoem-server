@@ -353,3 +353,30 @@ test("aborting during the placement removes the chapter", () => {
   assert.equal(state.empire, undefined);
   assert.equal(state.phase, "lobby");
 });
+
+test("choosing the next chapter clears Empire away", () => {
+  const state = game();
+  state.options.mode = "long";
+  state.buildings.push({ id: "b2", def: "village", kind: "tile", owner: "p1", tile: 30 });
+  state.armies.push({ id: "a2", owner: "p1", tile: 30, strength: 1 });
+  state.buildings[0].owner = "p3";
+  state.players.p1.resources.authority = 9;
+  endControl(state);
+  const pending = state.chapter!.pending!;
+  send(state, "chooseChapter", pending.player, { chapter: "exploration" });
+  assert.equal(state.empire, undefined);
+  assert.equal(state.buildings.some(building => building.def.startsWith("neutral-")), false);
+  assert.equal(state.armies.some(army => army.owner === CITY_STATES), false);
+  assert.ok(state.buildings.some(building => building.id === "b2"));
+  for (const player of Object.values(state.players)) assert.equal("authority" in player.resources, false);
+  for (const def of ["unify", "surpress", "demagogue", "neutral-city"]) assert.equal(state.items.some(item => item.def === def), false);
+});
+
+test("Surpress ends the turn", () => {
+  const state = game();
+  state.buildings.push({ id: "b2", def: "village", kind: "tile", owner: "p1", tile: 20 }, { id: "b3", def: "barracks", kind: "slice", owner: "p1", tile: 20, side: 0 });
+  state.armies.push({ id: "a2", owner: "p1", tile: 20, strength: 1 });
+  state.players.p1.resources.authority = 1;
+  send(state, "surpress", "p1", { ...control(state), army: "a2" });
+  assert.equal(state.play!.turn, "p2");
+});

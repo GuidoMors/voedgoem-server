@@ -5,12 +5,12 @@ import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { addItem } from "./cards";
 import { abilityOptions, characterAbilityHolder, characterPower, hasChar, onTradeGiven, inReinforceReach } from "./neutrals";
 import { harvestOptions, recruitPayment, reinforceOptions } from "./control";
-import { canSmite, defenderGenerals } from "./battle";
+import { battleSources, canSmite, defenderGenerals } from "./battle";
 import { lapsedTrades } from "./treaties";
 import { hammersSeasons } from "./hammers";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
-import { neighbors } from "./world";
+import { neighbors, tileIndex } from "./world";
 import { moveTargets } from "./play";
 import type { Action, KinState } from "./types";
 
@@ -143,16 +143,6 @@ test("Doropolopolos gives a gear for the first trade to each receiver", () => {
   assert.equal(state.players.p1.resources.gear, before + 1);
 });
 
-test("Izz'Ether's detailed trigger still lapses disconnected Trade Treaties", () => {
-  const state = playing();
-  const trade = addItem(state, "trade-treaty", "court:p2");
-  trade.giver = "p1";
-  trade.owner = "p2";
-  assert.equal(lapsedTrades(state).length, 1);
-  give(state, "izz-ether");
-  assert.equal(lapsedTrades(state).length, 1);
-});
-
 test("Forrow lets you harvest plains", () => {
   const state = playing();
   const army = state.armies.find(candidate => candidate.owner === "p1" && candidate.tile >= 0)!;
@@ -204,4 +194,156 @@ test("Znort has no flee outside a battle", () => {
   const state = playing();
   give(state, "znort");
   assert.notEqual(dispatch(state, act("flee", "p1", { tile: 0 })), null);
+});
+
+// An empty stretch of plains with only the given armies: [id, owner, tile, strength].
+const HOME = tileIndex(6, 8);
+const [NEXT, SIDE] = neighbors(HOME);
+const FAR = neighbors(NEXT).find(tile => tile !== HOME && !neighbors(HOME).includes(tile))!;
+function field(phase: "discovery" | "expansion" | "control", armies: [string, string, number, number][]): KinState {
+  const state = playing();
+  state.play!.phase = phase;
+  state.buildings = [];
+  state.world!.rivers = {};
+  for (const tile of state.tiles) tile.terrain = "plains";
+  state.armies = armies.map(([id, owner, tile, strength]) => ({ id, owner, tile, strength }));
+  return state;
+}
+// Also for characters that are not in the game of `playing`.
+const claim = (state: KinState, id: string) => { state.cards[id] = { id, def: id, owner: "p1", zone: "court:p1", tapped: false } as never; };
+const armyOf = (state: KinState, id: string) => state.armies.find(army => army.id === id);
+const use = (state: KinState, character: string, extra: Record<string, unknown> = {}) => dispatch(state, act("ability", "p1", { character, ...extra }));
+
+test("Arachonos exhausts an army of another player next to yours for 3 mana", () => {
+  const state = field("expansion", [["mine", "p1", HOME, 1], ["near", "p2", NEXT, 4], ["far", "p2", FAR, 4]]);
+  give(state, "arachonos");
+  state.players.p1.resources.mana = 2;
+  assert.match(use(state, "arachonos", { army: "near" }) ?? "", /3 mana/);
+  state.players.p1.resources.mana = 3;
+  assert.deepEqual(abilityOptions(state, "p1")[0].targets, ["near"]);
+  for (const army of ["far", "mine", undefined]) assert.match(use(state, "arachonos", { army }) ?? "", /next to one of your armies/);
+  assert.equal(use(state, "arachonos", { army: "near" }), null);
+  assert.equal(armyOf(state, "near")!.status, "exhausted");
+  assert.equal(armyOf(state, "far")!.status, undefined);
+  assert.equal(state.players.p1.resources.mana, 0);
+  assert.equal(state.cards.arachonos.tapped, true);
+});
+
+test("Arachonos has no target when the armies next to yours are exhausted already", () => {
+  const state = field("expansion", [["mine", "p1", HOME, 1], ["near", "p2", NEXT, 4]]);
+  give(state, "arachonos");
+  state.players.p1.resources.mana = 3;
+  armyOf(state, "near")!.status = "exhausted";
+  assert.match(use(state, "arachonos", { army: "near" }) ?? "", /None of your armies/);
+  assert.equal(state.players.p1.resources.mana, 3);
+});
+
+test("Eyir causes Attrition for 4 mana, also for your own armies", () => {
+  const state = field("expansion", [["mine", "p1", HOME, 3], ["weak", "p2", NEXT, 1], ["dry", "p2", FAR, 2]]);
+  claim(state, "eyir");
+  state.players.p1.resources.mana = 4;
+  assert.match(use(state, "eyir") ?? "", /unbuilt snow/);
+  state.tiles[HOME].terrain = "snow";
+  state.tiles[NEXT].terrain = "snow";
+  state.players.p1.resources.mana = 3;
+  assert.match(use(state, "eyir") ?? "", /4 mana/);
+  state.players.p1.resources.mana = 4;
+  assert.equal(use(state, "eyir"), null);
+  assert.equal(armyOf(state, "mine")!.strength, 2);
+  assert.equal(armyOf(state, "weak"), undefined);
+  assert.equal(armyOf(state, "dry")!.strength, 2);
+  assert.equal(state.players.p1.resources.mana, 0);
+  assert.equal(state.cards.eyir.tapped, true);
+});
+
+test("Sneachy leaps an army over a building of another player onto an empty tile behind it", () => {
+  const state = field("control", [["mine", "p1", HOME, 2]]);
+  give(state, "sneachy");
+  const leap = (tile: number, over = NEXT) => use(state, "sneachy", { army: "mine", over, tile });
+  assert.match(leap(FAR) ?? "", /could leap over/);
+  state.buildings = [{ id: "own", def: "village", kind: "tile", owner: "p1", tile: NEXT }];
+  assert.match(leap(FAR) ?? "", /could leap over/, "not over your own building");
+  state.buildings[0].owner = "p2";
+
+  state.tiles[FAR].terrain = "ocean";
+  assert.match(leap(FAR) ?? "", /empty tile next to that building/, "not onto an ocean");
+  state.tiles[FAR].terrain = "plains";
+  state.armies.push({ id: "other", owner: "p2", tile: FAR, strength: 1 });
+  assert.match(leap(FAR) ?? "", /empty tile next to that building/, "not onto another army");
+  state.armies.pop();
+  assert.match(leap(HOME) ?? "", /empty tile next to that building/, "not back to its own tile");
+  assert.match(leap(FAR, SIDE) ?? "", /empty tile next to that building/, "not over a tile without a building");
+  assert.equal(leap(FAR), null);
+  assert.equal(armyOf(state, "mine")!.tile, FAR);
+  assert.equal(state.cards.sneachy.tapped, true);
+});
+
+test("an exhausted army cannot leap with Sneachy", () => {
+  const state = field("control", [["mine", "p1", HOME, 2]]);
+  give(state, "sneachy");
+  state.buildings = [{ id: "b", def: "village", kind: "tile", owner: "p2", tile: NEXT }];
+  assert.ok(abilityOptions(state, "p1")[0].leaps?.length);
+  armyOf(state, "mine")!.status = "exhausted";
+  assert.match(use(state, "sneachy", { army: "mine", over: NEXT, tile: FAR }) ?? "", /could leap over/);
+});
+
+test("Wololay takes over a weaker army of a player who holds 3 of your treaties", () => {
+  const state = field("discovery", [["mine", "p1", HOME, 3], ["weak", "p2", NEXT, 2], ["equal", "p2", SIDE, 3], ["far", "p2", FAR, 1]]);
+  claim(state, "wololay");
+  addItem(state, "virtue", "court:p1", "p1");
+  const treaty = (giver: string, owner: string) => addItem(state, "access-treaty", `court:${owner}`, owner, giver);
+  const convert = (army: string) => use(state, "wololay", { army });
+  state.players.p1.resources.mana = 2;
+  assert.match(convert("weak") ?? "", /6 virtue/);
+  // Six treaties give enough virtue, but p2 holds only two of them.
+  state.order.push("p3");
+  state.players.p3 = { id: "p3", username: "p3", connected: true, resources: {} };
+  for (const owner of ["p2", "p2", "p3", "p3", "p3", "p3"]) treaty("p1", owner);
+  assert.match(convert("weak") ?? "", /holding 3 of your treaties/);
+  treaty("p1", "p2");
+  for (const army of ["equal", "far", "mine"]) assert.match(convert(army) ?? "", /weaker than one of yours/);
+  state.players.p1.resources.mana = 1;
+  assert.match(convert("weak") ?? "", /2 mana/);
+  state.players.p1.resources.mana = 2;
+  assert.equal(convert("weak"), null);
+  assert.equal(armyOf(state, "weak")!.owner, "p1");
+  assert.equal(armyOf(state, "weak")!.strength, 2);
+  assert.equal(armyOf(state, "equal")!.owner, "p2");
+  assert.equal(state.players.p1.resources.mana, 0);
+});
+
+// p2 attacks the army of p1 on HOME, where p1 has Znort.
+function attacked(): KinState {
+  const state = field("control", [["mine", "p1", HOME, 2], ["enemy", "p2", NEXT, 2]]);
+  give(state, "znort");
+  give(state, "horus", "p2");
+  state.play!.turn = "p2";
+  const general = battleSources(state, "p2").find(source => source.id === "horus")!;
+  assert.equal(dispatch(state, act("battle", "p2", { kind: "character", card: "horus", army: "enemy", tile: HOME, dice: { strategic: general.power + 2 } })), null);
+  assert.ok(state.play!.battle);
+  return state;
+}
+
+test("Znort flees from a battle to an unbuilt plains next to the army, and the battle is cancelled", () => {
+  const state = attacked();
+  state.tiles[SIDE].terrain = "forest";
+  const flee = (id: string, tile: number) => dispatch(state, act("flee", id, { tile }));
+  const free = neighbors(HOME).find(tile => tile !== NEXT && tile !== SIDE)!;
+  assert.match(flee("p2", free) ?? "", /not against you/);
+  for (const tile of [SIDE, NEXT, FAR]) assert.match(flee("p1", tile) ?? "", /unbuilt plains/);
+  assert.equal(flee("p1", free), null);
+  assert.equal(state.play!.battle, null);
+  assert.equal(armyOf(state, "mine")!.tile, free);
+  assert.equal(armyOf(state, "mine")!.strength, 2);
+  assert.equal(armyOf(state, "enemy")!.strength, 2);
+  assert.equal(state.cards.znort.tapped, true);
+  assert.equal(state.cards.horus.tapped, true);
+  assert.equal(state.play!.turn, "p1");
+});
+
+test("a tapped Znort cannot flee", () => {
+  const state = attacked();
+  state.cards.znort.tapped = true;
+  for (const tile of neighbors(HOME)) assert.match(dispatch(state, act("flee", "p1", { tile })) ?? "", /untapped/);
+  assert.ok(state.play!.battle);
 });

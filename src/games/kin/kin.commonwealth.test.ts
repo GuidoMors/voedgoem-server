@@ -415,3 +415,74 @@ test("campaign chapter changes collapse only the old leader and resume after rep
   assert.equal(new Set(state.items.map(item => item.id)).size, state.items.length);
   assert.deepEqual(naturalOrder(state), ["p2", "p3", "p1"]);
 });
+
+test("a collapsing Kin leaves nothing behind but ruins, and hostages go home", () => {
+  const state = game();
+  state.options.mode = "campaign";
+  state.chapter!.history = [];
+  state.chapter!.points = {};
+  state.chapter!.current = "new-dawn";
+  cleanupCommonwealth(state);
+  state.items = [];
+  // p2 leads New Dawn; p1 is the old leader.
+  state.players.p2.resources = { mana: 1, relic: 1 };
+  state.players.p1.resources = { stone: 7, relic: 0 };
+  state.players.p1.relicsTapped = 0;
+  state.armies = [{ id: "a1", owner: "p2", tile: 20, strength: 9 }, { id: "a2", owner: "p1", tile: 40, strength: 2 }, { id: "a3", owner: "p1", tile: 41, strength: 1 }];
+  addItem(state, "trade-treaty", "court:p2", "p2");
+  addItem(state, "stockpile-of-p1", "court:p1", "p1");
+  state.buildings = [
+    { id: "b1", def: "village", kind: "tile", tile: 30, owner: "p1" },
+    { id: "b2", def: "market", kind: "slice", tile: 30, side: 0, owner: "p1" },
+    { id: "b3", def: "fort", kind: "center", tile: 33, owner: "p1" },
+    { id: "b4", def: "village", kind: "tile", tile: 60, owner: "p2" }
+  ];
+  state.cards.torke = { id: "torke", def: "torke", owner: "p1", zone: "court:p1", tapped: false };
+  state.cards.hostage = { id: "hostage", def: "hostage", owner: "p1", zone: "court:p1", tapped: true, hostageOf: "p3" };
+  state.tactics = { deck: [], discard: [], hands: { p1: ["blackmail"], p2: ["graphiscope"] }, shuffled: { tactics: true, secret: true }, archeologists: [] };
+  state.predictions = [{ player: "p1", target: "p2", action: "move", character: "x", round: 9 }, { player: "p3", target: "p2", action: "move", character: "x", round: 9 }];
+  state.thralls = { p1: "x", p3: "y" };
+  state.world!.claimed = [...state.order];
+  for (const id of state.order) send(state, "pass", id);
+  assert.equal(state.chapter!.collapse, "p1");
+  send(state, "chooseChapter", "p2", { chapter: "commonwealth" });
+
+  assert.deepEqual(state.armies.map(army => army.id), ["a1"]);
+  assert.deepEqual(state.buildings.map(building => building.id), ["b4"]);
+  assert.deepEqual(state.blocks!.filter(block => block.kind === "ruins").map(block => block.tile), [30]);
+  assert.deepEqual(state.players.p1.resources, {});
+  assert.equal(state.players.p1.relicsTapped, 0);
+  assert.equal(state.items.some(item => item.zone === "court:p1"), false);
+  assert.equal(state.cards.torke.owner, null);
+  assert.equal(state.cards.torke.zone, "discard:character");
+  assert.equal(state.cards.hostage.owner, "p3");
+  assert.equal(state.cards.hostage.hostageOf, undefined);
+  assert.deepEqual(state.tactics.hands, { p2: ["graphiscope"] });
+  assert.deepEqual(state.tactics.discard, ["blackmail"]);
+  assert.deepEqual(state.predictions.map(prediction => prediction.player), ["p3"]);
+  assert.deepEqual(state.thralls, { p3: "y" });
+  assert.equal(state.world!.kinPicks.p1, undefined);
+  assert.equal(state.world!.claimed.includes("p1"), false);
+  // The others keep what they have.
+  assert.equal(state.players.p2.resources.mana, 1);
+  assert.equal(state.world!.kinPicks.p2, "hanshu");
+});
+
+test("a Donation, Overthrow and an Oppose that needs no permission each end the turn", () => {
+  const state = game();
+  donation(state, [0, 0, 0]);
+  assert.equal(state.play!.donation, null);
+  // Nobody has another event to activate, so ending the turn ends the phase.
+  assert.equal(state.play!.phase, "discovery");
+
+  const tap = source(state, "p2");
+  state.players.p2.resources.gold = 99;
+  send(state, "overthrow", "p2", tap);
+  assert.equal(state.items.find(item => item.id === tap.card)!.tapped, true);
+  assert.equal(state.play!.turn, "p3");
+
+  state.buildings.push({ id: "b1", def: "village", kind: "tile", owner: "p3", tile: 20 });
+  send(state, "oppose", "p3", source(state, "p3"));
+  assert.equal(state.play!.oppose ?? null, null);
+  assert.equal(state.play!.turn, "p1");
+});

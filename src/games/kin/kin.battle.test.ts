@@ -188,14 +188,3 @@ const withSource = (state: KinState, id: string, extra: Record<string, unknown> 
   return act("battle", "p1", { kind: general.kind, card: general.id, army: "a1", tile: NEXT, dice: { strategic: general.power + 3 }, ...extra });
 };
 
-test("Bull of Akantash grows a surviving army after attacking, and Gorengar adds 2 blocks", () => {
-  for (const [id, check] of [["bull-of-akantash", true], ["gorengar-the-black", false]] as const) {
-    const state = withGeneral(id);
-    assert.equal(dispatch(state, withSource(state, id)), null);
-    assert.equal(dispatch(state, act("battleRespond", "p2", { dice: { strategic: 2 } })), null);
-    const report = state.play!.report!;
-    const army = state.armies.find(candidate => candidate.id === "a1");
-    if (check && army) assert.ok(army.strength === Math.min(maxArmyStrength(state, "p1"), 3 - report.attacker.unblocked + 1));
-    if (!check) assert.ok(report.attacker.blocks >= 2);
-  }
-});

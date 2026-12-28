@@ -83,6 +83,8 @@ export const kin: GameModule<KinState> = {
     const action: Action = { ...payload, type: message.type, actor: { id: actor.userId, username: actor.username, isHost: actor.isHost } };
     const error = dispatch(state, action);
     if (!error && action.type === "start") state.gameId = crypto.randomUUID();
+    // The browser also shares what you are selecting. When that arrives after the turn has moved on, nobody did anything wrong.
+    if (error && action.type === "selectionStep") return "ignore";
     return error ? { error } : "save";
   },
 
