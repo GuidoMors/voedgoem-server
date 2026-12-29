@@ -629,6 +629,12 @@ export class Lobby extends DurableObject<Env> {
         bots.push({ id: `bot-${number}`, username: `Bot ${number}`, forcePass: true });
       } else if (message.type === "bot:auto") {
         state.autoBots = message.enabled === true;
+        // A Cookaloor bot walks on in its last direction until it is told to stop.
+        if (!state.autoBots && state.game === "cookaloor") {
+          for (const bot of bots) {
+            game.handle(state.data, { userId: bot.id, username: bot.username, isHost: false, isAdmin: false }, { type: "stop" }, { connected: context().connected });
+          }
+        }
       } else if (message.type === "bot:join") {
         if (game.snapshot(state.data, who.userId, new Set(context().connected.keys())).phase !== "lobby") {
           ws.send(JSON.stringify({ type: "error", message: "Bots can only join before the game starts." }));

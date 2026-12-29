@@ -142,7 +142,7 @@ Game-specific behavior has moved to the [game guides](./README.md#game-specific-
 
 - Top navigation: Hub/Game, Statistics, History when supported, Admin for admins; profile link includes avatar; display account gets a QR sign-in card instead.
 - Statistics, History, Admin are modal views so the active game remains open. Only Hub/Game and profile have navigation active styles.
-- Admin test-bot panel is below the game panel.
+- Admin test-bot panel is in the Host controls menu in the top bar.
 - Kick controls are host-only and appear next to seated users. Kicking returns the player to spectator; no rejoin ban.
 - Responsive layout work includes mobile hamburger, narrow Codenames word-fit, Tetris control arrangement, side-scroll tables, and active Dworf turn placement above the map on mobile.
 - Theme fonts: arcade neon uses Press Start 2P and Tilt Neon; Dworf Silkscreen and VT323; Codenames Playfair Display and Libre Baskerville; 31 Seconds Cinzel and Raleway. Verify existing CSS/index before changing fonts.

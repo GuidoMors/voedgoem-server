@@ -10,6 +10,8 @@ interface KitchenLayout {
   grid: string[][];
 }
 
+export const MAX_PLAYERS = 20;
+
 export const DEFAULT_IMPASTA_KITCHEN_ID = "impasta-small-kitchen";
 export const IMPASTA_LAYOUTS: Record<string, KitchenLayout> = Object.fromEntries(
   Object.entries(IMPASTA_LAYOUT).map(([id, layout]) =>
@@ -24,6 +26,29 @@ const tileCodes: Record<string, string> = {
   bud: "bundispenser", med: "meatdispenser", cud: "cucumberdispenser", tod: "tomatodispenser",
   sad: "sausagedispenser", bnb: "banbutton"
 };
+
+// The marked starting places come first; the rest are the nearest free floor tiles, so everybody in a
+// full team starts on a tile of their own. A team only leaves its room through its own gate.
+function withEnoughStarts(grid: string[][], starts: { x: number; y: number; team: number }[]) {
+  return [1, 2].flatMap(team => {
+    const places = starts.filter(start => start.team === team).map(({ x, y }) => ({ x, y, team }));
+    const gate = team === 1 ? "floorred" : "floorblue";
+    const queue = [...places];
+    const seen = new Set(queue.map(({ x, y }) => `${x},${y}`));
+    for (let index = 0; index < queue.length && places.length < MAX_PLAYERS; index++) {
+      for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+        const next = { x: queue[index].x + dx, y: queue[index].y + dy, team };
+        const tile = grid[next.y]?.[next.x];
+        const key = `${next.x},${next.y}`;
+        if ((tile !== "floor1" && tile !== gate) || seen.has(key)) continue;
+        seen.add(key);
+        queue.push(next);
+        if (tile === "floor1" && places.length < MAX_PLAYERS) places.push(next);
+      }
+    }
+    return places;
+  });
+}
 
 export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
   const starts: { x: number; y: number; team: number; order?: number }[] = [];
@@ -81,7 +106,7 @@ export function buildKitchen(layout: KitchenLayout, trayCount?: number) {
   if (trayCount === undefined) starts.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   return {
     id: layout.id, name: layout.name, teamsize: layout.teamsize, minPlayers: layout.minPlayers ?? 1, grid,
-    starts: starts.map(({ x, y, team }) => ({ x, y, team })), preplaced
+    starts: withEnoughStarts(grid, starts), preplaced
   };
 }
 

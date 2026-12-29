@@ -110,8 +110,9 @@ Tile codes:
   kitchens with team gates are reserved for versus.
 - The player's 30/64-tile collision footprint is offset 10 pixels down from its
   base anchor. Movement blocking, interaction targeting, pickup, and slip checks
-  use this aligned vertical geometry so stopping distances match from either side
-  of a counter.
+  use this aligned vertical geometry. Above a counter a chef always stops with 5
+  pixels between the feet and its edge, so only the hands reach over it.
+  Chefs whose starting tile is right above a counter start at that same distance.
 
 ## Ground processing
 
@@ -210,8 +211,8 @@ Tile codes:
 
 ## Impasta mode
 
-- Impasta is a separate host-selectable mode with a 3-chef minimum and 12-chef
-  maximum. The host chooses Hell's Kitchen (default) or Cubicles, and a
+- Impasta is a separate host-selectable mode with a 3-chef minimum. Every mode
+  seats up to 20 chefs. The host chooses Hell's Kitchen (default) or Cubicles, and a
   whole-number duration from 1 to 30 minutes (6 by default). These kitchens
   include a ban button and are unavailable in other modes; Cubicles has no trash.
 - The map scales to exactly one serving-tray location per shared recipe. Each
@@ -221,8 +222,8 @@ Tile codes:
   can also be transferred directly onto an occupied tray using normal stacking
   rules, retaining the carried tool if the tray already has one. Completing the
   last required meal this way also triggers the automatic win.
-- Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8 and 3 for
-  9–12. Everyone sees the same six recipes, one randomly selected at each
+- Roles are securely shuffled: 1 imposter for 3–5 chefs, 2 for 6–8, 3 for
+  9–12 and 4 for 13–20. Everyone sees the same six recipes, one randomly selected at each
   difficulty from 1 to 6, regardless of chef count. Existing rounds retain
   their original orders and tray layouts.
 - The round timer starts after the normal countdown. At the result, the server
@@ -250,7 +251,7 @@ Tile codes:
   only in results; older rounds without this record report an unknown chef.
   The name is retained even if the banning chef leaves, and cleared between
   rounds. Older active rounds with more than seven recipes retain
-  their historical tray positions; old over-capacity lobbies must reduce to 12
+  their historical tray positions; old over-capacity lobbies must reduce to 20
   chefs to start.
 
 Validate with:

@@ -46,7 +46,8 @@ test("editable kitchen codes preserve tiles, starting positions and preplaced it
     ["table1", "table1", "furnace1", "floorred", "floorblue"],
     ["floor1", "floor1", "floor1", "cuttingboard1", "platedispenser1"]
   ]);
-  assert.deepEqual(kitchen.starts, [{ x: 1, y: 1, team: 1 }, { x: 2, y: 1, team: 2 }]);
+  assert.deepEqual(kitchen.starts.filter(({ team }) => team === 2)[0], { x: 2, y: 1, team: 2 });
+  assert.deepEqual(kitchen.starts[0], { x: 1, y: 1, team: 1 });
   assert.deepEqual(kitchen.preplaced, [
     { x: 1, y: 0, ingredients: [], tool: "plate", progress: 0, progressType: "" },
     { x: 2, y: 0, ingredients: [], tool: "pan", progress: 0, progressType: "" }
@@ -274,9 +275,9 @@ test("cooperative kitchen choices exclude every map with team gates", () => {
 });
 
 test("Impasta shares six recipes, one at each difficulty, for every player count", () => {
-  for (let players = 3; players <= 12; players++) {
+  for (let players = 3; players <= 20; players++) {
     const state = impastaGame(players);
-    const expectedImposters = players < 6 ? 1 : players < 9 ? 2 : 3;
+    const expectedImposters = players < 6 ? 1 : players < 9 ? 2 : players < 13 ? 3 : 4;
     assert.equal(Object.values(state.players).filter(player => player.impastaRole === "imposter").length, expectedImposters);
     assert.equal(state.recipes.length, 6);
     const difficulties = state.recipes.map(recipe => recipe.difficulty);
@@ -300,21 +301,44 @@ test("Impasta shares six recipes, one at each difficulty, for every player count
   }
 });
 
-test("Impasta requires three chefs and supports up to twelve", () => {
+test("Impasta requires three chefs and supports up to twenty", () => {
   const state = cookaloor.create();
   cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
   cookaloor.handle(state, cook, { type: "seat" });
   cookaloor.handle(state, { userId: "u2", username: "Chef 2", isHost: false }, { type: "seat" });
   assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "Impasta needs at least 3 chefs." });
-  for (let index = 3; index <= 12; index++) {
+  for (let index = 3; index <= 20; index++) {
     cookaloor.handle(state, { userId: `u${index}`, username: `Chef ${index}`, isHost: false }, { type: "seat" });
   }
-  assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).maxPlayers, 12);
-  assert.deepEqual(cookaloor.handle(state, { userId: "u13", username: "Chef 13", isHost: false }, { type: "seat" }),
+  assert.equal(cookaloor.snapshot(state, cook.userId, new Set()).maxPlayers, 20);
+  assert.deepEqual(cookaloor.handle(state, { userId: "u21", username: "Chef 21", isHost: false }, { type: "seat" }),
     { error: "The player slots are full." });
-  assert.deepEqual(cookaloor.openSpots!(state, "u13"), []);
+  assert.deepEqual(cookaloor.openSpots!(state, "u21"), []);
   state.seats.push("legacy-extra");
-  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "This mode supports at most 12 chefs." });
+  assert.deepEqual(cookaloor.handle(state, cook, { type: "start" }), { error: "The kitchen has room for at most 20 chefs." });
+});
+
+test("Co-op and Versus seat twenty chefs, each on a free tile in their own part of the kitchen", () => {
+  for (const mode of ["cooperative", "versus"]) {
+    const lobby = cookaloor.create();
+    if (mode === "versus") cookaloor.handle(lobby, cook, { type: "setMode", mode });
+    for (let index = 1; index <= 20; index++) {
+      const chef = { userId: `u${index}`, username: `Chef ${index}`, isHost: index === 1 };
+      // The most uneven teams possible: one chef against nineteen.
+      assert.equal(cookaloor.handle(lobby, chef, { type: "seat", team: index === 1 ? 1 : 2 }), "save");
+    }
+    assert.deepEqual(cookaloor.handle(lobby, { userId: "u21", username: "Chef 21", isHost: false }, { type: "seat" }),
+      { error: "The player slots are full." });
+    for (const { id } of cookaloor.snapshot(lobby, cook.userId, new Set()).kitchens) {
+      const state = structuredClone(lobby);
+      cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: id });
+      assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
+      const chefs = Object.values(state.players);
+      const { grid } = cookaloor.snapshot(state, cook.userId, new Set());
+      assert.equal(new Set(chefs.map(({ x, y }) => `${x},${y}`)).size, 20, `${mode} in ${id}`);
+      assert.ok(chefs.every(({ x, y }) => grid[Math.ceil(y)][x] === "floor1"), `${mode} in ${id}`);
+    }
+  }
 });
 
 test("Impasta accepts only host-selected whole minutes from 1 to 30 and uses the selected duration", () => {
@@ -394,7 +418,7 @@ test("the host can select either Impasta kitchen and chefs start on its numbered
     assert.deepEqual(cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: "unknown" }),
       { error: "That kitchen is not available in this mode." });
     assert.equal(cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: id }), "save");
-    for (let index = 0; index < 12; index++) {
+    for (let index = 0; index < 20; index++) {
       cookaloor.handle(state, { userId: `u${index + 1}`, username: `Chef ${index + 1}`, isHost: index === 0 }, { type: "seat" });
     }
     assert.equal(cookaloor.handle(state, cook, { type: "start" }), "save");
@@ -412,8 +436,9 @@ test("the host can select either Impasta kitchen and chefs start on its numbered
       /^ [0-9a-i] $/.test(cell) ? [{ x, y, order: parseInt(cell.trim(), 36) }] : []
     )).sort((a, b) => a.order - b.order);
     assert.ok(starts.length >= 12);
-    assert.deepEqual(state.order.map(playerId => ({ x: state.players[playerId].x, y: state.players[playerId].y })),
-      starts.slice(0, 12).map(({ x, y }) => ({ x, y })));
+    const places = state.order.map(playerId => ({ x: state.players[playerId].x, y: Math.ceil(state.players[playerId].y) }));
+    assert.deepEqual(places.slice(0, starts.length), starts.map(({ x, y }) => ({ x, y })));
+    assert.equal(new Set(places.map(({ x, y }) => `${x},${y}`)).size, 20, "every chef starts on a tile of their own");
     const trays = impastaTrayPositions(state);
     assert.equal(trays.length, state.recipes.length);
     assert.equal(trays.length, 6);
@@ -1493,6 +1518,77 @@ test("Cookaloor vertical collision extends below the rendered anchor", () => {
   cookaloor.handle(state, { userId: "u1", username: "Ada", isHost: true }, { type: "move", direction: "down" });
   for (let i = 0; i < 10; i++) cookaloor.tick(state);
   assert.ok(player.y < 10.1, "the downward collider extends 30px below the anchor");
+});
+
+test("chefs always stop at the same distance above a table and can still use it", () => {
+  const { state, player } = choppingGame();
+  const grid = cookaloor.snapshot(state, cook.userId, new Set()).grid;
+  const table = grid.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y }))).find(({ tile, x, y }) =>
+    tile === "table1" && grid[y][x + 1] === "table1" && [1, 2].every(up => grid[y - up]?.[x] === "floor1" && grid[y - up]?.[x + 1] === "floor1"));
+  assert.ok(table);
+  // The feet reach 1.125 tiles below the chef's position; 5 of the 64 pixels of a tile stay free.
+  const stop = table.y - 1.125 - 5 / 64;
+  const walk = (direction: string, ticks = 20) => {
+    cookaloor.handle(state, cook, { type: "move", direction });
+    tickFor(state, ticks);
+    cookaloor.handle(state, cook, { type: "stop" });
+  };
+  for (let pixels = 0; pixels < 9; pixels++) {
+    Object.assign(player, { x: table.x, y: table.y - 2 - pixels / 64, hands: { ingredients: ["tomato"], tool: null, progress: 0, progressType: "" } });
+    state.items = [];
+    walk("down");
+    assert.equal(player.y, stop);
+    cookaloor.handle(state, cook, { type: "act", direction: "down" });
+    assert.ok(state.items.some(item => item.x === table.x && item.y === table.y), "the table is within reach");
+    cookaloor.handle(state, cook, { type: "act", direction: "down" });
+    assert.deepEqual(player.hands.ingredients, ["tomato"]);
+  }
+  Object.assign(player, { x: table.x, y: table.y - 1.13 });
+  walk("right", 1);
+  assert.equal(player.y, stop, "walking along the table keeps the same distance");
+  Object.assign(player, { x: table.x, y: table.y - 1 });
+  walk("up");
+  assert.ok(player.y < stop, "a chef who starts right above a table can walk away");
+});
+
+test("chefs start at the same distance above a table as where they stop", () => {
+  let above = 0;
+  for (const mode of ["cooperative", "versus", "impasta"]) {
+    for (const { id } of cookaloor.snapshot(cookaloor.create(), cook.userId, new Set()).kitchens) {
+      const state = cookaloor.create();
+      for (let n = 1; n <= 20; n++) cookaloor.handle(state, { ...cook, userId: n === 1 ? cook.userId : `p${n}` }, { type: "seat" });
+      cookaloor.handle(state, cook, { type: "setMode", mode });
+      cookaloor.handle(state, cook, { type: "setKitchen", kitchenId: id });
+      cookaloor.handle(state, cook, { type: "start" });
+      const { grid } = cookaloor.snapshot(state, cook.userId, new Set());
+      for (const player of Object.values(state.players)) {
+        const row = Math.ceil(player.y);
+        if (grid[row + 1][player.x].startsWith("table")) {
+          above++;
+          assert.equal(player.y, row + 1 - 1.125 - 5 / 64, `${mode} ${id}`);
+        }
+      }
+    }
+  }
+  assert.ok(above > 0);
+});
+
+test("only the host can switch another chef's team, in the versus lobby", () => {
+  const state = cookaloor.create();
+  const guest = { userId: "u2", username: "Chef 2", isHost: false };
+  cookaloor.handle(state, cook, { type: "seat" });
+  cookaloor.handle(state, guest, { type: "seat" });
+  assert.equal(cookaloor.handle(state, cook, { type: "setTeam", userId: "u2", team: 2 }), "ignore", "co-op has no teams");
+  cookaloor.handle(state, cook, { type: "setMode", mode: "versus" });
+  assert.equal(state.players.u2.team, 2);
+  assert.equal(cookaloor.handle(state, cook, { type: "setTeam", userId: "u2", team: 1 }), "save");
+  assert.equal(state.players.u2.team, 1);
+  assert.equal(cookaloor.handle(state, guest, { type: "setTeam", userId: cook.userId, team: 2 }), "ignore");
+  assert.equal(state.players[cook.userId].team, 1);
+  assert.equal(cookaloor.handle(state, guest, { type: "setTeam", team: 2 }), "save", "chefs still switch themselves");
+  assert.equal(cookaloor.handle(state, cook, { type: "setTeam", userId: "nobody", team: 2 }), "ignore");
+  cookaloor.handle(state, cook, { type: "start" });
+  assert.equal(cookaloor.handle(state, cook, { type: "setTeam", userId: "u2", team: 1 }), "ignore");
 });
 
 test("Admin or host can abort an active Cookaloor game", () => {

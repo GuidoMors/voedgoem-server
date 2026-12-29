@@ -3,7 +3,7 @@ import { COOKALOOR_INGREDIENTS, COOKALOOR_TILES, COOKALOOR_TOOLS } from "./data.
 import { COOKALOOR_RECIPES } from "./recipes";
 import {
   COOKALOOR_KITCHENS as KITCHENS, createImpastaKitchen, createLegacyImpastaKitchen,
-  DEFAULT_IMPASTA_KITCHEN_ID, IMPASTA_LAYOUTS, impastaTraySlots, LEGACY_IMPASTA_TRAY_SLOTS
+  DEFAULT_IMPASTA_KITCHEN_ID, IMPASTA_LAYOUTS, impastaTraySlots, LEGACY_IMPASTA_TRAY_SLOTS, MAX_PLAYERS
 } from "./kitchens";
 import { applyCombinations, applyTransition } from "./transitions";
 
@@ -111,9 +111,7 @@ interface CookaloorState {
 const SAVE_INTERVAL_SECONDS = 5;
 const CONNECTION_CHECK_TICKS = 7;
 const FIRST_RECIPE_STAGGER_SECONDS = 30;
-const MAX_PLAYERS = 8;
 const MIN_IMPASTA_PLAYERS = 3;
-const MAX_IMPASTA_PLAYERS = 12;
 const MAX_IMPASTA_RECIPES = 7;
 const IMPASTA_RECIPE_COUNT = 6;
 const MAX_USERS = 20;
@@ -124,6 +122,10 @@ const MOVEMENT_UPDATES_PER_SECOND = 28;
 const TILE_SIZE = 64;
 const COLLISION_SIZE = 30 / TILE_SIZE;
 const COLLISION_Y_OFFSET = 10 / TILE_SIZE;
+// Room between the feet and a table below, so only the hands reach over its edge.
+const TABLE_CLEARANCE = 5 / TILE_SIZE;
+// How far the feet reach below a chef's position.
+const FEET = 0.5 + COLLISION_Y_OFFSET + COLLISION_SIZE;
 const PICKUP_DISTANCE = 40 / TILE_SIZE;
 const COUNTER_ITEM_LIFT = Math.floor(TILE_SIZE / 3) / TILE_SIZE;
 const PLATE_RETURN_SECONDS = 10;
@@ -147,8 +149,8 @@ const IMPASTA_KITCHENS: Record<string, ReturnType<typeof createImpastaKitchen>[]
       throw new Error(`Impasta kitchen ${id} needs at least ${MAX_IMPASTA_RECIPES} tray locations.`);
     }
     const starts = IMPASTA_LAYOUTS[id].grid.flat().filter(cell => /^ [0-9a-i] $/.test(cell));
-    if (starts.length !== new Set(starts).size || starts.length < MAX_IMPASTA_PLAYERS) {
-      throw new Error(`Impasta kitchen ${id} needs at least ${MAX_IMPASTA_PLAYERS} distinct starting markers.`);
+    if (starts.length !== new Set(starts).size || createImpastaKitchen(0, id).starts.length < MAX_PLAYERS) {
+      throw new Error(`Impasta kitchen ${id} needs distinct starting markers and room for ${MAX_PLAYERS} chefs.`);
     }
     return [id, Array.from({ length: MAX_IMPASTA_RECIPES + 1 }, (_, trayCount) =>
       createImpastaKitchen(trayCount, id))];
@@ -222,10 +224,6 @@ function playableKitchens(mode: Mode) {
     .map(([id, value]) => ({ id, name: value.name, teamsize: value.teamsize, minPlayers: mode === "versus" ? 2 : value.minPlayers }));
 }
 
-function maxPlayersForMode(mode: Mode) {
-  return mode === "impasta" ? MAX_IMPASTA_PLAYERS : MAX_PLAYERS;
-}
-
 function smallestTeam(state: CookaloorState): 1 | 2 {
   const players = Object.values(state.players);
   return players.filter(player => player.team === 2).length < players.filter(player => player.team === 1).length ? 2 : 1;
@@ -261,6 +259,8 @@ function createPlayer(id: string, username: string, state: CookaloorState, team:
   const fallback = selectedKitchen.starts.find(position => position.team === team) ?? selectedKitchen.starts[0];
   const teamIndex = spawnIndex ?? Object.values(state.players).filter(player => player.team === team).length;
   const position = starts[teamIndex % Math.max(1, starts.length)] ?? fallback ?? { x: 1, y: 1 };
+  // Chefs start at the distance they would also stop at above a table.
+  const aboveTable = isBlockingTile(state, position.x, position.y + 1, team);
   return {
     id,
     username,
@@ -272,7 +272,7 @@ function createPlayer(id: string, username: string, state: CookaloorState, team:
     banUsed: false,
     banMenuOpen: false,
     x: position.x,
-    y: position.y,
+    y: aboveTable ? position.y + 1 - TABLE_CLEARANCE - FEET : position.y,
     direction: "down" as Direction,
     movement: { up: false, down: false, left: false, right: false },
     slip: null,
@@ -511,6 +511,17 @@ function canOccupy(state: CookaloorState, player: CookPlayer, x: number, y: numb
   return true;
 }
 
+// Puts a chef who is too close to a table below, or who was stopped by it within `reach`, at the same
+// distance every time. This only ever moves the chef; it never blocks one who starts right above a table.
+function keepOffTableBelow(state: CookaloorState, player: CookPlayer, reach = 0) {
+  const row = Math.floor(player.y + FEET);
+  const columns = [-1, 1].map(side => Math.floor(player.x + 0.5 + side * COLLISION_SIZE / 2));
+  if (columns.some(column => isBlockingTile(state, column, row, player.team))) return;
+  if (!columns.some(column => isBlockingTile(state, column, row + 1, player.team))) return;
+  const y = row + 1 - TABLE_CLEARANCE - FEET;
+  if (y - player.y <= reach && canOccupy(state, player, player.x, y)) player.y = y;
+}
+
 function itemOverlapsSweep(x1: number, y1: number, x2: number, y2: number, item: GroundItem) {
   const left = Math.min(x1, x2) + 0.5 - COLLISION_SIZE / 2;
   const right = Math.max(x1, x2) + 0.5 + COLLISION_SIZE / 2;
@@ -558,6 +569,7 @@ function movePlayers(state: CookaloorState) {
         const slide = SLIP_SLIDE_DISTANCE / SLIP_SLIDE_TICKS;
         if (canOccupy(state, player, player.x + player.slip.dx * slide, player.y)) player.x += player.slip.dx * slide;
         if (canOccupy(state, player, player.x, player.y + player.slip.dy * slide)) player.y += player.slip.dy * slide;
+        keepOffTableBelow(state, player);
       }
       if (player.x !== previousX || player.y !== previousY) stopManualProcessing(state, player.id);
       checkFloorItems(state, player, previousX, previousY, false);
@@ -581,7 +593,10 @@ function movePlayers(state: CookaloorState) {
     const previousX = player.x;
     const previousY = player.y;
     if (canOccupy(state, player, player.x + dx, player.y)) player.x += dx;
-    if (canOccupy(state, player, player.x, player.y + dy)) player.y += dy;
+    if (canOccupy(state, player, player.x, player.y + dy)) {
+      player.y += dy;
+      keepOffTableBelow(state, player);
+    } else keepOffTableBelow(state, player, Math.max(0, dy));
     if (player.x !== previousX || player.y !== previousY) {
       stopManualProcessing(state, player.id);
       checkFloorItems(state, player, previousX, previousY, true);
@@ -824,7 +839,6 @@ function startGame(state: CookaloorState) {
 
 export const cookaloor: GameModule<CookaloorState> = {
   info: { id: "cookaloor", name: "Cookaloor", description: "A cooperative, versus, and hidden-role kitchen game.", maxPlayers: MAX_PLAYERS, maxUsers: MAX_USERS },
-  getMaxPlayers: state => maxPlayersForMode(state.mode),
   perViewer: true,
   create: () => ({
     phase: "lobby",
@@ -952,7 +966,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     return true;
   },
   openSpots(state, userId) {
-    if (state.phase !== "lobby" || state.players[userId] || state.seats.length >= maxPlayersForMode(state.mode)) return [];
+    if (state.phase !== "lobby" || state.players[userId] || state.seats.length >= MAX_PLAYERS) return [];
     return [{ type: "seat" }];
   },
   botMove(state, botId) {
@@ -1045,7 +1059,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     return {
       phase: state.phase,
       mode: state.mode,
-      maxPlayers: maxPlayersForMode(state.mode),
+      maxPlayers: MAX_PLAYERS,
       kitchenId: state.kitchenId,
       kitchenName: selected.name,
       kitchens: playableKitchens(state.mode),
@@ -1122,7 +1136,7 @@ export const cookaloor: GameModule<CookaloorState> = {
     if (resolveImpastaDeadlines(state)) return "save";
     if (type === "seat") {
       if (state.phase !== "lobby" || state.players[actor.userId]) return "ignore";
-      if (state.seats.length >= maxPlayersForMode(state.mode)) return { error: "The player slots are full." };
+      if (state.seats.length >= MAX_PLAYERS) return { error: "The player slots are full." };
       const team = state.mode === "versus"
         ? (message.team === 1 || message.team === 2 ? message.team : smallestTeam(state))
         : 1;
@@ -1134,7 +1148,10 @@ export const cookaloor: GameModule<CookaloorState> = {
     }
     if (type === "setTeam") {
       if (state.phase !== "lobby" || state.mode !== "versus") return "ignore";
-      const player = state.players[actor.userId];
+      // The host can also move other chefs.
+      const playerId = typeof message.userId === "string" ? message.userId : actor.userId;
+      if (playerId !== actor.userId && !actor.isHost) return "ignore";
+      const player = Object.hasOwn(state.players, playerId) ? state.players[playerId] : undefined;
       if (!player) return "ignore";
       player.team = message.team === 2 ? 2 : 1;
       return "save";
@@ -1143,9 +1160,6 @@ export const cookaloor: GameModule<CookaloorState> = {
       if (state.phase !== "lobby" || !actor.isHost) return "ignore";
       if (message.mode !== "cooperative" && message.mode !== "versus" && message.mode !== "impasta") {
         return { error: "Choose cooperative, versus, or Impasta." };
-      }
-      if (state.seats.length > maxPlayersForMode(message.mode)) {
-        return { error: `This mode supports at most ${maxPlayersForMode(message.mode)} chefs.` };
       }
       if (state.mode === message.mode) return "ignore";
       state.mode = message.mode;
@@ -1183,7 +1197,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       if (state.mode === "cooperative" && state.seats.length < kitchen(state).minPlayers) {
         return { error: `${kitchen(state).name} needs at least ${kitchen(state).minPlayers} chefs.` };
       }
-      if (state.seats.length > maxPlayersForMode(state.mode)) return { error: `This mode supports at most ${maxPlayersForMode(state.mode)} chefs.` };
+      if (state.seats.length > MAX_PLAYERS) return { error: `The kitchen has room for at most ${MAX_PLAYERS} chefs.` };
       startGame(state);
       return "save";
     }
