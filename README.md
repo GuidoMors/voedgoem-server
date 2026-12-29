@@ -33,7 +33,7 @@ The generic Lobby Durable Object owns the admin **Add bot**, **Remove**, **Bots 
 
 Game-specific bot modes are separate from the shared lifecycle; see the relevant game guide.
 
-- `src/accounts.ts`, `src/accounts-entrypoint.ts` – register, login and password reset, also offered to CommonTime over a service binding.
+- `src/accounts.ts`, `src/accounts-entrypoint.ts` – register, login and password reset, also offered to CommonTime and Urchin over a service binding.
 - `src/session-cookie.ts` – the login cookie shared by `voedgoem.app` and its subdomains.
 - `src/auth.ts` – PBKDF2 password hashing, sessions, recovery keys (only hashes are stored).
 - `migrations/` – D1 schema.

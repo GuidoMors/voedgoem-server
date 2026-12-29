@@ -8,6 +8,9 @@ import { sessionCookie } from "./session-cookie";
 interface Client { ip: string; origin: string | null }
 type Result<T> = ({ ok: true } & T) | { ok: false; status: number; error: string; retryAfter: string | null };
 
+/** isAdmin: an admin of Voedgoem is also the admin of Urchin, who decides there who is a GM. */
+const account = (user: { id: string; username: string; isAdmin: boolean }) => ({ id: user.id, username: user.username, isAdmin: user.isAdmin });
+
 // Errors lose their class across a service binding, so expected failures are returned as values.
 async function attempt<T extends object>(run: () => Promise<T>): Promise<Result<T>> {
   try {
@@ -19,7 +22,7 @@ async function attempt<T extends object>(run: () => Promise<T>): Promise<Result<
 }
 
 /**
- * Shared accounts for CommonTime (availability-planner). Reachable only through a service binding
+ * Shared accounts for CommonTime (availability-planner) and Urchin. Reachable only through a service binding
  * from another Worker in the same Cloudflare account, never over public HTTP.
  */
 export class Accounts extends WorkerEntrypoint<Env> {
@@ -28,16 +31,16 @@ export class Accounts extends WorkerEntrypoint<Env> {
       const { token, user } = await loginAccount(this.env, credentials, client.ip);
       if (user.isDisplay) {
         await endSession(this.env, token);
-        throw new HttpError(403, "Display accounts cannot use CommonTime.");
+        throw new HttpError(403, "Display accounts can only be used on Voedgoem.");
       }
-      return { account: { id: user.id, username: user.username }, cookie: sessionCookie(token, client.origin) };
+      return { account: account(user), cookie: sessionCookie(token, client.origin) };
     });
   }
 
   async register(credentials: Credentials, client: Client) {
     return attempt(async () => {
       const { token, user, recoveryKey } = await registerAccount(this.env, credentials, client.ip, true);
-      return { account: { id: user.id, username: user.username }, recoveryKey: recoveryKey!, cookie: sessionCookie(token, client.origin) };
+      return { account: account(user), recoveryKey: recoveryKey!, cookie: sessionCookie(token, client.origin) };
     });
   }
 
@@ -51,7 +54,7 @@ export class Accounts extends WorkerEntrypoint<Env> {
   /** The account a session cookie belongs to, or null. */
   async session(token: string) {
     const user = await findSessionUser(this.env, token);
-    return user && !user.isDisplay ? { id: user.id, username: user.username } : null;
+    return user && !user.isDisplay ? account(user) : null;
   }
 
   async logout(token: string | null, origin: string | null) {
