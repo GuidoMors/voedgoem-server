@@ -1,5 +1,11 @@
 # Repository Handoff
 
+## Session close: accounts for Urchin
+
+- Server `0b31a33`, from `feature/urchin-accounts`. No frontend changes. Deploy it before Urchin.
+- The `Accounts` entrypoint also returns `isAdmin`, and refuses display accounts without naming CommonTime.
+- Validation: 1,002 server tests, 183 frontend tests, the typecheck and both builds. Not tested with Urchin itself, which is not online yet.
+
 ## Session close: Kin playtest fixes
 
 - Server `7420dc6` and frontend `75d0172`, from `feature/kin-fixes`. Deploy the server before the frontend.
