@@ -1,5 +1,11 @@
 # Repository Handoff
 
+## Session close: Host controls, statistics and 20 chefs
+
+- Server `a671063` and frontend `9872501`, from `feature/bots-top-bar`. Deploy the server before the frontend. No migrations.
+- Cookaloor seats 20 chefs in every mode. `setTeam` accepts a `userId` from the host. Chefs stop and start 5 pixels off a table below them.
+- Validation: 1,006 server tests, 183 frontend tests, both typechecks, the frontend build, and each change in a browser at computer and phone sizes. Cookaloor was not tested with 20 real people.
+
 ## Session close: accounts for Urchin
 
 - Server `0b31a33`, from `feature/urchin-accounts`. No frontend changes. Deploy it before Urchin.
