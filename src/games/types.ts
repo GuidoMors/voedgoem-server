@@ -93,6 +93,11 @@ export interface GameModule<S> {
   // Returns the finished game's per-player results once, then marks them as recorded.
   takeResult?(state: S): GameResult | null;
   snapshot(state: S, viewerId: string, connected: Set<string>): Record<string, unknown>;
+  // For games with a lot to work out: the snapshots of this moment for any number of viewers, sharing what is the same for all of them.
+  // Used for one broadcast and then thrown away.
+  views?(state: S, connected: Set<string>): (viewerId: string) => Record<string, unknown>;
+  // Everything a save file needs, for a player who asks for it.
+  save?(state: S): unknown;
   // Large snapshot fields that rarely change and are the same for every viewer. snapshot() must return the same
   // object for as long as the value is unchanged; the lobby then sends it to each connection only once.
   stableFields?: readonly string[];

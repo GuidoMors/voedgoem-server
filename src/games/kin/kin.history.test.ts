@@ -91,15 +91,14 @@ test("secret choices are only in the secret part of the line", () => {
   assert.ok(state.history[from].secret);
 });
 
-test("a save has everything the snapshot lacks; screens and bots get none, and a new game gets its own id", () => {
+test("a save has everything the snapshot lacks and is never part of one, and a new game gets its own id", () => {
   const state = game();
   const rest = saveRest(state) as Record<string, unknown>;
   const sentElsewhere = ["tiles", "eventCount", "history", "buildings", "armies", "items"];
   for (const key of Object.keys(state)) assert.equal(key in rest, !sentElsewhere.includes(key), key);
-  const seen = (viewer: string) => kin.snapshot(state, viewer, new Set(state.order)) as { save?: unknown; history?: unknown };
-  assert.ok(seen("p1").save && seen("a-spectator").save);
-  assert.equal(seen("__display__").save, null);
-  assert.equal("save" in seen("bot-1"), false);
+  for (const viewer of ["p1", "a-spectator", "__display__", "bot-1"]) assert.equal("save" in kin.snapshot(state, viewer, new Set(state.order)), false);
+  assert.deepEqual((kin.save!(state) as { save: unknown }).save, rest);
+  assert.equal(kin.save!(createState(1)), null);
 
   const fresh = createState(1);
   const host = { userId: "p1", username: "One", isHost: true, isAdmin: false };

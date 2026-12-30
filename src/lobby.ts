@@ -336,6 +336,7 @@ export class Lobby extends DurableObject<Env> {
       return new Response(null, { status: 204 });
     }
 
+    if (url.pathname === "/save") return this.saveData(request.headers.get("x-user-id") ?? "");
     if (url.pathname === "/load" && request.method === "POST") return this.loadSave(request);
 
     if (url.pathname === "/close") {
@@ -402,6 +403,14 @@ export class Lobby extends DurableObject<Env> {
   }
 
   // Replaces the game by a save file that someone in the lobby uploaded. The current game stays when anything is wrong with it.
+  // What a save file needs, for everybody in the lobby who plays or watches: the files show the secrets of all players on purpose.
+  private saveData(userId: string): Response {
+    const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    if (!this.state || !this.connectedUserIds().has(userId) || !this.authenticatedSocketsForUser(userId).length) return answer(403, { error: "Join the lobby before you save its game." });
+    const save = this.module().save?.(this.state.data);
+    return save ? answer(200, save) : answer(400, { error: "There is no game to save yet." });
+  }
+
   private async loadSave(request: Request): Promise<Response> {
     const fail = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } });
     const userId = request.headers.get("x-user-id") ?? "";
@@ -972,6 +981,7 @@ export class Lobby extends DurableObject<Env> {
       if (!sent) this.sentFields.set(ws, sent = new Map());
       return JSON.stringify(omitSentFields(snapshot, game.stableFields, sent));
     };
+    const view = game.views?.(state.data, connectedIds) ?? ((viewerId: string) => game.snapshot(state.data, viewerId, connectedIds));
     let cached: string | null = null;
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === exclude || ws.readyState !== WebSocket.READY_STATE_OPEN) continue;
@@ -980,19 +990,19 @@ export class Lobby extends DurableObject<Env> {
       let data: string | null = null;
       if (isDisplaySocket(who)) {
         // Displays get the spectator view and never count as connected players.
-        data = encode(ws, who, { ...shared, ...game.snapshot(state.data, DISPLAY_VIEWER, connectedIds) });
+        data = encode(ws, who, { ...shared, ...view(DISPLAY_VIEWER) });
       } else if (who?.isAdmin && state.bots?.length) {
         // Admins also receive each bot's own view so they can play as them.
         const botViews = botSnapshotsForAdmin(
           !!who.isAdmin,
           state.bots,
-          botId => game.snapshot(state.data, botId, connectedIds)
+          view
         );
-        data = encode(ws, who, { ...shared, ...game.snapshot(state.data, who.userId, connectedIds), botViews });
+        data = encode(ws, who, { ...shared, ...view(who.userId), botViews });
       } else {
         data = cached;
         if (!data) {
-          data = encode(ws, who, { ...shared, ...game.snapshot(state.data, who.userId, connectedIds) });
+          data = encode(ws, who, { ...shared, ...view(who.userId) });
           // Connections can differ in which stable fields they still need.
           if (!game.perViewer && !game.stableFields && !game.logFields) cached = data;
         }

@@ -52,7 +52,16 @@ export interface BlueprintInfo {
 // Faction buildings that follow the rules in their own blueprint, so they can be built.
 export const IMPLEMENTED_FACTION_BUILDINGS = ["grand-observatory", "daimyo-castle", "vault", "divine-sanctum", "warband-camp", "brewery", "guild-hall", "sleeping-city"];
 
+// The rules text is read once per blueprint. The placement checks ask for it thousands of times per update, so do not change what it returns.
+const blueprints = new Map<string, BlueprintInfo | null>();
+
 export function blueprintInfo(def: string): BlueprintInfo | null {
+  let info = blueprints.get(def);
+  if (info === undefined) blueprints.set(def, info = readBlueprint(def));
+  return info;
+}
+
+function readBlueprint(def: string): BlueprintInfo | null {
   const card = cardById(def);
   const data = buildingById(def);
   if (card?.kind !== "blueprint" || !card.stats || !data) return null;

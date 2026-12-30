@@ -46,9 +46,13 @@ async function lobbyWith(attachments: Attachment[], game = "kin") {
     const response = await lobby.fetch(new Request("https://lobby/load", { method: "POST", headers: { "x-user-id": userId }, body }));
     return { status: response.status, error: response.status === 204 ? null : (await response.json() as { error: string }).error };
   };
+  const download = async (userId: string) => {
+    const response = await lobby.fetch(new Request("https://lobby/save", { headers: { "x-user-id": userId } }));
+    return { status: response.status, body: await response.json() as any };
+  };
   // The game as the lobby has it in memory, and as it is stored.
   const current = () => (lobby as any).state.data;
-  return { load, sent, failures, current, saved: () => (stored.get("state") as any).data };
+  return { load, download, sent, failures, current, saved: () => (stored.get("state") as any).data };
 }
 
 const anna: Attachment = { userId: "u1", username: "Anna", isAuthenticated: true, connectionActivated: true };
@@ -83,6 +87,25 @@ test("only somebody who is in the lobby can load a game", async () => {
   for (const user of ["stranger", "locked", "screen", ""]) assert.equal((await load(text, user)).status, 403, user);
   assert.equal(current().phase, "lobby");
   assert.equal(sent.length, 0);
+});
+
+test("somebody in the lobby can save a game that has started; nobody else gets it", async () => {
+  const { load, download, current } = await lobbyWith([
+    anna,
+    { userId: "locked", username: "Locked", passwordHash: "hash", isAuthenticated: false },
+    { userId: "screen", username: "Screen", isAuthenticated: true, isDisplay: true, connectionActivated: true }
+  ]);
+  assert.deepEqual(await download("u1"), { status: 400, body: { error: "There is no game to save yet." } });
+  await load(JSON.stringify(await save()));
+  for (const user of ["stranger", "locked", "screen", ""]) {
+    const { status, body } = await download(user);
+    assert.equal(status, 403, user);
+    assert.deepEqual(Object.keys(body), ["error"]);
+  }
+  const { status, body } = await download("u1");
+  assert.equal(status, 200);
+  assert.equal(body.save.phase, "draft");
+  assert.deepEqual(body.world.board, current().tiles.map((tile: { terrain: string }) => tile.terrain));
 });
 
 test("the current game stays when the file is wrong", async () => {

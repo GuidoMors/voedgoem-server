@@ -57,6 +57,17 @@ response" without a name, but the pause alone tells them that the card is there,
 stopgap of 2026-12-30. The other cards avoid it because their choice is part of an answer that the player gives anyway. Whatever replaces it
 must look the same with and without the card. The code is `askRetaliation` in `tactics.ts` and `shownReaction` in `index.ts`.
 
+## Speed
+
+Every action sends a new snapshot to everybody, so `views` in `index.ts` works out what is the same for all viewers once per broadcast. Only
+`playFor` and the returned function run per viewer: put a field there when it depends on the viewer, and secrets nowhere else. `turnChoices` is
+the expensive part (every spot for every building); it runs once and only the player on turn receives it, so the browser may read those fields
+only when it is that player's turn.
+
+`npm run kin:speed` compares the files as they are now with `main`, or with another git ref: it plays the same random games with 3, 6 and 10
+players on both, checks that every player sees the same, and prints the times and sizes. It takes about a minute and a half. A change that alters
+the rules or the snapshots makes it stop at the first difference.
+
 ## Bots and tests
 
 Kin supports automated setup and game actions through `bots.ts`. Its per-bot
@@ -72,8 +83,9 @@ check in `saves.ts`. `scripts/kin-generated.test.mjs` fails when the generated
 `history.ts` writes the sentences of the History tab: `dispatch` calls `recordAction` before an action and the returned function after it. Add a
 line in `describe` for every new action. Never put a hidden choice in `text`; use `secret`. `announce` texts are added by themselves.
 
-Save files are made in the browser. `saveRest` puts what the snapshot lacks into `snapshot.save`, secrets included: the user chose fully readable
-and editable files that everybody can save, so every browser in the lobby receives the full state. The server stores no saves.
+Save files are made in the browser, which asks `GET /api/lobbies/:id/save` for `saveData` when a player saves. That holds the full state, secrets
+included: the user chose fully readable and editable files that everybody in the lobby can save. It is not in the snapshots, which would make
+every update larger. The server stores no saves.
 
 `loadSave` checks an uploaded game (`POST /api/lobbies/:id/load`, then `load` of the module). Files can be edited, so nothing in them is trusted: a new
 optional state field must be added to `OPTIONAL`, and the state is tried out before it replaces the game. `gameId` travels with the file, so a

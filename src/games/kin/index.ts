@@ -30,8 +30,8 @@ import { publicizeOptions, researchOptions } from "./tech";
 import { barterInfo, dissolvable } from "./treaties";
 import { RIVER_COUNT, edgeId, riverNext, riverShouldStop, riverStarts } from "./world";
 import { kinBotMove } from "./bots";
-import { loadSave, saveRest } from "./saves";
-import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState, type ReactionState } from "./types";
+import { loadSave, saveData } from "./saves";
+import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState, type PlayState, type ReactionState } from "./types";
 import { COMMONWEALTH_LAWS } from "./cards.data";
 import { DISPLAY_VIEWER } from "../../viewer";
 
@@ -42,6 +42,291 @@ const shownReaction = (reaction: ReactionState | undefined, viewer: string) =>
   reaction?.kind === "retaliate" && reaction.owner !== viewer
     ? { kind: "response", owner: null, title: "Waiting for a possible response", text: "", options: [], min: 0, max: 0 }
     : reaction ?? null;
+
+// What only the player on turn can use: every choice they have now. Working these out is by far the most expensive part of a snapshot.
+function turnChoices(state: KinState, play: PlayState, chapterDecision: boolean) {
+  const idle = !chapterDecision && !play.battle && !play.move && !play.barter && !play.council && !play.auction && !play.quantum && !play.consent;
+  return {
+    // What the player on turn can tap, which armies could go somewhere with a Move, and the technologies they can Research or Publicize.
+    options: play.phase === "control" && !play.move && !chapterDecision
+      ? {
+        sources: sourcesFor(state, play.turn, "control"),
+        rebel: canRebel(state, play.turn),
+        unify: unifyOptions(state, play.turn),
+        surpress: surpressOptions(state, play.turn),
+        // Surpress can be paid with a card of any archetype.
+        surpressSources: state.empire ? surpressSources(state, play.turn) : [],
+        ironGrip: ironGripOptions(state, play.turn),
+        armies: [],
+        research: [],
+        publicize: [],
+        dissolve: [],
+        barter: null,
+        recruit: recruitOptions(state, play.turn, canYuguan(state, play.turn)),
+        yuguan: canYuguan(state, play.turn),
+        predict: canPredict(state, play.turn, "liangzhuge", 0),
+        reinforce: reinforceOptions(state, play.turn),
+        harvest: harvestOptions(state, play.turn),
+        embark: embarkOptions(state, play.turn),
+        explore: exploreOptions(state, play.turn),
+        oxylium: oxyliumTiles(state, play.turn),
+        battle: battleOptions(state, play.turn),
+        battleSources: battleSources(state, play.turn),
+        hunt: canHunt(state, play.turn, "taahira")
+          ? state.armies.filter(army => army.owner === play.turn && army.tile >= 0).map(army => ({ army: army.id, tiles: huntTiles(state, play.turn, army) }))
+          : [],
+        smite: canSmite(state, play.turn, "barendam"),
+        goldRecruit: recruitPayment(state, play.turn, true) === "gold",
+        manaRecruit: recruitPayment(state, play.turn, "mana") === "mana",
+        recruitCost: recruitCost(state, play.turn),
+        dice: unlockedDice(state, play.turn)
+      }
+      : play.phase === "expansion" && !play.move && !chapterDecision
+      ? {
+        sources: sourcesFor(state, play.turn, "expansion"),
+        armies: [],
+        research: [],
+        publicize: [],
+        dissolve: [],
+        barter: null,
+        build: buildOptions(state, play.turn),
+        observatory: observatoryChoices(state, play.turn),
+        deploy: deployOptions(state, play.turn),
+        demolish: demolishOptions(state, play.turn),
+        reclaim: reclaimOptions(state, play.turn),
+        revoke: activeLaws(state).length > 0,
+        revokeLaws: activeLaws(state),
+        revokeInfluence: canRevokeWithInfluence(state, play.turn),
+        craft: canCraft(state, play.turn)
+      }
+      : play.phase === "discovery" && !play.move && !chapterDecision
+      ? {
+        sources: sourcesFor(state, play.turn, "discovery"),
+        armies: movableArmies(state, play.turn).map(army => army.id),
+        research: researchOptions(state, play.turn),
+        publicize: publicizeOptions(state, play.turn),
+        dissolve: dissolvable(state, play.turn),
+        barter: barterInfo(state, play.turn),
+        nomads: hasActionCard(state, play.turn, "nomads") ? nomadOptions(state, play.turn) : [],
+        ruthless: hasActionCard(state, play.turn, "ruthless-capitalists") && tradegoods(state, play.turn) >= RUTHLESS_COST ? ruthlessTargets(state, play.turn) : [],
+        drift: hasActionCard(state, play.turn, "drifting-citadel") ? driftTiles(state, play.turn) : [],
+        longReach: hasChar(state, play.turn, "loong") && influence(state, play.turn) >= 1
+      }
+      : null,
+    abilities: idle ? abilityOptions(state, play.turn) : [],
+    tacticOptions: idle && play.phase !== "event" ? tacticOptions(state, play.turn) : [],
+    events: play.phase === "event" && !chapterDecision ? eventOptions(state, play.turn) : [],
+    // Deep Ones: the targets of Chosen Thrall and Whispered Gifts.
+    thrallTargets: !chapterDecision && play.phase === "event" && isDeepOnes(state, play.turn) ? thrallTargets(state, play.turn) : [],
+    whisper: !chapterDecision && play.phase === "event" && isDeepOnes(state, play.turn) ? whisperOptions(state, play.turn) : null,
+    calculators: !chapterDecision && play.phase === "event" && isArkPlayer(state, play.turn) ? calculatorOptions(state, play.turn) : null,
+    massHarvest: massHarvestYield(state, play.turn)
+  };
+}
+
+// The same fields for everybody else, who has nothing to choose.
+const NO_CHOICES = { options: null, abilities: [], tacticOptions: [], events: [], thrallTargets: [], whisper: null, calculators: null, massHarvest: null };
+
+// The view of every viewer at this moment. What is the same for all of them is worked out once, so use one `views` for a whole broadcast,
+// and a new one after anything has changed.
+function views(state: KinState, connected: Set<string>): (viewerId: string) => Record<string, unknown> {
+  const chapterDecision = !!(state.chapter?.pending || state.exploration?.placing || state.empire?.placing || state.play?.schemer || state.play?.donation || state.play?.oppose);
+  const board = state.kingdom ? lawBoard(state) : state.laws;
+  const common = {
+    phase: state.phase,
+    options: state.options,
+    round: state.round,
+    minPlayers: MIN_PLAYERS,
+    order: state.order,
+    seats: state.seats.map(id => ({
+      id,
+      username: state.players[id].username,
+      connected: connected.has(id),
+      resources: shownResources(state, id),
+      relicsTapped: tappedRelics(state.players[id]),
+      relicTapReason: state.result ? "The game is over." : relicTapError(state, id),
+      characters: Object.values(state.cards).filter(card => card.owner === id).length,
+      population: population(state, id),
+      armies: state.armies.filter(army => army.owner === id).length,
+      armyLimit: armyLimit(state, id),
+      production: production(state, id)
+    })),
+    // The seed and cheats only matter for the host of a testing game.
+    testing: state.options.testing,
+    seed: state.options.testing ? state.rng.seed : null,
+    world: state.world && {
+      step: state.world.step,
+      pile: state.world.pile,
+      lastPile: state.world.lastPile ?? null,
+      board: state.tiles.map(tile => tile.terrain),
+      rivers: state.world.rivers,
+      riversDone: state.world.riversDone,
+      riverTotal: RIVER_COUNT,
+      freeEnd: state.world.freeEnd,
+      // Whose turn it is in the current setup step, and where they may click next.
+      turn: state.world.step === "tiles" ? tilePlacer(state, state.world)
+        : state.world.step === "lastTiles" ? lastTilePlacer(state, state.world)
+        : state.world.step === "rivers" ? riverMaker(state, state.world)
+        : state.world.step === "kin" ? kinPicker(state, state.world)
+        : state.world.step === "setup" ? setupChoices(state)?.player ?? null
+        : state.world.step === "chapter" ? explorationPlacer(state) ?? empirePlacement(state)?.player ?? state.chapter?.leader ?? null
+        : state.world.step === "done" ? state.play?.turn ?? null
+        : characterPicker(state),
+      kinPicks: state.world.kinPicks,
+      retiredKins: state.chapter?.retiredKins ?? [],
+      kins: KINS,
+      exploration: state.exploration ? {
+        ...state.exploration,
+        player: explorationPlacer(state),
+        tiles: state.exploration.placing ? ruinsSpots(state) : [],
+        ruins: (state.blocks ?? []).filter(block => block.kind === "ruins").length
+      } : null,
+      empire: state.empire ? {
+        emperor: state.empire.emperor,
+        placing: state.empire.placing,
+        placed: state.empire.placed,
+        target: state.empire.queue.length,
+        player: empirePlacement(state)?.player ?? null,
+        takeover: empirePlacement(state)?.takeover ?? false,
+        tiles: empirePlacement(state)?.tiles ?? [],
+        cityStates: { id: CITY_STATES, name: CITY_STATES_NAME, buildings: cityStatesBuildings(state).length },
+        authority: victoryAuthority(state)
+      } : null,
+      kingdom: state.kingdom ? {
+        ...state.kingdom,
+        strength: Object.fromEntries(Object.entries(standings(state)).map(([player, scores]) => [player, scores.strength])),
+        personalStrength: Object.fromEntries(state.order.map(player => [player, personalStrength(state, player)])),
+        directVassals: state.items.filter(item => item.def === "vassal-treaty" && item.zone === `court:${state.kingdom!.king}`).map(item => item.giver).filter((player): player is string => !!player)
+      } : null,
+      commonwealth: state.commonwealth ? {
+        members: state.commonwealth.members,
+        leader: state.commonwealth.leader,
+        oppositionLeader: state.commonwealth.oppositionLeader,
+        step: state.commonwealth.step,
+        value: state.commonwealth.value,
+        gold: victoryGold(state)
+      } : null,
+      // Starting setup: what the player on turn has to place and where they may click.
+      setup: state.world.step === "setup" ? setupChoices(state) : null,
+      buildings: state.buildings,
+      blocks: state.blocks ?? [],
+      law: enactedLaw(state) ?? null,
+      activeLaws: activeLaws(state),
+      forbiddenActions: Object.fromEntries(state.order.map(player => [player, [...new Set(lawsFor(state, player).flatMap(law => law.forbids))]])),
+      lawList: [...LAWS, ...COMMONWEALTH_LAWS],
+      lawDeck: { deck: board?.deck.length ?? availableLaws(state).length, discard: board?.discard.length ?? 0 },
+      // Tactics cards lie open in courts; subterfuge cards are hidden: you only see your own and how many the others hold.
+      tacticsList: TACTICS,
+      subterfugeList: SUBTERFUGE,
+      tactics: {
+        deck: state.tactics?.deck.length ?? 0,
+        discard: state.tactics?.discard.length ?? 0,
+        hands: state.tactics?.hands ?? {},
+      },
+      subterfuge: {
+        deck: state.subterfuge?.deck.length ?? SUBTERFUGE.length,
+        discard: state.subterfuge?.discard.length ?? 0,
+        counts: Object.fromEntries(state.order.map(id => [id, subterfugeOf(state, id).length]))
+      },
+      armies: state.armies,
+      items: state.items,
+      play: state.play && {
+        phase: state.play.phase,
+        turn: state.play.turn,
+        selectionStep: state.play.selectionStep ?? null,
+        passes: state.play.passes,
+        forcePass: state.play.forcePass ?? [],
+        donation: state.play.donation ?? null,
+        schemer: state.play.schemer ? { player: state.play.schemer.player, activator: state.play.schemer.activator, event: state.play.schemer.event } : null,
+        oppose: state.play.oppose ?? null,
+        move: state.play.move && { ...state.play.move, targets: moveTargets(state, state.play.move) },
+        // A battle waiting for its defender; the attacker's dice stay hidden until the roll.
+        battle: state.play.battle ? (({ dice: _hidden, ...open }) => ({
+          ...open,
+          base: defenderBase(state, open.defender, open.tile),
+          generals: defenderGenerals(state, open.defender),
+          smite: canSmite(state, open.defender, "barendam"),
+          predict: canPredict(state, open.defender, "liangzhuge", 0),
+          plea: canPlea(state, open.defender, "qumono"),
+          flee: { tiles: fleeTiles(state, open.defender) },
+          dice: unlockedDice(state, open.defender),
+          round: open.round ? { stage: open.round.stage, report: open.round.report } : null
+        }))(state.play.battle) : null,
+        report: state.play.report ?? null,
+        found: state.play.found ?? null,
+        councilResult: state.play.councilResult ?? null,
+        auction: state.play.auction ?? null,
+        auctionResult: state.play.auctionResult ?? null,
+        notice: state.play.notice ?? null,
+        consent: state.play.consent ? { ...state.play.consent, plea: state.play.consent.plea ? true : undefined } : null,
+        sabotaged: state.sabotaged ?? [],
+        verdicts: state.play.verdicts.filter(entry => state.items.some(item => item.id === entry.treaty))
+      },
+      // Every claimed character with its owner, the stack still to draw from, and what the player on turn may take.
+      charClaims: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, card.owner])),
+      charTapped: Object.values(state.cards).filter(card => card.tapped).map(card => card.id),
+      borrowed: state.borrowed ?? {},
+      // The power every claimed character has now, which for some differs from the printed one.
+      charPowers: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, courtPower(state, card)])),
+      charPool: Object.values(state.cards).map(card => card.id),
+      charRound: state.world.step === "characters" ? characterRound(state) : null,
+      charEligible: state.world.step === "characters" ? eligibleCharacters(state, characterPicker(state)!, characterRound(state)).map(c => c.id) : [],
+      riverChoices: state.world.step !== "rivers" ? [] : state.world.freeEnd ? riverNext(state.world, state.world.freeEnd) : riverStarts(state.world, state.tiles.map(tile => tile.terrain)),
+      riverEndChoices: state.world.step === "rivers" && state.world.freeEnd
+        ? riverNext(state.world, state.world.freeEnd).filter(vertex => riverShouldStop({
+          ...state.world!,
+          rivers: { ...state.world!.rivers, [edgeId(state.world!.freeEnd!, vertex)]: state.world!.riversDone }
+        }, state.tiles.map(tile => tile.terrain), vertex))
+        : []
+    },
+    eventCount: state.eventCount,
+    resultMessages: state.resultMessages ?? [],
+    victory: state.order.length > 0 && state.phase !== "lobby" ? {
+      chapter: state.chapter?.current ?? "new-dawn",
+      leader: state.chapter?.leader ?? null,
+      needed: AREAS_NEEDED,
+      standings: standings(state),
+      leaders: areaLeaders(state),
+      points: state.chapter?.points ?? {},
+      pending: state.chapter?.pending ?? null,
+      history: state.chapter?.history ?? [],
+      result: state.result ?? null
+    } : null
+  };
+  const { play } = state;
+  let choices: ReturnType<typeof turnChoices> | null = null;
+  // Most events can be used by everybody; only when there is none it matters who is looking.
+  const eventForAll = !!play && !chapterDecision && play.phase === "event" && eventOptions(state).length > 0;
+
+  // Only what differs per viewer: their choices and secrets.
+  const playFor = (play: PlayState, viewerId: string) => ({
+    ...common.world!.play!,
+    ...(viewerId === play.turn ? choices ??= turnChoices(state, play, chapterDecision) : NO_CHOICES),
+    autoEventPass: !chapterDecision && play.phase === "event" && !eventForAll && eventOptions(state, viewerId).length === 0,
+    // The subterfuge card in an offer is a secret of the player who made it.
+    barter: play.barter && { ...play.barter, subterfuge: play.barter.from === viewerId ? play.barter.subterfuge : undefined },
+    battle: common.world!.play!.battle && { ...common.world!.play!.battle, counterattack: play.battle!.defender === viewerId && canCounterattack(state, viewerId, play.battle!.attacker) },
+    reaction: shownReaction(play.reactions?.[0], viewerId),
+    council: play.council ? { ...play.council, grand: undefined, canGrand: !play.council.king && hasChar(state, viewerId, "yamanano") && influence(state, viewerId) >= 1, grandBy: play.council.grand ?? [] } : null,
+    quantum: play.quantum && play.quantum.player === viewerId ? play.quantum : play.quantum ? { player: play.quantum.player, kind: play.quantum.kind, options: [], pick: play.quantum.pick, activator: play.quantum.activator } : null,
+    // Chosen Thrall and Calculators are secret: each player only sees their own.
+    thrall: state.thralls?.[viewerId] ?? null,
+    predictions: (state.predictions ?? []).filter(entry => entry.player === viewerId)
+  });
+
+  return viewerId => ({
+    ...common,
+    you: state.players[viewerId] ? { id: viewerId, resources: shownResources(state, viewerId) } : null,
+    world: common.world && {
+      ...common.world,
+      tactics: { ...common.world.tactics, archeologist: choosesRuins(state, viewerId) },
+      subterfuge: { ...common.world.subterfuge, mine: subterfugeOf(state, viewerId) },
+      play: play && playFor(play, viewerId)
+    },
+    // An admin's bot views use the main snapshot's copy.
+    ...(viewerId.startsWith("bot-") ? {} : { history: state.history })
+  });
+}
 
 export const kin: GameModule<KinState> = {
   info: {
@@ -154,266 +439,8 @@ export const kin: GameModule<KinState> = {
     };
   },
 
-  snapshot(state, viewerId, connected) {
-    const viewer = state.players[viewerId];
-    const chapterDecision = !!(state.chapter?.pending || state.exploration?.placing || state.empire?.placing || state.play?.schemer || state.play?.donation || state.play?.oppose);
-    const board = state.kingdom ? lawBoard(state) : state.laws;
-    return {
-      phase: state.phase,
-      options: state.options,
-      round: state.round,
-      minPlayers: MIN_PLAYERS,
-      order: state.order,
-      seats: state.seats.map(id => ({
-        id,
-        username: state.players[id].username,
-        connected: connected.has(id),
-        resources: shownResources(state, id),
-        relicsTapped: tappedRelics(state.players[id]),
-        relicTapReason: state.result ? "The game is over." : relicTapError(state, id),
-        characters: Object.values(state.cards).filter(card => card.owner === id).length,
-        population: population(state, id),
-        armies: state.armies.filter(army => army.owner === id).length,
-        armyLimit: armyLimit(state, id),
-        production: production(state, id)
-      })),
-      // The seed and cheats only matter for the host of a testing game.
-      testing: state.options.testing,
-      seed: state.options.testing ? state.rng.seed : null,
-      you: viewer ? { id: viewer.id, resources: shownResources(state, viewer.id) } : null,
-      world: state.world && {
-        step: state.world.step,
-        pile: state.world.pile,
-        lastPile: state.world.lastPile ?? null,
-        board: state.tiles.map(tile => tile.terrain),
-        rivers: state.world.rivers,
-        riversDone: state.world.riversDone,
-        riverTotal: RIVER_COUNT,
-        freeEnd: state.world.freeEnd,
-        // Whose turn it is in the current setup step, and where they may click next.
-        turn: state.world.step === "tiles" ? tilePlacer(state, state.world)
-          : state.world.step === "lastTiles" ? lastTilePlacer(state, state.world)
-          : state.world.step === "rivers" ? riverMaker(state, state.world)
-          : state.world.step === "kin" ? kinPicker(state, state.world)
-          : state.world.step === "setup" ? setupChoices(state)?.player ?? null
-          : state.world.step === "chapter" ? explorationPlacer(state) ?? empirePlacement(state)?.player ?? state.chapter?.leader ?? null
-          : state.world.step === "done" ? state.play?.turn ?? null
-          : characterPicker(state),
-        kinPicks: state.world.kinPicks,
-        retiredKins: state.chapter?.retiredKins ?? [],
-        kins: KINS,
-        exploration: state.exploration ? {
-          ...state.exploration,
-          player: explorationPlacer(state),
-          tiles: state.exploration.placing ? ruinsSpots(state) : [],
-          ruins: (state.blocks ?? []).filter(block => block.kind === "ruins").length
-        } : null,
-        empire: state.empire ? {
-          emperor: state.empire.emperor,
-          placing: state.empire.placing,
-          placed: state.empire.placed,
-          target: state.empire.queue.length,
-          player: empirePlacement(state)?.player ?? null,
-          takeover: empirePlacement(state)?.takeover ?? false,
-          tiles: empirePlacement(state)?.tiles ?? [],
-          cityStates: { id: CITY_STATES, name: CITY_STATES_NAME, buildings: cityStatesBuildings(state).length },
-          authority: victoryAuthority(state)
-        } : null,
-        kingdom: state.kingdom ? {
-          ...state.kingdom,
-          strength: Object.fromEntries(Object.entries(standings(state)).map(([player, scores]) => [player, scores.strength])),
-          personalStrength: Object.fromEntries(state.order.map(player => [player, personalStrength(state, player)])),
-          directVassals: state.items.filter(item => item.def === "vassal-treaty" && item.zone === `court:${state.kingdom!.king}`).map(item => item.giver).filter((player): player is string => !!player)
-        } : null,
-        commonwealth: state.commonwealth ? {
-          members: state.commonwealth.members,
-          leader: state.commonwealth.leader,
-          oppositionLeader: state.commonwealth.oppositionLeader,
-          step: state.commonwealth.step,
-          value: state.commonwealth.value,
-          gold: victoryGold(state)
-        } : null,
-        // Starting setup: what the player on turn has to place and where they may click.
-        setup: state.world.step === "setup" ? setupChoices(state) : null,
-        buildings: state.buildings,
-        blocks: state.blocks ?? [],
-        law: enactedLaw(state) ?? null,
-        activeLaws: activeLaws(state),
-        forbiddenActions: Object.fromEntries(state.order.map(player => [player, [...new Set(lawsFor(state, player).flatMap(law => law.forbids))]])),
-        lawList: [...LAWS, ...COMMONWEALTH_LAWS],
-        lawDeck: { deck: board?.deck.length ?? availableLaws(state).length, discard: board?.discard.length ?? 0 },
-        // Tactics cards lie open in courts; subterfuge cards are hidden: you only see your own and how many the others hold.
-        tacticsList: TACTICS,
-        subterfugeList: SUBTERFUGE,
-        tactics: {
-          deck: state.tactics?.deck.length ?? 0,
-          discard: state.tactics?.discard.length ?? 0,
-          hands: state.tactics?.hands ?? {},
-          archeologist: choosesRuins(state, viewerId)
-        },
-        subterfuge: {
-          deck: state.subterfuge?.deck.length ?? SUBTERFUGE.length,
-          discard: state.subterfuge?.discard.length ?? 0,
-          mine: subterfugeOf(state, viewerId),
-          counts: Object.fromEntries(state.order.map(id => [id, subterfugeOf(state, id).length]))
-        },
-        armies: state.armies,
-        items: state.items,
-        play: state.play && {
-          phase: state.play.phase,
-          turn: state.play.turn,
-          selectionStep: state.play.selectionStep ?? null,
-          passes: state.play.passes,
-          forcePass: state.play.forcePass ?? [],
-          donation: state.play.donation ?? null,
-          schemer: state.play.schemer ? { player: state.play.schemer.player, activator: state.play.schemer.activator, event: state.play.schemer.event } : null,
-          oppose: state.play.oppose ?? null,
-          autoEventPass: !chapterDecision && state.play.phase === "event" && eventOptions(state, viewerId).length === 0,
-          move: state.play.move && { ...state.play.move, targets: moveTargets(state, state.play.move) },
-          // What the player on turn can tap, which armies could go somewhere with a Move, and the technologies they can Research or Publicize.
-          options: state.play.phase === "control" && !state.play.move && !chapterDecision
-            ? {
-              sources: sourcesFor(state, state.play.turn, "control"),
-              rebel: canRebel(state, state.play.turn),
-              unify: unifyOptions(state, state.play.turn),
-              surpress: surpressOptions(state, state.play.turn),
-              // Surpress can be paid with a card of any archetype.
-              surpressSources: state.empire ? surpressSources(state, state.play.turn) : [],
-              ironGrip: ironGripOptions(state, state.play.turn),
-              armies: [],
-              research: [],
-              publicize: [],
-              dissolve: [],
-              barter: null,
-              recruit: recruitOptions(state, state.play.turn, canYuguan(state, state.play.turn)),
-              yuguan: canYuguan(state, state.play.turn),
-              predict: canPredict(state, state.play.turn, "liangzhuge", 0),
-              reinforce: reinforceOptions(state, state.play.turn),
-              harvest: harvestOptions(state, state.play.turn),
-              embark: embarkOptions(state, state.play.turn),
-              explore: exploreOptions(state, state.play.turn),
-              oxylium: oxyliumTiles(state, state.play.turn),
-              battle: battleOptions(state, state.play.turn),
-              battleSources: battleSources(state, state.play.turn),
-              hunt: canHunt(state, state.play.turn, "taahira")
-                ? state.armies.filter(army => army.owner === state.play!.turn && army.tile >= 0).map(army => ({ army: army.id, tiles: huntTiles(state, state.play!.turn, army) }))
-                : [],
-              smite: canSmite(state, state.play.turn, "barendam"),
-              goldRecruit: recruitPayment(state, state.play.turn, true) === "gold",
-              manaRecruit: recruitPayment(state, state.play.turn, "mana") === "mana",
-              recruitCost: recruitCost(state, state.play.turn),
-              dice: unlockedDice(state, state.play.turn)
-            }
-            : state.play.phase === "expansion" && !state.play.move && !chapterDecision
-            ? {
-              sources: sourcesFor(state, state.play.turn, "expansion"),
-              armies: [],
-              research: [],
-              publicize: [],
-              dissolve: [],
-              barter: null,
-              build: buildOptions(state, state.play.turn),
-              observatory: observatoryChoices(state, state.play.turn),
-              deploy: deployOptions(state, state.play.turn),
-              demolish: demolishOptions(state, state.play.turn),
-              reclaim: reclaimOptions(state, state.play.turn),
-              revoke: activeLaws(state).length > 0,
-              revokeLaws: activeLaws(state),
-              revokeInfluence: canRevokeWithInfluence(state, state.play.turn),
-              craft: canCraft(state, state.play.turn)
-            }
-            : state.play.phase === "discovery" && !state.play.move && !chapterDecision
-            ? {
-              sources: sourcesFor(state, state.play.turn, "discovery"),
-              armies: movableArmies(state, state.play.turn).map(army => army.id),
-              research: researchOptions(state, state.play.turn),
-              publicize: publicizeOptions(state, state.play.turn),
-              dissolve: dissolvable(state, state.play.turn),
-              barter: barterInfo(state, state.play.turn),
-              nomads: hasActionCard(state, state.play.turn, "nomads") ? nomadOptions(state, state.play.turn) : [],
-              ruthless: hasActionCard(state, state.play.turn, "ruthless-capitalists") && tradegoods(state, state.play.turn) >= RUTHLESS_COST ? ruthlessTargets(state, state.play.turn) : [],
-              drift: hasActionCard(state, state.play.turn, "drifting-citadel") ? driftTiles(state, state.play.turn) : [],
-              longReach: hasChar(state, state.play.turn, "loong") && influence(state, state.play.turn) >= 1
-            }
-            : null,
-          // The subterfuge card in an offer is a secret of the player who made it.
-          barter: state.play.barter && { ...state.play.barter, subterfuge: state.play.barter.from === viewerId ? state.play.barter.subterfuge : undefined },
-          // A battle waiting for its defender; the attacker's dice stay hidden until the roll.
-          battle: state.play.battle ? (({ dice: _hidden, ...open }) => ({
-            ...open,
-            base: defenderBase(state, open.defender, open.tile),
-            generals: defenderGenerals(state, open.defender),
-            smite: canSmite(state, open.defender, "barendam"),
-            predict: canPredict(state, open.defender, "liangzhuge", 0),
-            plea: canPlea(state, open.defender, "qumono"),
-            flee: { tiles: fleeTiles(state, open.defender) },
-            dice: unlockedDice(state, open.defender),
-            counterattack: open.defender === viewerId && canCounterattack(state, viewerId, open.attacker),
-            round: open.round ? { stage: open.round.stage, report: open.round.report } : null
-          }))(state.play.battle) : null,
-          reaction: shownReaction(state.play.reactions?.[0], viewerId),
-          report: state.play.report ?? null,
-          found: state.play.found ?? null,
-          council: state.play.council ? { ...state.play.council, grand: undefined, canGrand: !state.play.council.king && hasChar(state, viewerId, "yamanano") && influence(state, viewerId) >= 1, grandBy: state.play.council.grand ?? [] } : null,
-          councilResult: state.play.councilResult ?? null,
-          auction: state.play.auction ?? null,
-          auctionResult: state.play.auctionResult ?? null,
-          notice: state.play.notice ?? null,
-          quantum: state.play.quantum && state.play.quantum.player === viewerId ? state.play.quantum : state.play.quantum ? { player: state.play.quantum.player, kind: state.play.quantum.kind, options: [], pick: state.play.quantum.pick, activator: state.play.quantum.activator } : null,
-          abilities: !chapterDecision && !state.play.battle && !state.play.move && !state.play.barter && !state.play.council && !state.play.auction && !state.play.quantum && !state.play.consent
-            ? abilityOptions(state, state.play.turn)
-            : [],
-          tacticOptions: !chapterDecision && ["discovery", "expansion", "control"].includes(state.play.phase) && !state.play.move && !state.play.barter && !state.play.battle && !state.play.council && !state.play.auction && !state.play.quantum && !state.play.consent
-            ? tacticOptions(state, state.play.turn)
-            : [],
-          events: state.play.phase === "event" && !chapterDecision ? eventOptions(state, state.play.turn) : [],
-          // Deep Ones: Chosen Thrall (your secret choice) and the targets of Chosen Thrall and Whispered Gifts.
-          thrall: state.thralls?.[viewerId] ?? null,
-          thrallTargets: !chapterDecision && state.play.phase === "event" && isDeepOnes(state, state.play.turn) ? thrallTargets(state, state.play.turn) : [],
-          whisper: !chapterDecision && state.play.phase === "event" && isDeepOnes(state, state.play.turn) ? whisperOptions(state, state.play.turn) : null,
-          consent: state.play.consent ? { ...state.play.consent, plea: state.play.consent.plea ? true : undefined } : null,
-          // Calculators: the prediction is secret; each player only sees their own.
-          predictions: (state.predictions ?? []).filter(entry => entry.player === viewerId),
-          calculators: !chapterDecision && state.play.phase === "event" && isArkPlayer(state, state.play.turn) ? calculatorOptions(state, state.play.turn) : null,
-          massHarvest: massHarvestYield(state, state.play.turn),
-          sabotaged: state.sabotaged ?? [],
-          verdicts: state.play.verdicts.filter(entry => state.items.some(item => item.id === entry.treaty))
-        },
-        // Every claimed character with its owner, the stack still to draw from, and what the player on turn may take.
-        charClaims: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, card.owner])),
-        charTapped: Object.values(state.cards).filter(card => card.tapped).map(card => card.id),
-        borrowed: state.borrowed ?? {},
-        // The power every claimed character has now, which for some differs from the printed one.
-        charPowers: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, courtPower(state, card)])),
-        charPool: Object.values(state.cards).map(card => card.id),
-        charRound: state.world.step === "characters" ? characterRound(state) : null,
-        charEligible: state.world.step === "characters" ? eligibleCharacters(state, characterPicker(state)!, characterRound(state)).map(c => c.id) : [],
-        riverChoices: state.world.step !== "rivers" ? [] : state.world.freeEnd ? riverNext(state.world, state.world.freeEnd) : riverStarts(state.world, state.tiles.map(tile => tile.terrain)),
-        riverEndChoices: state.world.step === "rivers" && state.world.freeEnd
-          ? riverNext(state.world, state.world.freeEnd).filter(vertex => riverShouldStop({
-            ...state.world!,
-            rivers: { ...state.world!.rivers, [edgeId(state.world!.freeEnd!, vertex)]: state.world!.riversDone }
-          }, state.tiles.map(tile => tile.terrain), vertex))
-          : []
-      },
-      eventCount: state.eventCount,
-      resultMessages: state.resultMessages ?? [],
-      // What a save file needs besides the rest of the snapshot, secrets included. An admin's bot views use the main snapshot's copy.
-      ...(viewerId.startsWith("bot-") ? {} : {
-        history: state.history,
-        save: state.phase === "lobby" || viewerId === DISPLAY_VIEWER ? null : saveRest(state)
-      }),
-      victory: state.order.length > 0 && state.phase !== "lobby" ? {
-        chapter: state.chapter?.current ?? "new-dawn",
-        leader: state.chapter?.leader ?? null,
-        needed: AREAS_NEEDED,
-        standings: standings(state),
-        leaders: areaLeaders(state),
-        points: state.chapter?.points ?? {},
-        pending: state.chapter?.pending ?? null,
-        history: state.chapter?.history ?? [],
-        result: state.result ?? null
-      } : null
-    };
-  }
+  save: state => state.phase === "lobby" ? null : saveData(state),
+
+  snapshot: (state, viewerId, connected) => views(state, connected)(viewerId),
+  views
 };

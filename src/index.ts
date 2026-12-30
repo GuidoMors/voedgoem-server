@@ -285,6 +285,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ lobby: { ...await findLobby(env, id), playerCount: 0, maxPlayers: GAMES[game].maxPlayers } }, 201);
   }
 
+  const saveMatch = method === "GET" && path.match(/^\/api\/lobbies\/([A-Za-z0-9_-]{1,32})\/save$/);
+  if (saveMatch) {
+    if (user.isDisplay) throw new HttpError(403, "Display accounts cannot save games.");
+    await findLobby(env, saveMatch[1]);
+    const response = await lobbyStub(env, saveMatch[1]).fetch("https://lobby/save", { headers: { "x-user-id": user.id } });
+    const body = await response.json<{ error?: string }>();
+    if (!response.ok) throw new HttpError(response.status, body.error ?? "Could not save the game.");
+    return json(body);
+  }
+
   const loadMatch = method === "POST" && path.match(/^\/api\/lobbies\/([A-Za-z0-9_-]{1,32})\/load$/);
   if (loadMatch) {
     if (user.isDisplay) throw new HttpError(403, "Display accounts cannot load games.");
