@@ -57,6 +57,8 @@ interface PassTimeState {
   outcomeReasons: string[];
   /** The segments that lost the game, clockwise from the hand. */
   outcomeSegments: number[];
+  /** Per segment the rules it broke, or null if it was not judged. Missing in games that ended before this was added. */
+  outcomeBySegment?: (string[] | null)[];
   /** Nobody may play a card before this time, so two cards never land at once. */
   playLockedUntil: number | null;
   recorded?: boolean;
@@ -110,11 +112,12 @@ function hasRotation(state: PassTimeState) {
 }
 
 // The dial has no segment numbers, so a reason says "the red segment" and the snapshot tells which ones are red.
-function finish(state: PassTimeState, outcome: "won" | "lost", reasons: string[], segments: number[] = []) {
+function finish(state: PassTimeState, outcome: "won" | "lost", reasons: string[], segments: number[] = [], bySegment: (string[] | null)[] = Array(6).fill(null)) {
   state.phase = "results";
   state.outcome = outcome;
   state.outcomeReasons = reasons;
   state.outcomeSegments = segments;
+  state.outcomeBySegment = bySegment;
   state.playLockedUntil = null;
   state.step = "cards";
   state.currentPlayerId = null;
@@ -252,7 +255,7 @@ function brokenRules(state: PassTimeState): BrokenRule[] {
 }
 
 /** Ends the game as a loss. Several red segments are numbered clockwise from the hand, so each reason can say which it means. */
-function loseTo(state: PassTimeState, broken: BrokenRule[]) {
+function loseTo(state: PassTimeState, broken: BrokenRule[], allJudged = false) {
   const all = new Set(broken.flatMap(item => item.segments));
   const segments = [0, 1, 2, 3, 4, 5].map(offset => (state.handBoundary + offset) % 6).filter(segment => all.has(segment));
   const reasons = broken.map(({ segments: own, reason }) => {
@@ -262,14 +265,19 @@ function loseTo(state: PassTimeState, broken: BrokenRule[]) {
       ? reason(`Red segment ${numbers[0]}`, false)
       : reason(`Red segments ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`, true);
   });
-  finish(state, "lost", reasons, segments);
+  const bySegment = [0, 1, 2, 3, 4, 5].map(segment => {
+    const name = segments.length === 1 ? "The red segment" : `Red segment ${segments.indexOf(segment) + 1}`;
+    const own = broken.filter(item => item.segments.includes(segment)).map(item => item.reason(name, false));
+    return own.length || allJudged ? own : null;
+  });
+  finish(state, "lost", reasons, segments, bySegment);
 }
 
 function revealAndEvaluate(state: PassTimeState) {
   if (!state.clock || state.phase !== "playing") return;
   const broken = brokenRules(state);
-  if (broken.length) loseTo(state, broken);
-  else finish(state, "won", ["Every rule was kept."]);
+  if (broken.length) loseTo(state, broken, true);
+  else finish(state, "won", ["Every rule was kept."], [], Array.from({ length: 6 }, () => []));
 }
 
 function deal(state: PassTimeState) {
@@ -634,7 +642,7 @@ export const passTime: GameModule<PassTimeState> = {
         state.clock = normalizeClock(state.originalClock ?? state.clock, state.clock.id);
         return "save";
       case "back_to_lobby":
-        if (!actor.isHost || state.phase !== "results") return "ignore";
+        if (!actor.isHost || (state.phase !== "results" && state.phase !== "deliberation")) return "ignore";
         state.phase = "lobby";
         state.clock = null;
         state.originalClock = null;
@@ -810,6 +818,7 @@ export const passTime: GameModule<PassTimeState> = {
       outcome: state.phase === "results" ? state.outcome : null,
       outcomeReasons: state.phase === "results" ? state.outcomeReasons : [],
       outcomeSegments: state.phase === "results" ? state.outcomeSegments : [],
+      outcomeBySegment: state.phase === "results" ? state.outcomeBySegment ?? null : null,
       // For pages opened before every broken rule was listed.
       outcomeReason: state.phase === "results" ? state.outcomeReasons.join(" ") : null,
       outcomeSegment: state.phase === "results" ? state.outcomeSegments[0] ?? null : null,
@@ -827,7 +836,7 @@ export const passTime: GameModule<PassTimeState> = {
             || (state.currentPlayerId === null && state.turnNumber === 0 && (state.hands[seat.handOwner] ?? []).length > 0)),
         handMove: state.phase === "playing" && state.step === "hand-move" && !!seat && !state.passedHandMove.includes(viewerId),
         retry: state.phase === "results",
-        backToLobby: state.phase === "results"
+        backToLobby: state.phase === "results" || state.phase === "deliberation"
       }
     };
   }

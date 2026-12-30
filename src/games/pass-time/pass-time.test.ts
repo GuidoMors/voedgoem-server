@@ -384,11 +384,40 @@ test("a game that ends early names only the rule that ended it", () => {
   assert.equal(state.phase, "results");
   assert.deepEqual(state.outcomeReasons, ["The red segment went over 24."]);
   assert.deepEqual(state.outcomeSegments, [3]);
+  assert.deepEqual(state.outcomeBySegment, [null, null, null, ["The red segment went over 24."], null, null]);
 
   const ended = rigged(clock, RISING.flat());
   play(ended, "b1", 0);
   passTime.handle(ended, actor("player-1", true), { type: "end_game" }, context);
   assert.deepEqual([ended.outcomeReasons, ended.outcomeSegments], [["The host ended the game."], []]);
+  assert.deepEqual(ended.outcomeBySegment, Array(6).fill(null));
+});
+
+test("the host can return to the lobby from deliberation, but not during play", () => {
+  const state = rigged(clockWith({}), RISING.flat());
+  const back = (isHost: boolean) => passTime.handle(state, actor("player-1", isHost), { type: "back_to_lobby" }, context);
+  assert.equal(back(true), "ignore");
+  state.phase = "deliberation";
+  assert.equal(back(false), "ignore");
+  assert.equal((passTime.snapshot(state, "player-1", new Set()) as any).options.backToLobby, true);
+  const seats = Object.keys(state.seats);
+  assert.equal(back(true), "save");
+  assert.equal(state.phase, "lobby");
+  assert.deepEqual(Object.keys(state.seats), seats);
+});
+
+test("the results say per segment which rules it broke", () => {
+  const verdicts = (board: string[][]) => {
+    const state = rigged(clockWith({}), board.flat());
+    board.forEach((shorts, segment) => shorts.forEach(short => play(state, short, segment)));
+    for (const id of Object.keys(state.seats)) passTime.handle(state, actor(id), { type: "pass_hand_move" }, context);
+    return (passTime.snapshot(state, "player-1", new Set()) as any).outcomeBySegment;
+  };
+  assert.deepEqual(verdicts(RISING), [[], [], [], [], [], []]);
+  // Two empty segments share one reason in the full list, and each gets its own here.
+  const [first, second, ...rest] = verdicts([[], [], ["b1", "b2", "w3"], ["b4", "b5", "w6"], ["w7", "b8"], ["b9", "w10", "w1", "w2"]]);
+  assert.deepEqual([first, second], [["Red segment 1 is empty."], ["Red segment 2 is empty."]]);
+  assert.deepEqual(rest, [[], [], [], []]);
 });
 
 test("going over 24 with the last card lists every broken rule", () => {
