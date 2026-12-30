@@ -118,7 +118,13 @@ most 24 points, but there is no per-drawing stroke or point limit. An optional
 `tool: "fill"` marks a connected-region bucket operation with exactly one
 point. The canvas starts black, and the eraser uses black.
 
-The Durable Object stores the 1600×1000 raster as 32×32 SQLite tiles and keeps
+Each drawing has its own shape, taken from the drawer's screen. Until the first
+stroke the drawer can send `drawing_shape` with an `aspect`; the server limits it
+to 3:4–21:9 and picks a size with about as many pixels as 1600×1000, so no shape
+costs more storage, writes or traffic. The size is in the drawing's metadata
+(`width`, `height`); drawings without one are 1600×1000.
+
+The Durable Object stores the raster as 32×32 SQLite tiles and keeps
 at most ten undo actions per active drawing. Continuous stroke chunks share an
 undo action. Completed Telephone drawings retain their tiles but discard undo
 history; unreferenced boards are removed. Strokes and tile changes are stored

@@ -8,7 +8,7 @@ import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../fa
 import { BUILTIN_WORDS } from "../word-catalog.generated";
 import { DROEWGOEM_WORDS } from "./words.generated";
 import { InvalidStrokeContinuation } from "./tile-store";
-import { DRAWING_COORDINATE_MAX, MAX_BRUSH_WIDTH } from "./raster";
+import { DRAWING_COORDINATE_MAX, DRAWING_HEIGHT, DRAWING_WIDTH, MAX_BRUSH_WIDTH, drawingSize } from "./raster";
 
 type Mode = "rounds" | "telephone";
 type Step = "select" | "draw" | "answer" | "guess" | "reveal" | "error";
@@ -22,7 +22,11 @@ interface Selection {
   groups?: Choice[][];
   picks?: (number | null)[];
 }
-export interface DrawingMeta { id: string; revision: number; undoCount: number; hasDrawing: boolean }
+export interface DrawingMeta {
+  id: string; revision: number; undoCount: number; hasDrawing: boolean;
+  /** In pixels. Missing from drawings made before the shape could differ: those are 1600×1000. */
+  width?: number; height?: number;
+}
 interface Entry { playerId: string; kind: "draw" | "guess"; strokes: Stroke[]; text: string; drawing?: DrawingMeta; sealed?: boolean }
 interface Chain { ownerId: string; prompt: string; entries: Entry[] }
 interface Draft { strokes: Stroke[]; text: string; done: boolean; drawing?: DrawingMeta }
@@ -112,7 +116,9 @@ const activePlayers = (state: DroewgoemState) => state.players.filter(player => 
 const playerFor = (state: DroewgoemState, id: string) => state.players.find(player => player.id === id && player.active);
 const currentDrawer = (state: DroewgoemState) => state.players[state.drawerIndex];
 const selectionCount = (state: DroewgoemState) => state.mode === "telephone" ? state.telephoneWords : Math.min(state.round, 3);
-const newDrawing = (): DrawingMeta => ({ id: crypto.randomUUID(), revision: 0, undoCount: 0, hasDrawing: false });
+const newDrawing = (): DrawingMeta => ({
+  id: crypto.randomUUID(), revision: 0, undoCount: 0, hasDrawing: false, width: DRAWING_WIDTH, height: DRAWING_HEIGHT
+});
 const prompt = (items: Choice[]) => items.map((item, index) => index ? `${item.preSentence} ${item.word}` : item.word).join(" ");
 
 /** What has to match in a guess: letters and digits, without case, accents, spaces or punctuation. */
@@ -755,6 +761,18 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (state.step === "select" && allSelectionsDone(state)) startDrawing(state, now);
         return "save";
       }
+      case "drawing_shape": {
+        // The drawer's screen decides the shape, until the first stroke.
+        if (state.phase !== "playing" || state.step !== "draw" || !player) return "ignore";
+        if (state.mode === "rounds" && currentDrawer(state)?.id !== actor.userId) return "ignore";
+        const drawing = state.mode === "telephone" ? state.drafts[actor.userId]?.drawing : state.drawing;
+        if (!drawing?.width || drawing.id !== message.boardId || drawing.revision > 0) return "ignore";
+        if (typeof message.aspect !== "number" || !Number.isFinite(message.aspect) || message.aspect <= 0) return { error: "Invalid drawing shape." };
+        const size = drawingSize(message.aspect);
+        if (size.width === drawing.width && size.height === drawing.height) return "ignore";
+        Object.assign(drawing, size);
+        return "save";
+      }
       case "stroke":
       case "undo":
       case "clear": {
@@ -770,7 +788,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
             const stroke = parseStroke(message.stroke);
             if (!stroke) return { error: "Invalid drawing stroke." };
             try {
-              Object.assign(drawing, context.drawing.apply(drawing.id, stroke));
+              Object.assign(drawing, context.drawing.apply(drawing.id, stroke, drawing.width, drawing.height));
             } catch (error) {
               if (error instanceof InvalidStrokeContinuation) return { error: "Invalid drawing stroke." };
               throw error;

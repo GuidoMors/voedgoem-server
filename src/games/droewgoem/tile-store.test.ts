@@ -256,3 +256,29 @@ test("Undo reports its tiles compactly, once, and abandoned loads do not block o
     assert.notEqual(store.beginSnapshot(board, "b", "b2", 16_000), null);
   } finally { db.close(); }
 });
+
+test("The drawer sets the shape of a drawing until the first stroke", { skip: sqliteUnavailable }, () => {
+  const { store, db } = storage();
+  try {
+    const context: Context = { connected: new Map(), drawing: {
+      apply: (...args) => store.apply(...args), undo: id => store.undo(id), clear: id => store.clear(id), emit: () => undefined
+    } };
+    const actor = (userId: string): Actor => ({ userId, username: userId, isHost: false, isAdmin: false });
+    const board = { id: "b", revision: 0, undoCount: 0, hasDrawing: false, width: 1600, height: 1000 };
+    const state = {
+      phase: "playing", mode: "telephone", step: "draw", drawingFormat: "tiles", deadline: Date.now() + 60_000, messages: [], strokes: [],
+      players: ["ann", "ben"].map(id => ({ id, username: id, active: true, score: 0, correct: 0 })),
+      drafts: { ann: { strokes: [], text: "", done: false, drawing: board }, ben: { strokes: [], text: "", done: false } }, chains: []
+    } as unknown as Parameters<typeof droewgoem.handle>[0];
+    const shape = (user: string, aspect: unknown, boardId = "b") => droewgoem.handle(state, actor(user), { type: "drawing_shape", boardId, aspect }, context);
+    assert.equal(shape("ben", 2), "ignore");
+    assert.equal(shape("ann", 2, "other"), "ignore");
+    for (const aspect of [0, -1, Infinity, "2"]) assert.equal(typeof shape("ann", aspect), "object");
+    assert.equal(shape("ann", 100), "save");
+    assert.deepEqual([board.width, board.height], [1932, 828]);
+    assert.equal(droewgoem.handle(state, actor("ann"), { type: "stroke", stroke: { id: "s", color: "#ffffff", width: 1, points: [[2000, 2000]] } }, context), "volatile");
+    assert.equal(store.snapshot("b").tiles[0].tile, 61 * 26 - 1);
+    assert.equal(shape("ann", 1), "ignore");
+    assert.deepEqual([board.width, board.height], [1932, 828]);
+  } finally { db.close(); }
+});

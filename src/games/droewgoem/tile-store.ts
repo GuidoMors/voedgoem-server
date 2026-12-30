@@ -1,4 +1,4 @@
-import { DrawingRaster, encodeTile, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, type EncodedTile, type RasterStroke } from "./raster";
+import { DrawingRaster, encodeTile, MAX_TILES, TILE_SIZE, type EncodedTile, type RasterStroke } from "./raster";
 
 type Value = string | number | ArrayBuffer | null;
 interface DrawingSql {
@@ -44,7 +44,8 @@ export class DrawingTileStore {
     else this.sql.exec("INSERT OR REPLACE INTO droew_tiles (board, tile, pixels) VALUES (?, ?, ?)", board, index, new Uint32Array(pixels).buffer);
   }
 
-  apply(boardId: string, stroke: Stroke) {
+  /** The size must stay the same for all strokes of a board. */
+  apply(boardId: string, stroke: Stroke, width?: number, height?: number) {
     return this.transaction(() => {
       const board = this.board(boardId);
       const previous = [...this.sql.exec("SELECT seq, stroke, color, width, tool FROM droew_actions WHERE board = ? ORDER BY seq DESC LIMIT 1", boardId)][0];
@@ -64,7 +65,7 @@ export class DrawingTileStore {
         this.sql.exec("DELETE FROM droew_actions WHERE board = ? AND seq NOT IN (SELECT seq FROM droew_actions WHERE board = ? ORDER BY seq DESC LIMIT ?)", boardId, boardId, UNDO_STEPS);
         this.sql.exec("UPDATE droew_boards SET next_action = ?, baseline = ? WHERE id = ?", action, board.baseline || oldCount >= UNDO_STEPS ? 1 : 0, boardId);
       }
-      const raster = new DrawingRaster(index => this.tile(boardId, index));
+      const raster = new DrawingRaster(index => this.tile(boardId, index), width, height);
       raster.apply(stroke);
       for (const change of raster.changes()) {
         const before = change.before.every(color => color === 0) ? null : new Uint32Array(change.before).buffer;
@@ -134,7 +135,7 @@ export class DrawingTileStore {
     if (typeof board.revision !== "number") throw new Error("Invalid drawing board.");
     const rows = [...this.sql.exec("SELECT tile, pixels FROM droew_tiles WHERE board = ? ORDER BY tile", boardId)];
     for (const row of rows) {
-      if (typeof row.tile !== "number" || row.tile < 0 || row.tile >= TILE_COLUMNS * TILE_ROWS ||
+      if (typeof row.tile !== "number" || row.tile < 0 || row.tile >= MAX_TILES ||
           !(row.pixels instanceof ArrayBuffer) || row.pixels.byteLength !== TILE_SIZE * TILE_SIZE * 4) {
         throw new Error("Invalid stored drawing tile.");
       }
@@ -178,7 +179,7 @@ export class DrawingTileStore {
       if (!snapshot || typeof snapshot.board !== "string" || typeof snapshot.revision !== "number") return null;
       const tiles = [...this.sql.exec("SELECT tile, pixels FROM droew_snapshot_tiles WHERE snapshot = ? AND tile > ? ORDER BY tile LIMIT 16", id, after)];
       for (const tile of tiles) {
-        if (typeof tile.tile !== "number" || tile.tile < 0 || tile.tile >= TILE_COLUMNS * TILE_ROWS ||
+        if (typeof tile.tile !== "number" || tile.tile < 0 || tile.tile >= MAX_TILES ||
             !(tile.pixels instanceof ArrayBuffer) || tile.pixels.byteLength !== TILE_SIZE * TILE_SIZE * 4) {
           throw new Error("Invalid stored drawing snapshot.");
         }

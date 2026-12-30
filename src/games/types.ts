@@ -38,7 +38,7 @@ export interface DrawingEvent {
 }
 
 export interface DrawingContext {
-  apply(boardId: string, stroke: DrawingAction): { revision: number; undoCount: number; hasDrawing: boolean };
+  apply(boardId: string, stroke: DrawingAction, width?: number, height?: number): { revision: number; undoCount: number; hasDrawing: boolean };
   undo(boardId: string): { revision: number; undoCount: number; hasDrawing: boolean; changedTiles: EncodedTile[] } | null;
   clear(boardId: string): number;
   emit(event: DrawingEvent): void;

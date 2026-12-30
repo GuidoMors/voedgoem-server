@@ -3,12 +3,25 @@ export const DRAWING_HEIGHT = 1000;
 export const DRAWING_COORDINATE_MAX = 2000;
 export const MAX_BRUSH_WIDTH = 80;
 export const TILE_SIZE = 32;
+/** The tile grid of a 1600×1000 drawing; other shapes have their own. */
 export const TILE_COLUMNS = Math.ceil(DRAWING_WIDTH / TILE_SIZE);
 export const TILE_ROWS = Math.ceil(DRAWING_HEIGHT / TILE_SIZE);
 const TILE_PIXELS = TILE_SIZE * TILE_SIZE;
+/** No shape needs more tiles than this. */
+export const MAX_TILES = 1700;
+
+/** The drawer's screen decides the shape of a drawing, between an upright 3:4 and a wide 21:9. */
+export const MIN_DRAWING_ASPECT = 3 / 4;
+export const MAX_DRAWING_ASPECT = 21 / 9;
+
+/** Every shape has about as many pixels as 1600×1000, so that none costs more to store or send. */
+export function drawingSize(aspect: number) {
+  const width = Math.round(Math.sqrt(DRAWING_WIDTH * DRAWING_HEIGHT * Math.min(MAX_DRAWING_ASPECT, Math.max(MIN_DRAWING_ASPECT, aspect))));
+  return { width, height: Math.round(DRAWING_WIDTH * DRAWING_HEIGHT / width) };
+}
 
 export function isDrawingTileCursor(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= -1 && value < TILE_COLUMNS * TILE_ROWS;
+  return typeof value === "number" && Number.isInteger(value) && value >= -1 && value < MAX_TILES;
 }
 
 export interface RasterStroke {
@@ -44,7 +57,12 @@ export class DrawingRaster {
   private readonly tiles = new Map<number, Uint32Array>();
   private readonly originals = new Map<number, Uint32Array>();
 
-  constructor(private readonly loadTile: (index: number) => Uint32Array | undefined) {}
+  private readonly columns: number;
+
+  constructor(private readonly loadTile: (index: number) => Uint32Array | undefined,
+    private readonly width = DRAWING_WIDTH, private readonly height = DRAWING_HEIGHT) {
+    this.columns = Math.ceil(width / TILE_SIZE);
+  }
 
   private tile(index: number) {
     let tile = this.tiles.get(index);
@@ -58,13 +76,13 @@ export class DrawingRaster {
   }
 
   private read(x: number, y: number) {
-    const index = Math.floor(y / TILE_SIZE) * TILE_COLUMNS + Math.floor(x / TILE_SIZE);
+    const index = Math.floor(y / TILE_SIZE) * this.columns + Math.floor(x / TILE_SIZE);
     return this.tile(index)[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE];
   }
 
   private write(x: number, y: number, color: number) {
-    if (x < 0 || y < 0 || x >= DRAWING_WIDTH || y >= DRAWING_HEIGHT) return;
-    const index = Math.floor(y / TILE_SIZE) * TILE_COLUMNS + Math.floor(x / TILE_SIZE);
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    const index = Math.floor(y / TILE_SIZE) * this.columns + Math.floor(x / TILE_SIZE);
     const tile = this.tile(index);
     const offset = (y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE;
     if (tile[offset] === color) return;
@@ -76,31 +94,32 @@ export class DrawingRaster {
     if (!stroke.points.length) return;
     const color = Number.parseInt(stroke.color.slice(1), 16);
     const pixel = (point: [number, number]): [number, number] => [
-      Math.min(DRAWING_WIDTH - 1, Math.floor(point[0] * DRAWING_WIDTH / DRAWING_COORDINATE_MAX)),
-      Math.min(DRAWING_HEIGHT - 1, Math.floor(point[1] * DRAWING_HEIGHT / DRAWING_COORDINATE_MAX))
+      Math.min(this.width - 1, Math.floor(point[0] * this.width / DRAWING_COORDINATE_MAX)),
+      Math.min(this.height - 1, Math.floor(point[1] * this.height / DRAWING_COORDINATE_MAX))
     ];
+    const { width, height } = this;
     let [x, y] = pixel(stroke.points[0]);
     if (stroke.tool === "fill") {
       const target = this.read(x, y);
       if (target === color) return;
-      const queue = new Uint32Array(DRAWING_WIDTH * DRAWING_HEIGHT);
+      const queue = new Uint32Array(width * height);
       let head = 0;
       let tail = 0;
       const enqueue = (index: number) => {
-        const col = index % DRAWING_WIDTH;
-        const row = Math.floor(index / DRAWING_WIDTH);
+        const col = index % width;
+        const row = Math.floor(index / width);
         if (this.read(col, row) !== target) return;
         this.write(col, row, color);
         queue[tail++] = index;
       };
-      enqueue(y * DRAWING_WIDTH + x);
+      enqueue(y * width + x);
       while (head < tail) {
         const index = queue[head++];
-        const column = index % DRAWING_WIDTH;
+        const column = index % width;
         if (column > 0) enqueue(index - 1);
-        if (column + 1 < DRAWING_WIDTH) enqueue(index + 1);
-        if (index >= DRAWING_WIDTH) enqueue(index - DRAWING_WIDTH);
-        if (index < DRAWING_WIDTH * (DRAWING_HEIGHT - 1)) enqueue(index + DRAWING_WIDTH);
+        if (column + 1 < width) enqueue(index + 1);
+        if (index >= width) enqueue(index - width);
+        if (index < width * (height - 1)) enqueue(index + width);
       }
       return;
     }

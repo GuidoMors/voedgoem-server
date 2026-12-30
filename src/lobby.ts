@@ -568,7 +568,7 @@ export class Lobby extends DurableObject<Env> {
     const context = () => ({
       connected: this.connectedUserIds(),
       ...(state.game === "droewgoem" ? { drawing: {
-        apply: (boardId: string, stroke: Parameters<DrawingTileStore["apply"]>[1]) => this.drawings().apply(boardId, stroke),
+        apply: (...args: Parameters<DrawingTileStore["apply"]>) => this.drawings().apply(...args),
         undo: (boardId: string) => this.drawings().undo(boardId),
         clear: (boardId: string) => this.drawings().clear(boardId),
         emit: (event: DrawingEvent) => drawingEvents.push(event)

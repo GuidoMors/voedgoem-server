@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DRAWING_COORDINATE_MAX, DRAWING_HEIGHT, DRAWING_WIDTH, DrawingRaster, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, isDrawingTileCursor } from "./raster";
+import { MAX_TILES, drawingSize, DRAWING_COORDINATE_MAX, DRAWING_HEIGHT, DRAWING_WIDTH, DrawingRaster, TILE_COLUMNS, TILE_ROWS, TILE_SIZE, isDrawingTileCursor } from "./raster";
 
 test("Snapshot cursors accept the entire enlarged tile grid", () => {
   assert.equal(isDrawingTileCursor(-1), true);
   assert.equal(isDrawingTileCursor(400), true);
-  assert.equal(isDrawingTileCursor(TILE_COLUMNS * TILE_ROWS - 1), true);
-  for (const cursor of [-2, TILE_COLUMNS * TILE_ROWS, 1.5, "1"]) assert.equal(isDrawingTileCursor(cursor), false);
+  assert.equal(isDrawingTileCursor(MAX_TILES - 1), true);
+  for (const cursor of [-2, MAX_TILES, 1.5, "1"]) assert.equal(isDrawingTileCursor(cursor), false);
 });
 
 test("Raster loads and changes only the tiles touched by a stroke", () => {
@@ -50,3 +50,13 @@ test("Pixel coordinates at the far edge are clamped inside the canvas", () => {
   assert.equal(tile.after[(y % TILE_SIZE) * TILE_SIZE + x % TILE_SIZE], 0xffffff);
 });
 
+
+test("A drawing with another shape is filled to its own edges", () => {
+  for (const aspect of [3 / 4, 21 / 9]) {
+    const { width, height } = drawingSize(aspect);
+    const raster = new DrawingRaster(() => undefined, width, height);
+    raster.apply({ color: "#ffffff", width: 1, points: [[0, 0]], tool: "fill" });
+    const painted = raster.changes().reduce((sum, tile) => sum + tile.after.filter(color => color === 0xffffff).length, 0);
+    assert.equal(painted, width * height);
+  }
+});
