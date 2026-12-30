@@ -238,6 +238,9 @@ Tile codes:
   include completion status; both are shared with all viewers and completion
   persists across reloads; existing matching tray meals are claimed on migration.
   Duplicate recipes can each be claimed once.
+- `act` with `banButton: true` (a click on the button) opens the selection from
+  any position within reach. Test bots can ban when an admin controls them, but
+  Autopilot never presses the button. Imposters and chefs without a ban left get an error.
 - Good Chefs can ban one chef each. The server requires the chef to be beside
   the physical kitchen-ban button; opening or canceling the selection does not
   use the ban, which is consumed only when a ban succeeds. A banned chef can

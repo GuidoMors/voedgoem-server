@@ -876,6 +876,64 @@ test("canceling the kitchen-ban selection preserves the Good Chef's one ban", ()
   assert.equal(state.players[state.order.find(id => id !== regularId && id !== targetId)!].banned, false);
 });
 
+test("a Good Chef standing off-centre against the ban button can still open it and ban", () => {
+  const positions = [
+    // Clicking the button from below, where the click direction becomes diagonal.
+    { x: -0.375, y: 0.4375, message: { type: "act", direction: "up-right", banButton: true } },
+    { x: 0.375, y: 0.4375, message: { type: "act", direction: "up-left", banButton: true } },
+    // Pressed against its side, by click and by keyboard.
+    { x: -0.86, y: 0.3, message: { type: "act", direction: "right", banButton: true } },
+    { x: -0.86, y: 0.3, message: { type: "act" } }
+  ];
+  for (const { x, y, message } of positions) {
+    const state = impastaGame();
+    const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+    const targetId = state.order.find(id => id !== regularId)!;
+    const regular = state.players[regularId];
+    const actor = { userId: regularId, username: regular.username, isHost: false };
+    const grid = cookaloor.snapshot(state, regularId, new Set()).grid;
+    const row = grid.findIndex(line => line.includes("banbutton"));
+    Object.assign(regular, { x: grid[row].indexOf("banbutton") + x, y: row + y, direction: "right" });
+    assert.equal(cookaloor.handle(state, actor, message), "save");
+    assert.equal(regular.banMenuOpen, true);
+    assert.equal(cookaloor.handle(state, actor, { type: "ban", targetId }), "save");
+    assert.equal(state.players[targetId].banned, true);
+  }
+});
+
+test("a controlled test bot can ban, but Autopilot never presses the ban button", () => {
+  const state = cookaloor.create();
+  cookaloor.handle(state, cook, { type: "setMode", mode: "impasta" });
+  for (const id of ["bot-1", "bot-2", "bot-3"]) {
+    cookaloor.handle(state, { userId: id, username: id, isHost: false }, { type: "seat" });
+  }
+  cookaloor.handle(state, cook, { type: "start" });
+  state.countdownEndsAt = Date.now();
+  cookaloor.tick(state);
+  const botId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const targetId = state.order.find(id => id !== botId)!;
+  const actor = { userId: botId, username: botId, isHost: false };
+  faceImpastaTile(state, botId, "banbutton");
+  for (let attempt = 0; attempt < 50; attempt++) {
+    assert.equal((cookaloor.botMove!(state, botId) as { type: string }).type, "move");
+  }
+  assert.equal(cookaloor.handle(state, actor, { type: "act" }), "save");
+  assert.equal(state.players[botId].banMenuOpen, true);
+  assert.equal(cookaloor.handle(state, actor, { type: "ban", targetId }), "save");
+  assert.equal(state.players[targetId].banned, true);
+});
+
+test("clicking the ban button from a distance does not open it", () => {
+  const state = impastaGame();
+  const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
+  const regular = state.players[regularId];
+  faceImpastaTile(state, regularId, "banbutton");
+  regular.y += 3;
+  cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false },
+    { type: "act", direction: "up", banButton: true });
+  assert.equal(regular.banMenuOpen, false);
+});
+
 test("walking away from an open Impasta ban selection does not use the ban", () => {
   const state = impastaGame();
   const regularId = state.order.find(id => state.players[id].impastaRole === "regular")!;
@@ -897,7 +955,7 @@ test("an Impasta cannot open or submit a kitchen ban, even with a stale open men
   const targetId = state.order.find(id => id !== imposterId)!;
   const actor = { userId: imposterId, username: imposter.username, isHost: false };
   faceImpastaTile(state, imposterId, "banbutton");
-  assert.equal(cookaloor.handle(state, actor, { type: "act" }), "ignore");
+  assert.deepEqual(cookaloor.handle(state, actor, { type: "act" }), { error: "You cannot ban anyone." });
   assert.equal(cookaloor.snapshot(state, imposterId, new Set()).canBan, false);
   imposter.banMenuOpen = true;
   assert.equal(cookaloor.handle(state, actor, { type: "ban", targetId }), "ignore");
@@ -964,9 +1022,9 @@ test("banning an imposter reveals the role but does not end Impasta or waive rec
   const regular = state.players[regularId];
   const imposter = state.players[imposterId];
   faceImpastaTile(state, imposterId, "banbutton");
-  assert.equal(cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, {
+  assert.deepEqual(cookaloor.handle(state, { userId: imposterId, username: imposter.username, isHost: false }, {
     type: "act", direction: imposter.direction
-  }), "ignore");
+  }), { error: "You cannot ban anyone." });
   assert.equal(imposter.banMenuOpen, false);
   faceImpastaTile(state, regularId, "banbutton");
   cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
@@ -988,9 +1046,9 @@ test("banning an imposter reveals the role but does not end Impasta or waive rec
     type: "ban", targetId: state.order.find(id => id !== regularId && id !== imposterId)!
   }), "ignore");
   faceImpastaTile(state, regularId, "banbutton");
-  assert.equal(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
+  assert.deepEqual(cookaloor.handle(state, { userId: regularId, username: regular.username, isHost: false }, {
     type: "act", direction: regular.direction
-  }), "ignore", "a regular chef cannot reopen the menu after using their ban");
+  }), { error: "You have already used your ban." }, "a regular chef cannot reopen the menu after using their ban");
   cookaloor.tick(state);
   assert.equal(state.phase, "playing", "removing every imposter is not an immediate regular-chef win");
 });

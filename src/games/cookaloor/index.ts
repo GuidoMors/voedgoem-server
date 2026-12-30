@@ -400,6 +400,24 @@ function targetCoords(player: CookPlayer) {
   };
 }
 
+const DIRECTIONS: Direction[] = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right"];
+
+function reachesBanButton(state: CookaloorState, player: CookPlayer) {
+  return DIRECTIONS.some(direction => {
+    const target = targetCoords({ ...player, direction });
+    return getTile(state, target.x, target.y) === "banbutton";
+  });
+}
+
+// A chef pressed sideways against the button can aim at the empty floor one row below it.
+function facesBanButton(state: CookaloorState, player: CookPlayer) {
+  const target = targetCoords(player);
+  if (getTile(state, target.x, target.y) === "banbutton") return true;
+  return (player.direction === "left" || player.direction === "right") &&
+    floorTile(getTile(state, target.x, target.y)) && !groundAt(state, target.x, target.y) &&
+    getTile(state, target.x, Math.floor(player.y + 0.5)) === "banbutton";
+}
+
 function closestItem(state: CookaloorState, player: CookPlayer) {
   const left = player.direction.endsWith("left");
   const right = player.direction.endsWith("right");
@@ -972,7 +990,9 @@ export const cookaloor: GameModule<CookaloorState> = {
   botMove(state, botId) {
     const player = state.players[botId];
     if (!player || state.phase !== "playing" || startCountdownSeconds(state) > 0) return null;
-    if (!player.banned && Math.random() < 0.5) return { type: "act", direction: player.direction };
+    // Autopilot never bans; an admin controlling the bot still can.
+    const atBanButton = state.mode === "impasta" && facesBanButton(state, player);
+    if (!player.banned && !atBanButton && Math.random() < 0.5) return { type: "act", direction: player.direction };
     const directions: Direction[] = ["up", "down", "left", "right"];
     return { type: "move", direction: directions[Math.floor(Math.random() * directions.length)] };
   },
@@ -1277,8 +1297,7 @@ export const cookaloor: GameModule<CookaloorState> = {
       const target = state.players[targetId];
       if (!player || player.impastaRole !== "regular" || player.banned || player.banUsed || !player.banMenuOpen) return "ignore";
       if (!target || targetId === actor.userId || target.banned) return { error: "Choose another chef who is still in the kitchen." };
-      const position = targetCoords(player);
-      if (getTile(state, position.x, position.y) !== "banbutton") {
+      if (!reachesBanButton(state, player)) {
         player.banMenuOpen = false;
         return { error: "Stand by the kitchen ban button before choosing a chef." };
       }
@@ -1306,8 +1325,9 @@ export const cookaloor: GameModule<CookaloorState> = {
       const target = targetCoords(player);
       const tile = getTile(state, target.x, target.y);
       const def = TILES[tile];
-      if (state.mode === "impasta" && def?.action === "ban") {
-        if (player.impastaRole !== "regular" || player.banUsed || player.id.startsWith("bot-")) return "ignore";
+      if (state.mode === "impasta" && (message.banButton === true ? reachesBanButton(state, player) : facesBanButton(state, player))) {
+        if (player.impastaRole !== "regular") return { error: "You cannot ban anyone." };
+        if (player.banUsed) return { error: "You have already used your ban." };
         player.banMenuOpen = true;
         return "save";
       }
