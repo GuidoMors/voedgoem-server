@@ -3,7 +3,7 @@ import { addItem, cardParameter, factionKinOf, hasCard } from "./cards";
 import { gainInfluence, influence, spendInfluence } from "./hanshu";
 import { KINS } from "./kins";
 import { canReclaim } from "./archeology";
-import { ARK_BOARD, BASIC_RESOURCES, armyLimit, arkBoardOf, blueprintInfo, buildPower, canAfford, costError, costOf, footprint, freeBuild, payCost, placeBuilding, placementError, placements, smithDiscount, type Cost, type Placement } from "./buildings";
+import { ARK_BOARD, BASIC_RESOURCES, armyLimit, arkBoardOf, blueprintInfo, buildPower, canAfford, costError, costOf, footprint, freeBuild, payCost, placeBuilding, placementError, placements, smithDiscount, wallTiles, type Cost, type Placement } from "./buildings";
 import { activationError, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import { activeLaws, discardLaw, forbiddenBy } from "./laws";
 import { breakOnAttack } from "./treaties";
@@ -74,7 +74,7 @@ export function demolishOptions(state: KinState, player: string): DemolishOption
   return state.buildings
     .filter(building => building.def !== "guild-hall" && building.def !== GREAT_TREE && (building.tile >= 0
       ? building.kind === "edge"
-        ? footprint(building).some(tile => armyOnTile(state, player, tile))
+        ? wallTiles(building).some(tile => armyOnTile(state, player, tile))
         : building.owner === player && armyOnTile(state, player, building.tile)
       : building.tile === ARK_BOARD && building.kind === "slice" && building.owner === player && state.buildings.some(ark => ark.def === "the-ark" && ark.owner === player && ark.tile >= 0 && armyOnTile(state, player, ark.tile))))
     .map(building => {

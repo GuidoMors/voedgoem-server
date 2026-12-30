@@ -166,6 +166,7 @@ test("Roads and Walls must not touch the ocean, a Fort must not be on ocean, and
   village(state);
   const [a, b] = neighbors(HOME);
   assert.equal(placementError(state, "p1", "road", { tile: HOME, to: a }), null);
+  assert.equal(placementError(state, "p1", "wall", { tile: HOME, side: side(HOME, b) }), null);
   state.tiles[a].terrain = "ocean";
   assert.match(placementError(state, "p1", "road", { tile: HOME, to: a }) ?? "", /ocean/);
   assert.match(placementError(state, "p1", "wall", { tile: HOME, side: side(HOME, a) }) ?? "", /ocean/);
@@ -174,8 +175,13 @@ test("Roads and Walls must not touch the ocean, a Fort must not be on ocean, and
 
   placeBuilding(state, "p1", "road", { tile: HOME, to: b });
   assert.match(placementError(state, "p1", "road", { tile: b, to: HOME }) ?? "", /already/);
-  placeBuilding(state, "p1", "wall", { tile: HOME, side: side(HOME, b) });
-  assert.match(placementError(state, "p1", "wall", { tile: b, side: side(b, HOME) }) ?? "", /already a wall/);
+  // A Wall is next to all 4 tiles it touches: an ocean at the end of the edge is also too close.
+  const away = neighbors(HOME).find(tile => tile !== a && !neighbors(a).includes(tile))!;
+  assert.equal(neighbors(a).includes(b), true);
+  assert.match(placementError(state, "p1", "wall", { tile: HOME, side: side(HOME, b) }) ?? "", /ocean/);
+  assert.equal(placementError(state, "p1", "wall", { tile: HOME, side: side(HOME, away) }), null);
+  placeBuilding(state, "p1", "wall", { tile: HOME, side: side(HOME, away) });
+  assert.match(placementError(state, "p1", "wall", { tile: away, side: side(away, HOME) }) ?? "", /already a wall/);
   // A road may cross a wall.
   assert.equal(state.buildings.filter(building => building.def === "road")[0].owner, null);
 

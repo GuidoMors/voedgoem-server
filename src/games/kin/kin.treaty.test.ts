@@ -416,6 +416,14 @@ test("breaking a Vassal Treaty costs the vassal a hostage and its gold", () => {
   breakOnAttack(state, "p1", "p2");
   assert.equal(state.players.p1.resources.gold, 0);
   assert.equal(state.players.p2.resources.gold, 10);
+  // The Lord chooses which character.
+  const reaction = state.play!.reactions![0];
+  assert.equal(reaction.owner, "p2");
+  assert.ok(reaction.options.length > 1);
+  const chosen = reaction.options[reaction.options.length - 1].id;
+  assert.match(dispatch(state, act("reactionRespond", "p1", { choices: [chosen] })) ?? "", /not yours/);
+  assert.equal(dispatch(state, act("reactionRespond", "p2", { choices: [chosen] })), null);
+  assert.equal(state.cards[chosen].hostageOf, "p1");
   const hostage = Object.values(state.cards).find(card => card.hostageOf === "p1")!;
   assert.equal(hostage.owner, "p2");
   assert.equal(courtOf(state, "p1", "vassal-ban").length, 1);
@@ -446,11 +454,16 @@ test("an Access Treaty is permission to leave a tile next to the giver's army, a
   assert.equal(hasCard(state, "p1", "imperial-roads"), true);
 });
 
-test("refusing a River Toll is the reason on the ban it costs", () => {
+test("refusing a River Toll is the reason on the ban it costs, and keeps the Access Treaty", () => {
   const state = playing("hammers");
   give(state, "p2", "access-treaty", "p1");
+  give(state, "p2", "peace-treaty", "p1");
+  const gold = state.players.p1.resources.gold;
   answerRiverToll(state, { kind: "river-toll-pay", owner: "p1", title: "", text: "", options: [], min: 1, max: 1, data: { mover: "p1", demander: "p2" } }, ["decline"]);
-  assert.deepEqual(courtOf(state, "p1", "access-ban").map(item => item.reason), [{ kind: "toll", player: "p2" }]);
+  assert.deepEqual(courtOf(state, "p1", "peace-ban").map(item => item.reason), [{ kind: "toll", player: "p2" }]);
+  assert.equal(courtOf(state, "p2", "access-treaty").length, 1);
+  assert.equal(courtOf(state, "p1", "access-ban").length, 0);
+  assert.equal(state.players.p1.resources.gold, gold - 1);
 });
 
 test("a promise not to use an action has a duration and breaks by itself when the giver uses that action", () => {

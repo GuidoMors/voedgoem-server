@@ -379,10 +379,10 @@ export function activateAbility(state: KinState, player: string, action: Record<
   else if (id === "horned-hoof") {
     state.players[player].resources.mana -= 1;
     const target = state.armies.find(army => army.id === action.army)!;
-    breakOnAttack(state, player, target.owner);
     target.strength -= 1;
     state.armies = state.armies.filter(army => army.strength > 0);
     announce(state, `${name(state, player)}'s Horned Hoof trampled an army of ${name(state, target.owner)}.`);
+    breakOnAttack(state, player, target.owner);
   } else if (id === "dinker") {
     const pay = String(action.pay);
     state.players[player].resources[pay] -= 1;
@@ -405,10 +405,10 @@ export function activateAbility(state: KinState, player: string, action: Record<
   } else if (id === "aurosphoros") {
     state.players[player].resources.mana -= 2;
     const target = state.armies.find(army => army.id === action.army)!;
-    breakOnAttack(state, player, target.owner);
     target.strength -= 3;
     state.armies = state.armies.filter(army => army.strength > 0);
     announce(state, `${name(state, player)}'s Aurosphoros fired its Barrage Cannon at an army of ${name(state, target.owner)}.`);
+    breakOnAttack(state, player, target.owner);
   }
   else if (id === "lumon") {
     state.players[player].resources.mana -= 4;
@@ -445,11 +445,11 @@ export function activateAbility(state: KinState, player: string, action: Record<
   } else if (id === "daxgrim") {
     state.players[player].resources.gold -= 2;
     const from = state.armies.find(army => army.id === action.from)!;
-    breakOnAttack(state, player, from.owner);
     from.strength -= 1;
     state.armies.find(army => army.id === action.to)!.strength += 1;
     state.armies = state.armies.filter(army => army.strength > 0);
     announce(state, `${name(state, player)}'s Daxgrim took 1 strength from an army of ${name(state, from.owner)} with Arkenax.`);
+    breakOnAttack(state, player, from.owner);
   } else if (id === "uhzrun") {
     const stone = action.amount as number;
     state.players[player].resources.stone -= stone;
@@ -511,5 +511,6 @@ export function flee(state: KinState, player: string, action: Record<string, unk
   relocate(state, army, action.tile as number);
   play.battle = null;
   announce(state, `${name(state, player)}'s army fled from ${name(state, battle.attacker)}'s attack with Znort: the battle is cancelled.`);
+  breakOnAttack(state, battle.attacker, player);
   endTurn(state);
 }

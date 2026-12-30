@@ -92,7 +92,7 @@ export function thrallInBattle(state: KinState, deep: string, general: string): 
   return true;
 }
 
-// A Move that would bring an army next to an army of the Deep Ones with the Chosen Thrall tapped for it: true when the Move is cancelled.
+// A Move that ended next to an army of the Deep Ones, with the Chosen Thrall tapped for it: true when the character joined their court.
 export function thrallInMove(state: KinState, move: MoveState, tile: number): boolean {
   if (move.source.kind !== "character") return false;
   for (const deep of Object.keys(state.thralls ?? {})) {

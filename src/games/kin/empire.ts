@@ -3,6 +3,7 @@ import { addItem, cardParameter } from "./cards";
 import { KIN_RULES } from "./cards.data";
 import { recruitOptions } from "./control";
 import { naturalOrder, placesComponents } from "./draft";
+import { kinById } from "./kins";
 import { activationError, adjacent, beginChapterPlay, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import { addArmy, addBuilding } from "./setup";
 import type { Building, KinState } from "./types";
@@ -14,7 +15,9 @@ import { TILE_COUNT, tileDistance } from "./world";
 export const CITY_STATES = "city-states";
 export const CITY_STATES_NAME = "the City States";
 export const isPlayer = (state: KinState, id: string | null | undefined): id is string => !!id && id in state.players;
-export const ownerName = (state: KinState, id: string) => id === CITY_STATES ? CITY_STATES_NAME : state.players[id].username;
+export const ownerName = (state: KinState, id: string) => id === CITY_STATES ? CITY_STATES_NAME
+  // The Grand Observatory hands out treaties of Kin that are not in the game: "kin:<id>".
+  : id.startsWith("kin:") ? kinById(id.slice(4))?.name ?? id.slice(4) : state.players[id].username;
 
 const NEUTRAL = ["neutral-village", "neutral-city"];
 const CARDS = ["unify", "surpress", "demagogue", "neutral-city"];
@@ -149,7 +152,7 @@ const surpressSource = (state: KinState, player: string, action: Record<string, 
 export function validateSurpress(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = surpressSource(state, player, action);
   if (typeof source === "string") return source;
-  if (authority(state, player) < authorityCost()) return `Surpress costs ${authorityCost()} authority.`;
+  if (authority(state, player) < authorityCost()) return `Suppress costs ${authorityCost()} authority.`;
   return surpressOptions(state, player).includes(String(action.army)) ? null : "Choose one of your armies below maximum strength on a Barracks or other building you can Recruit on.";
 }
 

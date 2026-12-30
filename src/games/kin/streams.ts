@@ -55,13 +55,14 @@ export function answerRiverToll(state: KinState, reaction: ReactionState, choice
     if (choices.length === 0) return;
     state.play!.reactions!.unshift({
       kind: "river-toll-pay", owner: mover, title: "River Toll",
-      text: state.players[demander].username + " demands 1 gold for crossing their river. Pay, or break all treaties with them.",
+      text: state.players[demander].username + " demands 1 gold for crossing their river. Pay, or break your treaties with them, except Access Treaties.",
       options: [...(amount(state, mover, "gold") >= 1 ? [{ id: "pay", label: "Pay 1 gold" }] : []), { id: "decline", label: "Decline and break treaties" }], min: 1, max: 1,
       data: { mover, demander }
     });
     return;
   }
-  const treaties = state.items.filter(item => treatyType(item.def) && ((item.giver === mover && item.owner === demander) || (item.giver === demander && item.owner === mover)));
+  // An Access Treaty stays: without it the army could be stuck on a building of the demander.
+  const treaties = state.items.filter(item => treatyType(item.def) && treatyType(item.def) !== "access" && ((item.giver === mover && item.owner === demander) || (item.giver === demander && item.owner === mover)));
   if (choices[0] === "pay") {
     const paid = 1;
     state.players[mover].resources.gold = amount(state, mover, "gold") - paid;
@@ -70,10 +71,12 @@ export function answerRiverToll(state: KinState, reaction: ReactionState, choice
     return;
   }
   for (const treaty of treaties) if (state.items.includes(treaty)) breakTreaty(state, mover, treaty, { kind: "toll", player: demander });
-  const paid = Math.min(treaties.length, amount(state, mover, "gold"));
+  // Student of the Ways keeps a Faction Treaty from breaking, so it costs nothing.
+  const broken = treaties.filter(treaty => !state.items.includes(treaty)).length;
+  const paid = Math.min(broken, amount(state, mover, "gold"));
   state.players[mover].resources.gold = amount(state, mover, "gold") - paid;
   state.players[demander].resources.gold = amount(state, demander, "gold") + paid;
-  announce(state, name(state, mover) + " declined the River Toll, broke " + treaties.length + " treaties and paid " + paid + " gold.");
+  announce(state, name(state, mover) + " declined the River Toll, broke " + broken + (broken === 1 ? " treaty" : " treaties") + " and paid " + paid + " gold.");
 }
 // --- River Roamers ---
 
@@ -171,9 +174,11 @@ export function pleaRespond(state: KinState, accept: boolean) {
   // In older games the defender could still flee after the plea: that battle is over already.
   if (!play.battle) return;
   if (!accept) {
+    const { attacker } = play.battle;
     play.battle = null;
     play.passes = 0;
     announce(state, `${name(state, consent.owner)} declined Qumono's Merciful Plea: the battle is cancelled.`);
+    breakOnAttack(state, attacker, consent.player);
     return endTurn(state);
   }
   const paid = Math.min(PLEA_COST, amount(state, consent.owner, "gold"));
@@ -199,7 +204,7 @@ export function tsunamiTargets(state: KinState, player: string): string[] {
 export function tsunami(state: KinState, player: string, buildingId: string) {
   const building = state.buildings.find(candidate => candidate.id === buildingId)!;
   state.players[player].resources.mana = amount(state, player, "mana") - TSUNAMI_COST;
-  breakOnAttack(state, player, building.owner!);
   destroy(state, building);
   announce(state, `${name(state, player)}'s Sunumo sent a tsunami over a ${buildingById(building.def)?.name ?? building.def} of ${name(state, building.owner!)}.`);
+  breakOnAttack(state, player, building.owner!);
 }

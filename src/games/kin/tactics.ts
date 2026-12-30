@@ -6,14 +6,16 @@ import { endTurn } from "./play";
 import { eventOrder } from "./commonwealth";
 import { nextInt, shuffle } from "./rng";
 import { SUBTERFUGE_CARDS, TACTICS_CARDS } from "./tactics.data";
+import { showResult } from "./messages";
 import { PUBLIC_ZONE, RESEARCH_ZONE, makePublic } from "./tech";
 import { holdsTreaty, removeItem, treatyType } from "./treaties";
 import { hear, tileName } from "./history";
 import { ownerName } from "./empire";
-import type { Army, BarterGoods, BarterOffer, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
+import type { Army, BarterGoods, BarterOffer, BarterPlay, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
 
 // Tactics and Subterfuge (24-tactics-subterfuge.md). The Tactician event auctions a card of the tactics deck. Tactics cards are
-// held open in a court and played for a one-time effect. A secret tactics card gives a hidden subterfuge card that triggers by itself.
+// held open in a court and played for a one-time effect. A secret tactics card gives a hidden subterfuge card, which its holder plays when
+// its condition holds: in secret with a Barter, when they defend, or in answer to a card (Retaliation).
 
 export interface TacticsCard {
   id: string;
@@ -47,6 +49,7 @@ export function announce(state: KinState, text: string) {
   hear(text);
   const play = state.play!;
   play.notice = { id: (play.notice?.id ?? 0) + 1, text };
+  showResult(state, { kind: "notice", text });
 }
 
 // The players who know a Science: only the owner when it is in a court, everybody when it is public.
@@ -177,6 +180,7 @@ export function resumeAuction(state: KinState, activator: string, card: string) 
   if (order.length === 0) {
     board.discard.push(card);
     play.auctionResult = { id: (play.auctionResult?.id ?? 0) + 1, card, winner: null, bid: 0 };
+    showResult(state, { kind: "auction", auction: play.auctionResult });
     return endTurn(state);
   }
   play.auction = { activator, card, order, active: [...order], bid: 0, leader: null };
@@ -242,6 +246,7 @@ function finishAuction(state: KinState) {
     } else (board.hands[auction.leader] ??= []).push(auction.card);
   } else board.discard.push(auction.card);
   play.auctionResult = { id: (play.auctionResult?.id ?? 0) + 1, card: auction.card, winner: auction.leader, bid: auction.bid };
+  showResult(state, { kind: "auction", auction: play.auctionResult });
   // Quantum Collapse: the winner of a secret bid chooses which subterfuge card to draw.
   if (quantum.length >= 2) {
     play.quantum = { player: auction.leader!, kind: "subterfuge", options: quantum, pick: 1, activator: auction.activator };
@@ -342,15 +347,28 @@ function retaliationTargets(state: KinState, player: string, card: string): Targ
   }) ?? [];
 }
 
-// Retaliation in a player's hand: the card is spent and true is returned.
-function retaliates(state: KinState, player: string): boolean {
-  const board = subterfugeBoard(state);
-  const hand = board.hands[player] ?? [];
-  const index = hand.indexOf("retaliation");
-  if (index < 0) return false;
-  hand.splice(index, 1);
-  board.discard.push("retaliation");
-  return true;
+const holdsRetaliation = (state: KinState, player: string) => subterfugeOf(state, player).includes("retaliation");
+
+// A card hits a player who holds Retaliation: they choose whether to play it. Nobody else may see who is asked (see index.ts).
+// TODO: the pause itself still gives away that somebody holds the card; see "Subterfuge cards" in README.md.
+function askRetaliation(state: KinState, owner: string, text: string, data: Record<string, string>) {
+  (state.play!.reactions ??= []).push({
+    kind: "retaliate", owner, title: "Retaliation", text: `${text} You can play Retaliation to turn it around, or keep your card.`,
+    options: [{ id: "play", label: "Play Retaliation" }], min: 0, max: 1, data
+  });
+}
+
+export function answerRetaliate(state: KinState, reaction: ReactionState, play: boolean) {
+  const data = reaction.data as Record<string, string>;
+  if (play) spend(state, reaction.owner, "retaliation");
+  if (data.by) {
+    applyBarterPlay(state, { by: data.by, other: reaction.owner, card: data.card }, play);
+    return continueBarterPlays(state);
+  }
+  if (play) turnTactic(state, data.player, data.card, data.target, reaction.owner);
+  else applyPlayed(state, data.player, data.card, data.target);
+  // Its player may still have to choose what the card hits instead.
+  if (!state.play!.reactions!.length) finishTurn(state);
 }
 
 function disband(state: KinState, army: Army) {
@@ -364,13 +382,48 @@ function applyTactic(state: KinState, card: string, target: string) {
   else if (card === "shoulders-of-giants") makePublic(state, state.items.find(item => item.id === target)!);
 }
 
-// Playing a tactics card uses the turn, like any other action.
-export function playTactic(state: KinState, player: string, action: Record<string, unknown>) {
-  resolveTactic(state, player, action);
-  // Retaliation: the turn ends once its player has chosen the target.
-  if (state.play!.reactions?.length) return;
+function finishTurn(state: KinState) {
   state.play!.passes = 0;
   endTurn(state);
+}
+
+const targetLabel = (state: KinState, player: string, card: string, target: string) => tacticTargets(state, player, card)?.find(choice => choice.id === target)?.label;
+
+function applyPlayed(state: KinState, player: string, card: string, target: string) {
+  const label = targetLabel(state, player, card, target);
+  applyTactic(state, card, target);
+  announce(state, `${name(state, player)} played ${cardName(card)}: ${label}.`);
+}
+
+// Playing a tactics card uses the turn, like any other action. The card goes to the discard pile.
+export function playTactic(state: KinState, player: string, action: Record<string, unknown>) {
+  const card = String(action.card);
+  const target = String(action.target ?? "");
+  discardTactic(state, player, card);
+  if (card === "great-archeologist") {
+    tacticsBoard(state).archeologists.push(player);
+    announce(state, `${name(state, player)} played ${cardName(card)}: their Explore this round has the outcome they choose.`);
+    return finishTurn(state);
+  }
+  const victim = victimOf(state, card, target);
+  if (victim && victim !== player && holdsRetaliation(state, victim)) {
+    return askRetaliation(state, victim, `${name(state, player)} played ${cardName(card)} on ${targetLabel(state, player, card, target)}.`, { player, card, target });
+  }
+  applyPlayed(state, player, card, target);
+  finishTurn(state);
+}
+
+// Retaliation turns a tactics card of `player` around. With more than one possible target its player chooses.
+function turnTactic(state: KinState, player: string, card: string, target: string, victim: string) {
+  const label = targetLabel(state, player, card, target);
+  const options = retaliationTargets(state, player, card);
+  if (options.length === 1) applyTactic(state, card, options[0].id);
+  if (options.length > 1) (state.play!.reactions ??= []).push({
+    kind: "retaliation", owner: victim, title: "Retaliation",
+    text: `${state.players[player].username} played ${cardName(card)} on ${label}. Your Retaliation turns it around: choose what it hits instead.`,
+    options, min: 1, max: 1, data: { player, card }
+  });
+  announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${options.length > 1 ? "they choose what it hits instead" : options.length === 1 ? "it hit them instead" : "it had no effect"}.`);
 }
 
 // The player of Retaliation chose what the tactics card hits instead.
@@ -378,33 +431,7 @@ export function answerRetaliation(state: KinState, reaction: ReactionState, targ
   const { player, card } = reaction.data as { player: string; card: string };
   applyTactic(state, card, target);
   announce(state, `${name(state, reaction.owner)}'s Retaliation turned ${cardName(card)} on ${name(state, player)}: ${reaction.options.find(option => option.id === target)?.label}.`);
-  state.play!.passes = 0;
-  endTurn(state);
-}
-
-// The card goes to the discard pile. Retaliation turns an effect against another player around.
-function resolveTactic(state: KinState, player: string, action: Record<string, unknown>) {
-  const card = String(action.card);
-  let target = String(action.target ?? "");
-  const label = tacticTargets(state, player, card)?.find(choice => choice.id === target)?.label;
-  discardTactic(state, player, card);
-  if (card === "great-archeologist") {
-    tacticsBoard(state).archeologists.push(player);
-    return announce(state, `${name(state, player)} played ${cardName(card)}: their Explore this round has the outcome they choose.`);
-  }
-  const victim = victimOf(state, card, target);
-  if (victim && victim !== player && retaliates(state, victim)) {
-    const options = retaliationTargets(state, player, card);
-    if (options.length === 1) applyTactic(state, card, options[0].id);
-    if (options.length > 1) (state.play!.reactions ??= []).push({
-      kind: "retaliation", owner: victim, title: "Retaliation",
-      text: `${state.players[player].username} played ${cardName(card)} on ${label}. Your Retaliation turns it around: choose what it hits instead.`,
-      options, min: 1, max: 1, data: { player, card }
-    });
-    return announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${options.length > 1 ? "they choose what it hits instead" : options.length === 1 ? "it hit them instead" : "it had no effect"}.`);
-  }
-  applyTactic(state, card, target);
-  announce(state, `${name(state, player)} played ${cardName(card)}: ${label}.`);
+  finishTurn(state);
 }
 
 // --- Subterfuge ---
@@ -439,37 +466,58 @@ function barterEffect(state: KinState, card: string, by: string, other: string) 
   }
 }
 
-// After a successful Barter the subterfuge cards of the two players trigger when their condition holds.
-export function onBarter(state: KinState, offer: BarterOffer) {
-  const defs = [...offer.give.treaties, ...offer.take.treaties].map(id => state.items.find(item => item.id === id)?.def).concat(offer.mint.map(entry => entry.def));
-  for (const holder of [offer.from, offer.to]) {
-    const other = holder === offer.from ? offer.to : offer.from;
-    const gives = holder === offer.from ? offer.give : offer.take;
-    const gets = holder === offer.from ? offer.take : offer.give;
-    const mintGives = offer.mint.some(entry => (entry.giver === "from") === (holder === offer.from));
-    const mintGets = offer.mint.some(entry => (entry.giver === "from") !== (holder === offer.from));
-    const conditions: Record<string, boolean> = {
-      reconnaissance: defs.includes("access-treaty") || defs.includes("promise-treaty"),
-      "bank-heist": (gives.resources.gold ?? 0) > 0,
-      "feigned-allegiance": defs.includes("faction-treaty") && !state.items.some(item => item.def === "faction-treaty" && item.zone === `court:${holder}` && item.giver === other)
-        && state.items.some(item => item.def === "faction-treaty" && item.zone === `court:${other}` && item.giver === holder),
-      "trojan-trade": (nonEmpty(gives) || mintGives) && !nonEmpty(gets) && !mintGets
-    };
-    for (const card of [...subterfugeOf(state, holder)]) {
-      if (!conditions[card] || !subterfugeOf(state, holder).includes(card)) continue;
-      if (hasCard(state, other, VEIL)) continue;
-      spend(state, holder, card);
-      const turned = retaliates(state, other);
-      barterEffect(state, card, turned ? other : holder, turned ? holder : other);
-      announce(state, `${name(state, holder)} played ${cardName(card)} against ${name(state, other)}${turned ? ", but " + name(state, other) + " played Retaliation: it hit them instead" : ""}.`);
-    }
-  }
+// The subterfuge cards that `holder` could play with this Barter, looked at before anything has changed hands. The browser shows the
+// same choice while an offer is being made (subterfuge.ts in the frontend).
+export function barterCards(state: KinState, offer: BarterOffer, holder: string): string[] {
+  const from = holder === offer.from;
+  const other = from ? offer.to : offer.from;
+  if (hasCard(state, other, VEIL)) return [];
+  const gives = from ? offer.give : offer.take;
+  const gets = from ? offer.take : offer.give;
+  const mintGives = offer.mint.filter(entry => (entry.giver === "from") === from).map(entry => entry.def);
+  const mintGets = offer.mint.filter(entry => (entry.giver === "from") !== from).map(entry => entry.def);
+  const conditions: Record<string, boolean> = {
+    reconnaissance: [...mintGives, ...mintGets].some(def => def === "access-treaty" || def === "promise-treaty"),
+    "bank-heist": (gives.resources.gold ?? 0) > 0,
+    "feigned-allegiance": mintGives.includes("faction-treaty") && !mintGets.includes("faction-treaty") && !holdsTreaty(state, holder, other, "faction"),
+    "trojan-trade": (nonEmpty(gives) || mintGives.length > 0) && !nonEmpty(gets) && mintGets.length === 0
+  };
+  return subterfugeOf(state, holder).filter(card => conditions[card]);
 }
 
-// Counterattack: when the defender is attacked, the attacking army loses up to 3 strength. Returns true when that disbands it,
+// The reason a player cannot play this subterfuge card with the Barter; null when they can, or when they play none.
+export function barterCardError(state: KinState, offer: BarterOffer, holder: string, card: unknown): string | null {
+  if (card === undefined || card === null) return null;
+  return barterCards(state, offer, holder).includes(String(card)) ? null : "You cannot play that subterfuge card with this Barter.";
+}
+
+function applyBarterPlay(state: KinState, { by, other, card }: BarterPlay, turned: boolean) {
+  barterEffect(state, card, turned ? other : by, turned ? by : other);
+  announce(state, `${name(state, by)} played ${cardName(card)} against ${name(state, other)}${turned ? ", but " + name(state, other) + " played Retaliation: it hit them instead" : ""}.`);
+}
+
+// After an accepted Barter: the chosen subterfuge cards take effect one by one, that of the player who made the offer first. Then the
+// turn ends.
+export function continueBarterPlays(state: KinState) {
+  const play = state.play!;
+  while (play.barterPlays?.length) {
+    const next = play.barterPlays.shift()!;
+    spend(state, next.by, next.card);
+    if (holdsRetaliation(state, next.other)) {
+      return askRetaliation(state, next.other, `${name(state, next.by)} played ${cardName(next.card)} against you.`, { by: next.by, card: next.card });
+    }
+    applyBarterPlay(state, next, false);
+  }
+  delete play.barterPlays;
+  finishTurn(state);
+}
+
+export const canCounterattack = (state: KinState, defender: string, attacker: string) =>
+  subterfugeOf(state, defender).includes("counterattack") && !hasCard(state, attacker, VEIL);
+
+// Counterattack, when the defender chose to play it: the attacking army loses up to 3 strength. Returns true when that disbands it,
 // which skips the effects of the Battle.
 export function counterattack(state: KinState, defender: string, attacker: string, army: Army): boolean {
-  if (!subterfugeOf(state, defender).includes("counterattack") || hasCard(state, attacker, VEIL)) return false;
   spend(state, defender, "counterattack");
   army.strength = Math.max(0, army.strength - 3);
   const gone = army.strength === 0;

@@ -78,7 +78,7 @@ function describe(state: KinState, action: Action): string | Line | null {
     case "driftingCitadel": return `moved the Ark to ${tileName(action.tile)}.`;
     case "craftdwarves": return `used Craftdwarves with ${source()}.`;
     case "unify": return `unified ${buildingText()}.`;
-    case "surpress": return `used Surpress for ${armyText()}.`;
+    case "surpress": return `used Suppress for ${armyText()}.`;
     case "research": return `researched ${cardName(item(action.tech)?.def ?? action.tech)}, using ${source()}.`;
     case "publicize": return `publicized ${cardName(item(action.tech)?.def ?? action.tech)}, using ${source()}.`;
     case "battle": {
@@ -89,6 +89,8 @@ function describe(state: KinState, action: Action): string | Line | null {
     case "battleRespond": return typeof action.general === "string" ? `defended with ${characterById(action.general)?.name ?? cardName(item(action.general)?.def ?? action.general)}.` : "defended without a general.";
     case "reactionRespond": {
       const reaction = state.play!.reactions![0];
+      // Only an announcement tells that Retaliation was played: keeping it stays a secret.
+      if (reaction.kind === "retaliate") return null;
       const chosen = Array.isArray(action.choices) ? action.choices : [];
       const labels = reaction.options.filter(option => chosen.includes(option.id))
         .map(option => reaction.kind === "oxylium" ? `${chosen.filter(id => id === option.id).length} ${option.id}` : option.label);

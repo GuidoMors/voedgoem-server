@@ -32,6 +32,31 @@ A short game can be played in another chapter than New Dawn: `options.chapter` a
 setup step `chapter` and hands out the components while `play` is still null;
 `beginChapter` (leader or host) starts round 1.
 
+## Attacks, built tiles and messages
+
+An attack breaks treaties after it has resolved, so call `breakOnAttack` last, just before `endTurn`. A broken Vassal Treaty can leave a
+`vassal-hostage` reaction for the Lord; `endTurn` then waits (`play.endsTurn`) until it is answered.
+
+A tile building or a center building makes a tile built, and so do ruins: `isUnbuiltTile`. Walls and roads do not. A Wall is next to the 4
+tiles of `wallTiles`.
+
+`showResult` in `messages.ts` adds what pops up for everybody to `resultMessages`: the last 30, with numbers that go on across chapters.
+They are not in save files. The browser remembers which ones a player closed.
+
+## Subterfuge cards
+
+Nothing plays a subterfuge card by itself; its holder always chooses, and nobody else may notice that there was a choice.
+
+- Barter cards: `barter` and an accepting `barterRespond` take an optional `subterfuge`. The snapshot shows the card in a pending offer only to
+  the player who made it. `barterCards` holds the conditions; `subterfuge.ts` in the frontend repeats them for an offer that is being made.
+- Counterattack: `battleRespond` takes `counterattack: true`.
+- Retaliation: a player who holds it gets a `retaliate` reaction when a card hits them.
+
+**To fix later: Retaliation gives itself away.** The game only pauses when somebody holds the card. The others then see "Waiting for a possible
+response" without a name, but the pause alone tells them that the card is there, and often who has it. The user does not want this; it is a
+stopgap of 2026-12-30. The other cards avoid it because their choice is part of an answer that the player gives anyway. Whatever replaces it
+must look the same with and without the card. The code is `askRetaliation` in `tactics.ts` and `shownReaction` in `index.ts`.
+
 ## Bots and tests
 
 Kin supports automated setup and game actions through `bots.ts`. Its per-bot

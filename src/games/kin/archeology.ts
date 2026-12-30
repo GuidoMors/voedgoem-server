@@ -3,6 +3,7 @@ import { oxyliumReady, oxyliumTiles } from "./ark";
 import { cardParameter, hasCard } from "./cards";
 import { activationError, endTurn, hasActionCard, setTapped, type Source } from "./play";
 import { characterAbilitySource, hasChar } from "./neutrals";
+import { showResult } from "./messages";
 import { nextInt } from "./rng";
 import { isUnbuilt } from "./setup";
 import type { Block, BlockKind, KinState, ReactionState } from "./types";
@@ -81,6 +82,7 @@ export function explore(state: KinState, player: string, action: Record<string, 
   else if (action.army === "ark") (state.play!.reactions ??= []).push(treasureReaction(player));
   else (state.blocks ??= []).push({ tile, kind: result });
   state.play!.found = { id: (state.play!.found?.id ?? 0) + 1, player, tile, roll, result };
+  showResult(state, { kind: "found", found: state.play!.found });
   setTapped(state, source, true);
   state.play!.passes = 0;
   endTurn(state);

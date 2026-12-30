@@ -285,6 +285,10 @@ export function beginChapterPlay(state: KinState) {
 
 export function endTurn(state: KinState) {
   const play = state.play!;
+  if (play.reactions?.some(reaction => reaction.kind === "vassal-hostage")) {
+    play.endsTurn = true;
+    return;
+  }
   delete play.eventLast;
   play.turn = nextPlayer(state, play.turn);
   settlePlay(state);
@@ -395,8 +399,6 @@ export function moveStep(state: KinState, tile: number, blocks: string[] = []) {
   const army = state.armies.find(candidate => candidate.id === move.army)!;
   const step = moveTargets(state, move).find(candidate => candidate.tile === tile)!;
   const from = army.tile;
-  // Chosen Thrall (Deep Ones): the character joins their court and the Move is cancelled.
-  if (thrallInMove(state, move, tile)) return finishMove(state);
   // The army may bring 1 treasure block and 1 relic block along each tile it moves.
   for (const kind of blocks) state.blocks!.find(entry => entry.tile === army.tile && entry.kind === kind)!.tile = tile;
   relocate(state, army, tile);
@@ -420,6 +422,9 @@ export function resumeMove(state: KinState) {
 function finishMove(state: KinState) {
   const move = state.play!.move!;
   if (move.moved) rewardCommonwealthAction(state, move.player, "move");
+  // Chosen Thrall (Deep Ones): only the tile where the Move ends counts, not the tiles that were passed.
+  const army = state.armies.find(candidate => candidate.id === move.army);
+  if (move.moved && army) thrallInMove(state, move, army.tile);
   state.play!.move = null;
   endTurn(state);
 }

@@ -88,12 +88,23 @@ export function publicize(state: KinState, player: string, action: Record<string
   if (former && hasCard(state, former, "technomancers")) state.players[former].resources.gear = gears(state, former) + 1;
   // Open Source (the Ethereal's core faction effect): gain 1 gear after the Publicize resolves.
   if (hasCard(state, player, "open-source")) state.players[player].resources.gear = gears(state, player) + 1;
-    state.play!.passes = 0;
-    endTurn(state);
-  }
+  state.play!.passes = 0;
+  endTurn(state);
+}
 
-  // The technology moves to the public track; what it grants moves along.
-  export function makePublic(state: KinState, item: Item) {
+// A Kin collapses: its own technologies go back to the research track. The events that came with them leave the phase board, unless
+// another known technology also unlocks them. The other cards that came with them were in the court, and go with it.
+export function relockTechnologies(state: KinState, player: string) {
+  const lost = techs(state, `court:${player}`);
+  for (const item of lost) Object.assign(item, { zone: RESEARCH_ZONE, owner: null, tapped: false });
+  const known = state.items.filter(item => item.zone !== RESEARCH_ZONE && cardById(item.def)?.kind === "technology");
+  const stillUnlocked = new Set(known.flatMap(item => cardById(item.def)?.grants ?? []));
+  const events = new Set(lost.flatMap(item => cardById(item.def)?.grants ?? []).filter(grant => cardById(grant)?.kind === "event" && !stillUnlocked.has(grant)));
+  state.items = state.items.filter(item => !(item.zone === "board:phase" && events.has(item.def)));
+}
+
+// The technology moves to the public track; what it grants moves along.
+export function makePublic(state: KinState, item: Item) {
   const def = cardById(item.def)!;
   const owner = item.owner!;
   item.zone = PUBLIC_ZONE;

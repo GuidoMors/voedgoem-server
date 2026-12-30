@@ -9,7 +9,7 @@ import { kin } from "./index";
 import { sourcesFor } from "./play";
 import { createRng, nextInt } from "./rng";
 import { setupChoices } from "./setup";
-import { SUBTERFUGE, TACTICS } from "./tactics";
+import { SUBTERFUGE, TACTICS, tacticOptions } from "./tactics";
 import { PUBLIC_ZONE } from "./tech";
 import type { Action, KinState } from "./types";
 
@@ -175,6 +175,15 @@ test("Blackmail, Alchemical Plague and Diplomatic Maneuvering are played from th
   assert.match(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a2" })) ?? "", /do not hold/);
 });
 
+test("Diplomatic Maneuvering can dissolve a treaty of a Kin that is not in the game, from the Grand Observatory", () => {
+  const state = tactics(["diplomatic-maneuvering"]);
+  const treaty = addItem(state, "faction-treaty", "court:p2", "p2", "kin:tree");
+  for (const viewer of ["p1", "p2"]) assert.ok(kin.snapshot(state, viewer, new Set()));
+  assert.match(tacticOptions(state, "p1")[0].targets!.find(target => target.id === treaty.id)!.label, /given by .*Tree/);
+  assert.equal(dispatch(state, act("playTactic", "p1", { card: "diplomatic-maneuvering", target: treaty.id })), null);
+  assert.equal(state.items.includes(treaty), false);
+});
+
 test("Shoulders of Giants publicizes a technology for free, but not Steampower", () => {
   const state = tactics(["shoulders-of-giants"]);
   const tech = state.items.find(item => item.def === "tactician-science")!;
@@ -218,13 +227,14 @@ test("Retaliation turns a tactics card back on the player who played it", () => 
   state.armies = [{ id: "a1", owner: "p2", tile: 40, strength: 2 }, { id: "a2", owner: "p1", tile: 41, strength: 1 }] as KinState["armies"];
   state.subterfuge = { deck: [], discard: [], hands: { p2: ["retaliation"] } };
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
+  assert.equal(dispatch(state, act("reactionRespond", "p2", { choices: ["play"] })), null);
   assert.deepEqual(state.armies.map(army => army.id), ["a1"]);
   assert.deepEqual(state.subterfuge.discard, ["retaliation"]);
   assert.equal(state.play!.turn, "p2");
 });
 
 // A barter where `give` goes from p1 to p2 and `take` the other way, accepted by p2.
-function bartered(hand: string[], give: Record<string, unknown>, take: Record<string, unknown>, mint?: unknown[]): KinState {
+function bartered(hand: string[], give: Record<string, unknown>, take: Record<string, unknown>, mint?: unknown[], subterfuge: string | undefined = hand[0]): KinState {
   const state = tactics([]);
   state.subterfuge = { deck: [], discard: [], hands: { p1: hand } };
   state.players.p1.resources.gold = 4;
@@ -233,7 +243,7 @@ function bartered(hand: string[], give: Record<string, unknown>, take: Record<st
   state.players.p1.resources.lumber = 2;
   const card = addItem(state, "activation-discovery", "court:p1", "p1");
   addItem(state, "barter", "board:phase");
-  assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give, take, ...(mint ? { mint } : {}) })), null);
+  assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give, take, ...(mint ? { mint } : {}), ...(subterfuge ? { subterfuge } : {}) })), null);
   assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true })), null);
   return state;
 }
@@ -252,8 +262,73 @@ test("Trojan Trade taps their characters when you give and receive nothing", () 
 });
 
 test("a barter that does not meet the condition leaves the subterfuge card in the hand", () => {
-  const state = bartered(["trojan-trade"], { resources: { lumber: 1 } }, { resources: { lumber: 1 } });
-  assert.deepEqual(state.subterfuge!.hands.p1, ["trojan-trade"]);
+  assert.throws(() => bartered(["trojan-trade"], { resources: { lumber: 1 } }, { resources: { lumber: 1 } }), /cannot play that subterfuge card/);
+});
+
+test("a subterfuge card is only played in a barter when its holder chooses it", () => {
+  const state = bartered(["bank-heist"], { resources: { gold: 1 } }, {}, undefined, "");
+  assert.deepEqual(state.subterfuge!.hands.p1, ["bank-heist"]);
+  assert.equal(state.players.p2.resources.gold, 7);
+});
+
+// p1 offers 1 gold for 1 gold, so that Bank Heist fits on both sides.
+function heist(hands: Record<string, string[]>, subterfuge?: string): KinState {
+  const state = tactics([]);
+  state.subterfuge = { deck: [], discard: [], hands };
+  state.players.p1.resources.gold = 4;
+  state.players.p2.resources.gold = 6;
+  const card = addItem(state, "activation-discovery", "court:p1", "p1");
+  addItem(state, "barter", "board:phase");
+  assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: { resources: { gold: 1 } }, ...(subterfuge ? { subterfuge } : {}) })), null);
+  return state;
+}
+const playOf = (state: KinState, viewer: string) => (kin.snapshot(state, viewer, new Set()) as { world: { play: { barter: { subterfuge?: string } | null; reaction: { kind: string; owner: string | null } | null; battle: { counterattack: boolean } | null } } }).world.play;
+
+test("only the player who made the offer sees its secret card, and a declined offer keeps it", () => {
+  const state = heist({ p1: ["bank-heist"] }, "bank-heist");
+  assert.equal(playOf(state, "p1").barter!.subterfuge, "bank-heist");
+  for (const other of ["p2", "spectator"]) assert.equal(JSON.stringify(playOf(state, other)).includes("bank-heist"), false);
+  assert.equal(JSON.stringify(state.history).includes("Bank Heist"), false);
+  assert.match(dispatch(state, act("barterRespond", "p2", { accept: true, subterfuge: "bank-heist" })) ?? "", /cannot play/);
+  assert.equal(dispatch(state, act("barterRespond", "p2", { accept: false })), null);
+  assert.deepEqual(state.subterfuge!.hands.p1, ["bank-heist"]);
+  assert.equal(JSON.stringify(state.history).includes("Bank Heist"), false);
+});
+
+test("the card of the player who made the offer takes effect first, then that of the other", () => {
+  const state = heist({ p1: ["bank-heist"], p2: ["bank-heist"] }, "bank-heist");
+  assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true, subterfuge: "bank-heist" })), null);
+  assert.deepEqual([state.players.p1.resources.gold, state.players.p2.resources.gold], [0, 10]);
+  assert.equal(state.play!.turn, "p2");
+});
+
+test("Retaliation against a barter card is a choice, and the others only see that somebody may respond", () => {
+  for (const choices of [["play"], []]) {
+    const state = heist({ p1: ["bank-heist"], p2: ["retaliation"] }, "bank-heist");
+    assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true })), null);
+    assert.equal(playOf(state, "p2").reaction!.kind, "retaliate");
+    for (const other of ["p1", "spectator"]) assert.deepEqual(playOf(state, other).reaction, { kind: "response", owner: null, title: "Waiting for a possible response", text: "", options: [], min: 0, max: 0 });
+    assert.equal(dispatch(state, act("reactionRespond", "p2", { choices })), null);
+    assert.deepEqual([state.players.p1.resources.gold, state.players.p2.resources.gold], choices.length ? [0, 10] : [10, 0]);
+    assert.deepEqual(state.subterfuge!.hands.p2, choices.length ? [] : ["retaliation"]);
+    assert.equal(JSON.stringify(state.history).includes("Retaliation"), choices.length > 0);
+    assert.equal(state.play!.turn, "p2");
+    assert.equal(state.play!.barterPlays, undefined);
+  }
+});
+
+test("a player who keeps Retaliation is hit by the tactics card, and a test bot always keeps it", () => {
+  const state = tactics(["blackmail"]);
+  state.armies = [{ id: "a1", owner: "p2", tile: 40, strength: 2 }, { id: "a2", owner: "p1", tile: 41, strength: 1 }] as KinState["armies"];
+  state.subterfuge = { deck: [], discard: [], hands: { p2: ["retaliation"] } };
+  assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
+  const move = kinBotMove(state, "p2")!;
+  assert.deepEqual(move, { type: "reactionRespond", choices: [] });
+  assert.equal(dispatch(state, act("reactionRespond", "p2", move)), null);
+  assert.deepEqual(state.armies.map(army => army.id), ["a2"]);
+  assert.deepEqual(state.subterfuge.hands.p2, ["retaliation"]);
+  assert.equal(JSON.stringify(state.history).includes("Retaliation"), false);
+  assert.equal(state.play!.turn, "p2");
 });
 
 test("Veil of the Deep stops subterfuge cards from being played against its holder", () => {
@@ -266,7 +341,9 @@ test("Veil of the Deep stops subterfuge cards from being played against its hold
   state.players.p1.resources.gold = 4;
   const card = addItem(state, "activation-discovery", "court:p1", "p1");
   addItem(state, "barter", "board:phase");
-  dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: {} }));
+  const offer = { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: {} };
+  assert.match(dispatch(state, act("barter", "p1", { ...offer, subterfuge: "bank-heist" })) ?? "", /cannot play/);
+  dispatch(state, act("barter", "p1", offer));
   dispatch(state, act("barterRespond", "p2", { accept: true }));
   assert.deepEqual(state.subterfuge.hands.p1, ["bank-heist"]);
   assert.equal(state.players.p2.resources.gold, 7);
@@ -282,7 +359,9 @@ test("Counterattack removes 3 strength from the attacking army, and skips the ba
   state.play!.phase = "control";
   state.play!.turn = "p1";
   state.play!.battle = { attacker: "p1", defender: "p2", army: "a1", tile: 41, source: { kind: "item", id: "x" }, generalPower: 1, dice: { strategic: 4 } };
-  assert.equal(dispatch(state, act("battleRespond", "p2", { dice: { strategic: 2 } })), null);
+  assert.equal(playOf(state, "p2").battle!.counterattack, true);
+  assert.equal(playOf(state, "p1").battle!.counterattack, false);
+  assert.equal(dispatch(state, act("battleRespond", "p2", { counterattack: true, dice: { strategic: 2 } })), null);
   assert.equal(state.armies.some(army => army.id === "a1"), false);
   assert.equal(state.armies.find(army => army.id === "a2")!.strength, 2);
   assert.equal(state.play!.report!.disbanded[0], "a1");
@@ -294,6 +373,7 @@ test("Retaliation lets its player choose between several targets, and the turn e
   state.armies = [{ id: "a1", owner: "p2", tile: 40, strength: 2 }, { id: "a2", owner: "p1", tile: 41, strength: 1 }, { id: "a3", owner: "p1", tile: 42, strength: 1 }] as KinState["armies"];
   state.subterfuge = { deck: [], discard: [], hands: { p2: ["retaliation"] } };
   assert.equal(dispatch(state, act("playTactic", "p1", { card: "blackmail", target: "a1" })), null);
+  assert.equal(dispatch(state, act("reactionRespond", "p2", { choices: ["play"] })), null);
   const reaction = state.play!.reactions![0];
   assert.equal(reaction.owner, "p2");
   assert.deepEqual(reaction.options.map(option => option.id), ["a2", "a3"]);

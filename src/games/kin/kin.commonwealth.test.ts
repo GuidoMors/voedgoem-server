@@ -431,6 +431,12 @@ test("a collapsing Kin leaves nothing behind but ruins, and hostages go home", (
   state.armies = [{ id: "a1", owner: "p2", tile: 20, strength: 9 }, { id: "a2", owner: "p1", tile: 40, strength: 2 }, { id: "a3", owner: "p1", tile: 41, strength: 1 }];
   addItem(state, "trade-treaty", "court:p2", "p2");
   addItem(state, "stockpile-of-p1", "court:p1", "p1");
+  // p1 alone knows Council Science; both know a Science that unlocks the Tactician.
+  addItem(state, "council-science", "court:p1", "p1");
+  addItem(state, "revoke", "court:p1", "p1");
+  addItem(state, "tactician-science", "court:p1", "p1");
+  addItem(state, "subterfuge-science", "court:p2", "p2");
+  for (const event of ["council", "tactician"]) addItem(state, event, "board:phase");
   state.buildings = [
     { id: "b1", def: "village", kind: "tile", tile: 30, owner: "p1" },
     { id: "b2", def: "market", kind: "slice", tile: 30, side: 0, owner: "p1" },
@@ -453,6 +459,10 @@ test("a collapsing Kin leaves nothing behind but ruins, and hostages go home", (
   assert.deepEqual(state.players.p1.resources, {});
   assert.equal(state.players.p1.relicsTapped, 0);
   assert.equal(state.items.some(item => item.zone === "court:p1"), false);
+  // Their technologies are locked again, and so is the Council.
+  for (const def of ["council-science", "tactician-science"]) assert.deepEqual(state.items.filter(item => item.def === def).map(item => [item.zone, item.owner]), [["board:research", null]]);
+  assert.equal(state.items.some(item => item.def === "council" || item.def === "revoke"), false);
+  assert.equal(state.items.some(item => item.def === "tactician"), true);
   assert.equal(state.cards.torke.owner, null);
   assert.equal(state.cards.torke.zone, "discard:character");
   assert.equal(state.cards.hostage.owner, "p3");

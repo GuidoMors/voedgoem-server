@@ -28,9 +28,13 @@ export function seedlingFree(state: KinState, player: string, tile: number): boo
   return linked.has(tile);
 }
 
-// Maprassil, Rejuvenation: armies standing on a forest that have room for more strength.
+// Maprassil, Rejuvenation: armies standing on a forest that have room for more strength. A tile building is no forest, except the Great Tree.
+const isForest = (state: KinState, tile: number) => {
+  const building = state.buildings.find(candidate => candidate.kind === "tile" && candidate.tile === tile);
+  return building ? building.def === GREAT_TREE : state.tiles[tile].terrain === "forest";
+};
 export const rejuvenationTargets = (state: KinState): string[] =>
-  state.armies.filter(army => army.tile >= 0 && state.tiles[army.tile].terrain === "forest" && army.strength < maxArmyStrength(state, army.owner)).map(army => army.id);
+  state.armies.filter(army => army.tile >= 0 && isForest(state, army.tile) && army.strength < maxArmyStrength(state, army.owner)).map(army => army.id);
 
 // Yewanna, Moving Forest: every unbuilt armiless forest with the unbuilt armiless non-ocean tiles next to it that it could swap with.
 export function movingForest(state: KinState, player: string): { forest: number; tiles: number[] }[] {

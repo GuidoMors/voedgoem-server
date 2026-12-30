@@ -4,8 +4,9 @@ import { arkBoardOf, garrison, wallBlocks } from "./buildings";
 import { characterById } from "./draft";
 import { adjacent, activationError, armiesOf, endTurn, relocate, resumeMove, setTapped, sourcesFor, type Source } from "./play";
 import { rollDie } from "./rng";
-import { breakOnAttack } from "./treaties";
-import { announce, answerRetaliation, counterattack, dolomorActivate, dolomorReaction, dolomorStrike } from "./tactics";
+import { showResult } from "./messages";
+import { breakOnAttack, takeHostage } from "./treaties";
+import { announce, answerRetaliate, answerRetaliation, canCounterattack, counterattack, dolomorActivate, dolomorReaction, dolomorStrike } from "./tactics";
 import { dominates, iheratPay, iheratReaction, thrallInBattle } from "./deepones";
 import { characterAbilitySource, characterPower, hasChar } from "./neutrals";
 import { influence, spendInfluence } from "./hanshu";
@@ -14,6 +15,7 @@ import { answerRiverToll, canPlea, startPlea } from "./streams";
 import { CITY_STATES, demagogue, isPlayer } from "./empire";
 import { answerTreasure } from "./archeology";
 import { tileName } from "./history";
+import { isUnbuilt } from "./setup";
 import type { Army, BattleReport, BattleSide, BattleState, Building, DiceChoice, DiceKind, KinState, ReactionState } from "./types";
 
 // Battle: an army attacks an adjacent tile with an army or a tile or center building of another player.
@@ -49,6 +51,8 @@ export const unlockedDice = (state: KinState, player: string): DiceKind[] =>
   DICE_KINDS.filter(kind => !UNLOCK[kind] || hasCard(state, player, UNLOCK[kind]!));
 
 const isCombatBuilding = (building: Building) => (building.kind === "tile" || building.kind === "center") && building.owner !== null;
+// Only a tile building makes a tile built; that protects a general there from being taken hostage.
+const isBuilt = (state: KinState, tile: number) => !isUnbuilt(state, tile);
 const buildingsOn = (state: KinState, tile: number) => state.buildings.filter(building => building.tile === tile && isCombatBuilding(building));
 
 // The tile or center building that can be destroyed on a tile: the tile building if there is one.
@@ -170,15 +174,16 @@ export function battle(state: KinState, player: string, action: Record<string, u
   setTapped(state, source, true);
   if (smite) state.players[player].resources.mana -= SMITE;
   play.passes = 0;
-  breakOnAttack(state, player, defender);
   const base = defenderBase(state, defender, tile);
   // A building without garrison and without an army is destroyed at once, with no dice.
   if (base.army === 0 && base.garrison === 0) {
     const building = mainBuilding(state, tile, defender)!;
     destroy(state, building);
     play.report = emptyReport(state, player, defender, tile, battleSource, army, building);
+    showResult(state, { kind: "report", report: play.report });
     feastOnSlaughter(state, player, source, army);
     demagogue(state, player, building.def);
+    breakOnAttack(state, player, defender);
     endTurn(state);
     return;
   }
@@ -187,10 +192,11 @@ export function battle(state: KinState, player: string, action: Record<string, u
   if (defender === CITY_STATES) battleRespond(state, CITY_STATES, { dice: { strategic: base.army + base.garrison } });
 }
 
-// Bull of Akantash: when he leads the attack and the army survives, it gains 1 strength.
+// Bull of Akantash: when he leads the attack and the army survives, it gains 1 strength, up to the maximum. An army that is already above
+// the maximum of its new owner keeps its strength.
 function feastOnSlaughter(state: KinState, attacker: string, source: { kind: string; id: string }, army: Army) {
   if (source.kind === "character" && source.id === "bull-of-akantash" && hasChar(state, attacker, "bull-of-akantash") && state.armies.includes(army))
-    army.strength = Math.min(maxArmyStrength(state, attacker), army.strength + 1);
+    army.strength = Math.max(army.strength, Math.min(maxArmyStrength(state, attacker), army.strength + 1));
 }
 
 function emptyReport(state: KinState, attacker: string, defender: string, tile: number, source: Source, army: Army, building: Building): BattleReport {
@@ -219,6 +225,7 @@ export function validateBattleRespond(state: KinState, player: string, action: R
     power = chosen.power;
     general = chosen.id;
   }
+  if (action.counterattack === true && !canCounterattack(state, player, battle.attacker)) return "You cannot play Counterattack now.";
   if (action.smite === true && !canSmite(state, player, general)) return "Smite needs Barendam as your general and 2 mana.";
   if (action.plea === true && !canPlea(state, player, general)) return "Merciful Plea needs Qumono as your general and 2 mana.";
   if (action.predict !== undefined && !canPredict(state, player, general, action.predict)) return "A prediction needs Liangzhuge as your general, 1 influence and a whole number of hits.";
@@ -296,7 +303,7 @@ export function battleRespond(state: KinState, player: string, action: Record<st
   const attackerArmy = state.armies.find(candidate => candidate.id === pending.army)!;
   const attackerSource = pending.source;
   if (action.plea === true) return startPlea(state, player, action);
-  if (counterattack(state, player, pending.attacker, attackerArmy)) {
+  if (action.counterattack === true && counterattack(state, player, pending.attacker, attackerArmy)) {
     const side = (who: string, pool: BattleSide["pool"]): BattleSide => ({ player: who, general: null, pool, dice: [], hits: 0, blocks: 0, selfHits: 0, ambush: 0, unblocked: 0 });
     play.report = {
       id: (play.report?.id ?? 0) + 1,
@@ -304,8 +311,10 @@ export function battleRespond(state: KinState, player: string, action: Record<st
       defender: side(player, { general: 0, army: 0, garrison: 0 }),
       tile: pending.tile, immediate: true, disbanded: [attackerArmy.id], weakened: [], destroyed: null, hostages: []
     };
+    showResult(state, { kind: "report", report: play.report });
     play.battle = null;
     greatFeasts(state, [pending.attacker, player], 1);
+    breakOnAttack(state, pending.attacker, player);
     return endTurn(state);
   }
   let defenderGeneral: Source | undefined;
@@ -317,6 +326,7 @@ export function battleRespond(state: KinState, player: string, action: Record<st
       if (thrallInBattle(state, pending.attacker, defenderGeneral.id)) {
         play.battle = null;
         play.passes = 0;
+        breakOnAttack(state, pending.attacker, player);
         return endTurn(state);
       }
     }
@@ -393,10 +403,14 @@ function proceed(state: KinState) {
 
 function finish(state: KinState) {
   const play = state.play!;
+  const { attacker, defender } = play.battle!;
   play.report = play.battle!.round!.report;
+  showResult(state, { kind: "report", report: play.report });
   demagogue(state, play.report.attacker.player, play.report.destroyed);
   play.battle = null;
   play.reactions = [];
+  // Treaties break once the attack has resolved: during the Battle they still hold, and the general stays the general.
+  breakOnAttack(state, attacker, defender);
   endTurn(state);
 }
 
@@ -415,8 +429,8 @@ function resolveDice(state: KinState): ReactionState[] {
   if (round.predicted.defender !== undefined && round.predicted.defender === attackerSide.hits) defenderSide.unblocked = Math.max(0, defenderSide.selfHits - defenderSide.blocks);
 
   // The ambush looks at the tiles as they were before the damage.
-  round.attackerTileBuilt = buildingsOn(state, attackerArmy.tile).length > 0;
-  round.defenderTileBuilt = buildingsOn(state, battle.tile).length > 0;
+  round.attackerTileBuilt = isBuilt(state, attackerArmy.tile);
+  round.defenderTileBuilt = isBuilt(state, battle.tile);
   round.defendersBefore = defendingArmies(state, battle.defender, battle.tile).length;
   const building = mainBuilding(state, battle.tile, battle.defender);
 
@@ -544,7 +558,16 @@ export function reactionRespond(state: KinState, player: string, action: Record<
     if (!play.reactions!.length) resumeMove(state);
     return;
   }
+  if (reaction.kind === "vassal-hostage") {
+    takeHostage(state, String(reaction.data!.vassal), player, choices[0]);
+    if (play.reactions!.length) return;
+    // Without a turn to end, the Vassal Treaty was broken by refusing a River Toll: the Move goes on.
+    if (!play.endsTurn) return resumeMove(state);
+    delete play.endsTurn;
+    return endTurn(state);
+  }
   if (reaction.kind === "oxylium") return answerTreasure(state, player, choices);
+  if (reaction.kind === "retaliate") return answerRetaliate(state, reaction, choices.length > 0);
   if (reaction.kind === "retaliation") return answerRetaliation(state, reaction, choices[0]);
   const battle = play.battle!;
   const round = battle.round!;

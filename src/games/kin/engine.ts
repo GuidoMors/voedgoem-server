@@ -434,8 +434,8 @@ const HANDLERS: Record<string, ActionHandler> = {
     apply: (state, action) => barter(state, action.actor.id, action)
   },
   barterRespond: {
-    validate: (state, action) => validateRespond(state, action.actor.id) ?? (typeof action.accept === "boolean" ? null : "Accept or decline."),
-    apply: (state, action) => respond(state, action.accept === true)
+    validate: (state, action) => validateRespond(state, action.actor.id, action) ?? (typeof action.accept === "boolean" ? null : "Accept or decline."),
+    apply: (state, action) => respond(state, action.accept === true, action.subterfuge)
   },
   // Dissolve: tap a Discovery card to give back a treaty another player gave you.
   dissolve: {
@@ -509,6 +509,7 @@ const HANDLERS: Record<string, ActionHandler> = {
       state.rng = createRng(seed);
       state.recorded = false;
       state.history = [];
+      delete state.resultMessages;
       delete state.gameId;
       for (const player of Object.values(state.players)) player.resources = {};
     }

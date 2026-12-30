@@ -169,6 +169,15 @@ export interface BarterOffer {
   give: BarterGoods;
   take: BarterGoods;
   mint: BarterTreaty[];
+  // The subterfuge card the offering player secretly plays if the offer is accepted. Only they may see it.
+  subterfuge?: string;
+}
+
+// A subterfuge card that was played in an accepted Barter, by `by` against `other`.
+export interface BarterPlay {
+  by: string;
+  other: string;
+  card: string;
 }
 
 // A Promise Treaty the arbiter still has to judge after the Lapsed Treaties event.
@@ -218,7 +227,7 @@ export interface BattleRound {
 // A decision a player has to take (or may decline) in the middle of an action. The reactions are a queue in `play.reactions`: the first
 // one is active and blocks every other action until its owner answers with `reactionRespond` and between `min` and `max` of the option ids.
 export interface ReactionState {
-  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay" | "retaliation" | "oxylium";
+  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay" | "retaliation" | "retaliate" | "oxylium" | "vassal-hostage";
   owner: string;
   title: string;
   text: string;
@@ -270,6 +279,10 @@ export interface PlayState {
   verdicts: Verdict[];
   battle?: BattleState | null;
   reactions?: ReactionState[];
+  // The subterfuge cards of an accepted Barter that still have to take effect; the turn ends after the last one.
+  barterPlays?: BarterPlay[];
+  // The action is over, but the turn only ends once a Lord chose the hostage for a broken Vassal Treaty.
+  endsTurn?: boolean;
   report?: BattleReport | null;
   found?: Found | null;
   council?: CouncilState | null;
@@ -284,6 +297,15 @@ export interface PlayState {
   // Coppygen: the owner of a village or city is asked for permission.
   consent?: ConsentState | null;
 }
+
+// What the game tells everybody: the outcome of a Battle, Explore, Council or auction, or an announcement. Each player closes it for themselves.
+export type ResultMessage = { id: number } & ResultContent;
+export type ResultContent =
+  | { kind: "report"; report: BattleReport }
+  | { kind: "found"; found: Found }
+  | { kind: "council"; council: CouncilResult }
+  | { kind: "auction"; auction: AuctionResult }
+  | { kind: "notice"; text: string };
 
 export interface ConsentState {
   player: string;
@@ -488,6 +510,8 @@ export interface KinState {
   eventCount: number;
   // What happened in this game, for the History tab; empty in the lobby.
   history: HistoryEntry[];
+  // The latest messages, across chapters. Not part of a save file.
+  resultMessages?: ResultMessage[];
   // Identifies the game in the statistics, also after it was saved and loaded elsewhere. Set when the game starts.
   gameId?: string;
   recorded: boolean;

@@ -14,11 +14,11 @@ import { TILE_COUNT, isVertex, tileCol, tileRow, type Terrain } from "./world";
 // Save files are made by the browser: it combines the snapshot with `saveRest` and writes readable JSON (saveFile.ts in the
 // frontend). To load one, the browser turns it back into a SavedGame, with the ids of the players who take the seats.
 
-type SavedGame = Omit<KinState, "tiles" | "eventCount"> & { terrain: Terrain[]; tappedTiles: number[] };
+type SavedGame = Omit<KinState, "tiles" | "eventCount" | "resultMessages"> & { terrain: Terrain[]; tappedTiles: number[] };
 
 // The parts of the state that a save needs and that are not in the snapshot as they are.
 export function saveRest(state: KinState) {
-  const { tiles, eventCount: _count, history: _history, buildings: _buildings, armies: _armies, items: _items, ...rest } = state;
+  const { tiles, eventCount: _count, history: _history, resultMessages: _messages, buildings: _buildings, armies: _armies, items: _items, ...rest } = state;
   return { ...rest, tappedTiles: tiles.flatMap((tile, index) => tile.tapped ? [index] : []) };
 }
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createState, dispatch, tilePlacer } from "./engine";
 import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { addItem } from "./cards";
-import { armyLimit, buildPower } from "./buildings";
+import { armyLimit, buildPower, edgeTiles, placements } from "./buildings";
 import { buildOptions, canExpand, demolishOptions, deployOptions } from "./expansion";
 import { sourcesFor } from "./play";
 import { createRng, nextInt } from "./rng";
@@ -189,4 +189,18 @@ test("the Expansion phase is skipped when nobody can do anything in it", () => {
   assert.equal(canExpand(state, "p1"), false);
   const withCard = expansion(1);
   assert.equal(canExpand(withCard, "p1"), buildOptions(withCard, "p1").some(option => option.places.some(place => place.power <= 1)) || demolishOptions(withCard, "p1").some(option => option.power <= 1));
+});
+
+test("a Wall is next to all 4 tiles it touches: an army at its end can demolish it, and it reaches those 4 tiles", () => {
+  const state = expansion();
+  const side = 0;
+  const [end] = edgeTiles(HOME, side).filter(tile => tile !== HOME && tile !== sideNeighbor(HOME, side));
+  state.buildings = [];
+  state.armies = [{ id: "a1", owner: "p1", tile: end, strength: 1 }];
+  const wall = addBuilding(state, { def: "wall", owner: "p1", kind: "edge", tile: HOME, side });
+  assert.equal(edgeTiles(HOME, side).length, 4);
+  assert.deepEqual(demolishOptions(state, "p1").map(option => option.building), [wall.id]);
+  state.armies = [];
+  assert.deepEqual(new Set(placements(state, "p1", "wall").flatMap(place => edgeTiles(place.tile, place.side!)).filter(tile => edgeTiles(HOME, side).includes(tile))), new Set(edgeTiles(HOME, side)));
+  assert.equal(placements(state, "p1", "fort").every(place => edgeTiles(HOME, side).includes(place.tile)), true);
 });

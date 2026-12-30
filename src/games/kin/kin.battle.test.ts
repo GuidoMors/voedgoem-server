@@ -169,11 +169,14 @@ test("a garrisoned building is destroyed only when the hits left over reach its 
   assert.ok(destroyed > 0 && survived > 0);
 });
 
-test("attacking breaks treaties between the two players", () => {
+test("attacking breaks treaties between the two players, once the battle is over", () => {
   const state = war();
   addItem(state, "peace-treaty", "court:p2", "p2", "p1");
   assert.equal(state.items.some(item => item.def === "peace-treaty"), true);
   assert.equal(dispatch(state, attack(state, { strategic: pool(state) })), null);
+  assert.equal(state.items.some(item => item.def === "peace-treaty"), true);
+  const strength = state.armies.filter(army => army.tile === NEXT && army.owner === "p2").reduce((sum, army) => sum + army.strength, 0);
+  assert.equal(dispatch(state, act("battleRespond", "p2", { dice: { strategic: strength } })), null);
   assert.equal(state.items.some(item => item.def === "peace-treaty"), false);
 });
 

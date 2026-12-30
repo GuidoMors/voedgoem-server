@@ -1,4 +1,5 @@
 import { population } from "./buildings";
+import { relockTechnologies } from "./tech";
 import { cardById, KIN_RULES } from "./cards.data";
 import { dissolveForChapter, treatyDef, treatyType } from "./treaties";
 import { cleanupCommonwealth } from "./commonwealth";
@@ -241,6 +242,7 @@ function collapseKin(state: KinState, player: string) {
       delete card.hostageOf;
     } else { card.zone = "discard:character"; card.owner = null; }
   }
+  relockTechnologies(state, player);
   state.items = state.items.filter(item => item.zone !== `court:${player}`);
   state.players[player].resources = {};
   state.players[player].relicsTapped = 0;

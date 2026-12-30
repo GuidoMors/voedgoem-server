@@ -12,7 +12,10 @@ import { canExpand, demolishOptions } from "./expansion";
 import { hammersSeasons } from "./hammers";
 import { adjacent, beginChapterPlay, embarkTiles, legalSteps, sourcesFor, stepCost } from "./play";
 import { createRng, nextInt } from "./rng";
-import { addArmy, addBuilding, setupChoices } from "./setup";
+import { addArmy, addBuilding, isUnbuilt, setupChoices } from "./setup";
+import { ruinsSpots } from "./archeology";
+import { kinBotMove } from "./bots";
+import { announce } from "./tactics";
 import { neighbors, ROWS, sideEdge, tileDistance, tileIndex } from "./world";
 import type { Action, KinState } from "./types";
 
@@ -148,6 +151,9 @@ function rebellion(characters: string[], virtue = 0): KinState {
   } });
 
   ok(declare(state, {}));
+  // During the battle the treaty still holds.
+  assert.equal(holds(state, "vassal-treaty", "p2"), 1);
+  ok(answer(state, {}));
   assert.equal(holds(state, "vassal-treaty", "p2"), 0);
   assert.equal(holds(state, "vassal-ban", "p1"), 1);
   assert.equal(state.players.p2.resources.gold, 4);
@@ -165,6 +171,7 @@ test("a broken Vassal Treaty never takes the Ethereal or Lumon hostage", () => {
     // The prophet comes first in the court, but the other character is taken.
     assert.ok(Object.keys(state.cards).indexOf(id) < Object.keys(state.cards).indexOf("hazir"));
     ok(declare(state, {}));
+    ok(answer(state, {}));
     assert.equal(state.cards[id].owner, "p1");
     assert.equal(state.cards[id].hostageOf, undefined);
     assert.equal(state.cards.hazir.hostageOf, "p1");
@@ -177,6 +184,8 @@ test("Anant with 7 virtue protects from the hostage of a broken Vassal Treaty, w
   assert.equal(Object.values(safe.cards).some(entry => entry.hostageOf), false);
   assert.equal(safe.cards.anant.owner, "p1");
   const open = rebellion(["anant", "torke"], 6);
+  assert.deepEqual(open.play!.reactions!.map(reaction => reaction.kind), ["vassal-hostage"]);
+  ok(dispatch(open, act("reactionRespond", "p2", { choices: ["torke"] })));
   assert.equal(Object.values(open.cards).filter(entry => entry.hostageOf === "p1" && entry.owner === "p2").length, 1);
 });
 
@@ -231,13 +240,114 @@ function approach(): { state: KinState; army: KinState["armies"][number]; step: 
   return { state, army, step };
 }
 
-test("Chosen Thrall: a character used to Move next to an army of the Deep Ones joins them, and the Move is cancelled", () => {
+test("Chosen Thrall: a character used to Move next to an army of the Deep Ones joins them when the Move ends there", () => {
   const { state, army, step } = approach();
   ok(dispatch(state, act("moveStep", "p1", { tile: step })));
+  if (state.play!.move) ok(dispatch(state, act("moveStop", "p1")));
   assert.equal(state.cards.saga.owner, "p2");
-  assert.equal(army.tile, HOME);
+  assert.equal(army.tile, step);
   assert.equal(state.play!.move, null);
   assert.equal(state.play!.turn, "p2");
+});
+
+test("Chosen Thrall: passing by an army of the Deep Ones is not enough, the Move has to end next to it", () => {
+  const { state, army, step } = approach();
+  // An Access Treaty lets the army leave the tile next to theirs.
+  addItem(state, "access-treaty", "court:p1", "p1", "p2");
+  ok(dispatch(state, act("moveStep", "p1", { tile: step })));
+  assert.equal(state.cards.saga.owner, "p1");
+  assert.ok(state.play!.move);
+  ok(dispatch(state, act("moveStep", "p1", { tile: HOME })));
+  if (state.play!.move) ok(dispatch(state, act("moveStop", "p1")));
+  assert.equal(army.tile, HOME);
+  assert.equal(state.cards.saga.owner, "p1");
+  assert.equal(state.thralls!.p2, "saga");
+});
+
+test("a vassal keeps the general of the attack until the battle is over; then the Lord chooses the hostage and the turn ends", () => {
+  const vassal = (world: KinState) => { own(world, "torke"); addItem(world, "vassal-treaty", "court:p2", "p2", "p1"); };
+  const state = field({ attacker: "thorngast", before: vassal });
+  ok(declare(state, { attacker: "thorngast" }));
+  ok(answer(state, {}));
+  const plain = fightOut({ attacker: "thorngast" });
+  assert.equal(reportOf(state).attacker.hits, reportOf(plain).attacker.hits);
+  assert.equal(state.cards.thorngast.owner, "p1");
+  assert.equal(state.play!.turn, "p1");
+  assert.match(dispatch(state, act("pass", "p1")) ?? "", /waiting for an answer/);
+  assert.deepEqual(kinBotMove(state, "p2")?.type, "reactionRespond");
+  ok(dispatch(state, act("reactionRespond", "p2", { choices: ["torke"] })));
+  assert.equal(state.cards.torke.hostageOf, "p1");
+  assert.equal(state.cards.thorngast.owner, "p1");
+  assert.equal(state.play!.turn, "p2");
+  assert.equal(state.play!.endsTurn, undefined);
+});
+
+test("Bull of Akantash never weakens an army that is already above the maximum strength", () => {
+  for (const [strength, after] of [[2, 3], [3, 3], [4, 4]]) {
+    const state = field({ attacker: "bull-of-akantash", strength: [strength, 1] });
+    state.armies = state.armies.filter(army => army.owner === "p1");
+    addBuilding(state, { def: "fort", owner: "p2", kind: "center", tile: NEXT } as never);
+    state.sabotaged = [state.buildings[0].id];
+    ok(declare(state, { attacker: "bull-of-akantash" }));
+    assert.equal(state.armies[0].strength, after);
+  }
+});
+
+test("a tile or center building makes a tile built, walls and roads do not", () => {
+  const state = blank();
+  const side = 0;
+  const other = neighbors(HOME).find(tile => sideBetween(HOME, tile) === side)!;
+  addBuilding(state, { def: "wall", owner: "p1", kind: "edge", tile: HOME, side } as never);
+  addBuilding(state, { def: "road", owner: null, kind: "cross", tile: HOME, to: other } as never);
+  addBuilding(state, { def: "fort", owner: "p1", kind: "center", tile: FAR } as never);
+  assert.deepEqual([HOME, other, FAR].map(tile => isUnbuilt(state, tile)), [true, true, false]);
+  assert.deepEqual([HOME, other, FAR].map(tile => ruinsSpots(state).includes(tile)), [true, true, false]);
+  village(state, "p1", HOME);
+  assert.equal(isUnbuilt(state, HOME), false);
+});
+
+test("Maprassil: a village on a forest is no forest, the Great Tree is", () => {
+  for (const [def, terrain, works] of [["village", "forest", false], ["the-great-tree", "plains", true], [null, "forest", true], [null, "plains", false]] as const) {
+    const state = blank(terrain);
+    own(state, "maprassil");
+    if (def) village(state, "p1", HOME, def);
+    const army = addArmy(state, "p1", HOME, 1);
+    state.players.p1.resources.mana = 2;
+    assert.equal(ability(state, "maprassil", { army: army.id }) === null, works, `${def} on ${terrain}`);
+  }
+});
+
+test("a replacement Kin never starts on an army, ruins or a Fort", () => {
+  const state = blank("mountain");
+  state.world!.step = "setup";
+  state.world!.kinPicks = { p2: "hammers" };
+  state.world!.setup = {};
+  state.world!.setupBuildings = {};
+  state.world!.claimed = [];
+  state.order = ["p2"];
+  const free = setupChoices(state)!.tiles;
+  const [a, b, c] = free;
+  addArmy(state, "p1", a, 3);
+  state.blocks = [{ tile: b, kind: "ruins" }];
+  addBuilding(state, { def: "fort", owner: "p1", kind: "center", tile: c } as never);
+  assert.deepEqual(setupChoices(state)!.tiles, free.slice(3));
+});
+
+test("messages stay until they are pushed out, and their numbers go on in the next chapter", () => {
+  const state = field({ });
+  announce(state, "First.");
+  announce(state, "Second.");
+  ok(declare(state, {}));
+  ok(answer(state, { }));
+  state.play!.notice = null;
+  state.play!.report = null;
+  announce(state, "Third.");
+  const messages = state.resultMessages!;
+  assert.deepEqual(messages.filter(entry => entry.kind === "notice").map(entry => entry.kind === "notice" && entry.text), ["First.", "Second.", "Third."]);
+  assert.equal(messages.filter(entry => entry.kind === "report").length, 1);
+  assert.equal(new Set(messages.map(entry => entry.id)).size, messages.length);
+  for (let index = 0; index < 50; index++) announce(state, "More.");
+  assert.equal(state.resultMessages!.length, 30);
 });
 
 test("Anant with 7 virtue blocks Chosen Thrall: the Battle or Move goes on and the choice stays in play", () => {
@@ -385,7 +495,10 @@ test("Counterattack costs the attacker 3 strength, feeds Great Feasts, and does 
     const state = field({ strength: [3, 3], before: world => { card(world, "great-feasts"); if (veil) card(world, "veil-of-the-deep"); } });
     state.subterfuge = { deck: [], discard: [], hands: { p2: ["counterattack"] } } as never;
     ok(declare(state, {}));
-    ok(answer(state, {}));
+    if (veil) {
+      assert.match(answer(state, { respond: { counterattack: true } }) ?? "", /cannot play Counterattack/);
+      ok(answer(state, {}));
+    } else ok(answer(state, { respond: { counterattack: true } }));
     return state;
   };
   const hit = attack(false);
@@ -1050,6 +1163,7 @@ test("Student of the Ways protects Faction Treaties only, and only for its holde
       for (const def of ["faction-treaty", "access-treaty"]) addItem(world, def, "court:p2", "p2", "p1");
     } });
     ok(declare(state, {}));
+    ok(answer(state, {}));
     assert.equal(holds(state, "access-treaty", "p2"), 0);
     assert.equal(holds(state, "faction-treaty", "p2"), holder === "p1" ? 1 : 0);
   }

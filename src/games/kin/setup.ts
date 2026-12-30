@@ -1,7 +1,7 @@
 import { claimStartingCards, dealActivationCards, isSimplified } from "./cards";
 import { START_SETUPS, type StartingBuilding } from "./cards.data";
 import { buildingById } from "./buildings.data";
-import { harborWaterAccess } from "./buildings";
+import { harborWaterAccess, slotFree } from "./buildings";
 import { DEDICATIONS } from "./deepones";
 import { dealCharacters, draftOrder, settleCharacters } from "./draft";
 import type { Army, Building, KinState } from "./types";
@@ -29,8 +29,8 @@ export function addArmy(state: KinState, owner: string, tile: number, strength =
   return army;
 }
 
-const occupies = (building: Building, tile: number) => building.tile === tile || building.to === tile;
-export const isUnbuilt = (state: KinState, tile: number) => !state.buildings.some(building => occupies(building, tile));
+// A tile building or a center building makes a tile built. Walls and roads do not.
+export const isUnbuilt = (state: KinState, tile: number) => !state.buildings.some(building => (building.kind === "tile" || building.kind === "center") && building.tile === tile);
 const tileBuildings = (state: KinState) => state.buildings.filter(building => building.kind === "tile");
 
 function setupSides(state: KinState, tile: number, rule: StartingBuilding): number[] {
@@ -84,10 +84,10 @@ interface Spot {
   preferred?: (tile: number) => boolean;
 }
 
-// Tiles that can be picked: unbuilt tiles of an allowed type. When there are none an ocean tile in the right climate zone can be turned
+// Tiles that can be picked: tiles of an allowed type without a tile or center building, ruins or an army. When there are none an ocean tile in the right climate zone can be turned
 // into the required type (02-setup.md).
 function spotTiles(state: KinState, spot: Spot): number[] {
-  const all = Array.from({ length: TILE_COUNT }, (_, index) => index).filter(tile => isUnbuilt(state, tile));
+  const all = Array.from({ length: TILE_COUNT }, (_, index) => index).filter(tile => slotFree(state, tile) && !state.armies.some(army => army.tile === tile));
   for (const extra of spot.preferred ? [spot.preferred, () => true] : [() => true]) {
     const fitting = all.filter(tile => spot.fits(tile) && extra(tile));
     const direct = fitting.filter(tile => spot.allowed.includes(state.tiles[tile].terrain));

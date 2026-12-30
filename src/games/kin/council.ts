@@ -5,6 +5,7 @@ import { hasChar } from "./neutrals";
 import { subterfugeBoard } from "./tactics";
 import { population } from "./buildings";
 import { discardEnacted, drawLaws, lawBoard } from "./laws";
+import { showResult } from "./messages";
 import { endTurn } from "./play";
 import { eventOrder } from "./commonwealth";
 import type { KinState } from "./types";
@@ -115,6 +116,7 @@ export function royalEnact(state: KinState, action: Record<string, unknown>) {
   state.kingdom![track].push(law);
   lawBoard(state).discard.push(...council.laws.filter(id => id !== law));
   play.councilResult = { id: (play.councilResult?.id ?? 0) + 1, laws: council.laws, tally: {}, enacted: law, track };
+  showResult(state, { kind: "council", council: play.councilResult });
   play.council = null;
   play.turn = council.activator;
   endTurn(state);
@@ -147,6 +149,7 @@ function resolveCouncil(state: KinState) {
   // Influential: voters of the enacted law gain 1 influence.
   if (enacted) for (const [voter, law] of Object.entries(council.votes)) if (law === enacted && hasCard(state, voter, "influential")) gainInfluence(state, voter);
   play.councilResult = { id: (play.councilResult?.id ?? 0) + 1, laws: council.laws, tally, enacted };
+  showResult(state, { kind: "council", council: play.councilResult });
   play.council = null;
   play.turn = council.activator;
   endTurn(state);

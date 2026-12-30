@@ -7,7 +7,7 @@ import { hasChar } from "./neutrals";
 import { riverRoamTiles, tradegoodsProduction } from "./streams";
 import { GREAT_TREE, seedlingFree } from "./tree";
 import type { Building, KinState } from "./types";
-import { TILE_COUNT, edgeId, neighbors, sideEdge, sideNeighbor, tileDistance, vertexNeighbors, sideCorners, type Terrain } from "./world";
+import { TILE_COUNT, edgeId, neighbors, sideEdge, sideNeighbor, tileDistance, vertexNeighbors, vertexTiles, sideCorners, type Terrain } from "./world";
 
 // Where a building goes. Tile and center buildings: `tile`. Slice and edge buildings: `tile` and `side`. Cross buildings: `tile` and `to`.
 export interface Placement {
@@ -105,6 +105,10 @@ export function footprint(building: Building): number[] {
   return [building.tile];
 }
 
+// A Wall counts as next to all 4 tiles that its edge touches: the 2 beside it and the 2 at its ends.
+export const edgeTiles = (tile: number, side: number): number[] => [...new Set(sideCorners(tile, side).flatMap(vertexTiles))];
+export const wallTiles = (building: Building): number[] => building.tile < 0 || building.side === undefined ? [] : edgeTiles(building.tile, building.side);
+
 // A tile building and a center building each take the whole tile, and cannot be built on ruins.
 export const slotFree = (state: KinState, tile: number) =>
   !tileBuildingAt(state, tile) && !centerBuildingAt(state, tile) && !(state.blocks ?? []).some(block => block.tile === tile && block.kind === "ruins");
@@ -141,20 +145,22 @@ export function harborWaterAccess(state: KinState, tile: number, side: number): 
 
 // Build: "on a tile with an army, or on a tile adjacent to another building". Roads belong to nobody but connect to your buildings.
 function reachTiles(state: KinState, player: string): Set<number> {
-  const linked = new Set(state.buildings.filter(building => building.owner === player).flatMap(footprint));
+  const own = state.buildings.filter(building => building.owner === player);
+  const linked = new Set(own.filter(building => building.kind !== "edge").flatMap(footprint));
+  const besideWalls = new Set(own.filter(building => building.kind === "edge").flatMap(wallTiles));
   const roads = state.buildings.filter(building => building.def === "road");
   const used = new Set<string>();
   for (let changed = true; changed;) {
     changed = false;
     for (const road of roads) {
       const tiles = footprint(road);
-      if (used.has(road.id) || !tiles.some(tile => linked.has(tile) || neighbors(tile).some(next => linked.has(next)))) continue;
+      if (used.has(road.id) || !tiles.some(tile => linked.has(tile) || besideWalls.has(tile) || neighbors(tile).some(next => linked.has(next)))) continue;
       used.add(road.id);
       for (const tile of tiles) linked.add(tile);
       changed = true;
     }
   }
-  const reach = new Set(linked);
+  const reach = new Set([...linked, ...besideWalls]);
   for (const tile of linked) for (const next of neighbors(tile)) reach.add(next);
   for (const army of state.armies) if (army.owner === player && army.tile >= 0) reach.add(army.tile);
   return reach;
@@ -281,9 +287,10 @@ export function placementError(state: KinState, player: string, def: string, pla
   if (!Number.isInteger(side) || side! < 0 || side! > 5) return "Choose an edge of the tile.";
   const other = sideNeighbor(tile, side!);
   if (other === null) return "That edge lies on the border of the world.";
-  if (isOcean(state, tile) || isOcean(state, other)) return `A ${info.name} must not be on ocean.`;
+  const around = edgeTiles(tile, side!);
+  if (around.some(next => isOcean(state, next))) return `A ${info.name} must not be next to an ocean.`;
   if (wallAcross(state, tile, other)) return "There is already a wall on that edge.";
-  return reachable.has(tile) || reachable.has(other) ? null : REACH_ERROR;
+  return around.some(next => reachable.has(next)) ? null : REACH_ERROR;
 }
 
 // Every place where the building could be built now.

@@ -2,9 +2,11 @@ import { addItem, cardParameter, hasCard } from "./cards";
 import { cardById } from "./cards.data";
 import { untappedRelics } from "./relics";
 import { promiseActions, promiseIncludes, promisedActionError, promisesBrokenBy, promiseText } from "./promises";
+import { wallTiles } from "./buildings";
 import { activationError, endTurn, setTapped } from "./play";
-import { onBarter } from "./tactics";
-import { hasChar, onTradeGiven } from "./neutrals";
+import { announce, barterCardError, continueBarterPlays } from "./tactics";
+import { characterById } from "./draft";
+import { characterPower, hasChar, onTradeGiven } from "./neutrals";
 import { canBeHostage, diplomatGift } from "./lumon";
 import { BASIC, TRADEGOOD, tradespeople } from "./streams";
 import type { Action, BarterGoods, BarterOffer, BarterTreaty, BanReason, Building, Item, KinState } from "./types";
@@ -32,13 +34,17 @@ export const hasBan = (state: KinState, player: string, type: TreatyType) => sta
 
 export const hasTech = (state: KinState, player: string, def: string) => state.items.some(item => item.def === def && (item.zone === court(player) || item.zone === "board:public"));
 
-const footprint = (building: Building) => building.tile < 0 ? [] : building.to !== undefined ? [building.tile, building.to] : [building.tile];
+// The tiles a building is on. A Wall is on none: it lies between tiles and is next to all 4 that it touches.
+const footprint = (building: Building) => building.kind === "edge" ? [] : building.tile < 0 ? [] : building.to !== undefined ? [building.tile, building.to] : [building.tile];
 
 // Water routes can start at either player's Harbor and end at the other's tile building.
 export function connected(state: KinState, a: string, b: string): boolean {
   const tilesOf = (player: string) => state.buildings.filter(building => building.owner === player).flatMap(footprint);
   const theirs = new Set(tilesOf(b));
-  for (const tile of tilesOf(a)) if (theirs.has(tile) || neighbors(tile).some(next => theirs.has(next))) return true;
+  const mine = tilesOf(a);
+  for (const tile of mine) if (theirs.has(tile) || neighbors(tile).some(next => theirs.has(next))) return true;
+  const besideWalls = (player: string) => state.buildings.filter(building => building.owner === player && building.kind === "edge").flatMap(wallTiles);
+  if (besideWalls(a).some(tile => theirs.has(tile)) || besideWalls(b).some(tile => mine.includes(tile))) return true;
   const occupied = new Set(state.buildings.filter(building => building.kind === "tile" && building.tile >= 0).map(building => building.tile));
   const ocean = (tile: number) => state.tiles[tile]?.terrain === "ocean" && !occupied.has(tile);
   const graph = new Map<string, Set<string>>();
@@ -122,6 +128,27 @@ export function dissolveForChapter(state: KinState) {
   for (const item of [...state.items]) if (["treaty", "ban"].includes(cardById(item.def)?.kind ?? "")) removeItem(state, item);
 }
 
+// The Lord takes a character of the vassal hostage, and chooses which one when there is more than one.
+function chooseHostage(state: KinState, vassal: string, lord: string) {
+  const candidates = Object.values(state.cards).filter(card => card.owner === vassal && canBeHostage(state, card));
+  if (candidates.length === 1) takeHostage(state, vassal, lord, candidates[0].id);
+  if (candidates.length < 2) return;
+  (state.play!.reactions ??= []).push({
+    kind: "vassal-hostage", owner: lord, title: "Hostage of your vassal",
+    text: `${state.players[vassal].username} broke their Vassal Treaty with you: choose the character you take hostage.`,
+    options: candidates.map(card => {
+      const def = characterById(card.def);
+      return { id: card.id, label: def ? `${def.name} (power ${characterPower(state, vassal, card.id, def.power)})` : card.def };
+    }),
+    min: 1, max: 1, data: { vassal }
+  });
+}
+
+export function takeHostage(state: KinState, vassal: string, lord: string, id: string) {
+  Object.assign(state.cards[id], { owner: lord, zone: court(lord), hostageOf: vassal });
+  announce(state, `${state.players[lord].username} took ${characterById(state.cards[id].def)?.name ?? "a character"} of ${state.players[vassal].username} hostage for the broken Vassal Treaty.`);
+}
+
 // A treaty is broken: it ends, and the penalty written on it applies. The Vassal Treaty also costs a vassal a hostage and its gold.
 export function breakTreaty(state: KinState, breaker: string, item: Item, reason: BanReason) {
   const type = treatyType(item.def);
@@ -133,19 +160,14 @@ export function breakTreaty(state: KinState, breaker: string, item: Item, reason
   removeItem(state, item);
   if (type === "access" || type === "peace" || type === "promise" || type === "vassal") giveBan(state, breaker, type, reason);
   if (type === "vassal" && breaker === giver && lord) {
-    const hostage = Object.values(state.cards).find(card => card.owner === breaker && canBeHostage(state, card));
-    if (hostage) {
-      hostage.owner = lord;
-      hostage.zone = court(lord);
-      hostage.hostageOf = breaker;
-    }
+    chooseHostage(state, breaker, lord);
     const gold = state.players[breaker].resources.gold ?? 0;
     state.players[breaker].resources.gold = 0;
     state.players[lord].resources.gold = (state.players[lord].resources.gold ?? 0) + gold;
   }
 }
 
-// Attacking someone breaks every treaty that is broken by an attack between the two. Combat calls this.
+// Attacking someone breaks every treaty that is broken by an attack between the two. This happens after the attack has resolved.
 export function breakOnAttack(state: KinState, attacker: string, defender: string) {
   const ends = (item: Item) => (item.owner === attacker && item.giver === defender) || (item.owner === defender && item.giver === attacker);
   for (const item of state.items.filter(candidate => treatyType(candidate.def) && treatyType(candidate.def) !== "promise" && ends(candidate))) {
@@ -271,6 +293,8 @@ export function validateBarter(state: KinState, player: string, action: Record<s
   if (typeof source === "string") return source;
   const read = readOffer(state, player, action);
   if (typeof read === "string") return read;
+  const secret = barterCardError(state, read.offer, player, action.subterfuge);
+  if (secret) return secret;
   // Breaking a promise gives a Promise Ban right away, so the same Barter cannot create a Promise Treaty.
   const promises = read.offer.mint.some(entry => entry.def === treatyDef("promise"));
   return promises && promisesBrokenBy(state, action as Action).length > 0 ? "This Barter breaks a promise of yours. That gives you a Promise Ban, so it cannot include a new Promise Treaty." : null;
@@ -281,13 +305,14 @@ export function barter(state: KinState, player: string, action: Record<string, u
   const { offer } = readOffer(state, player, action) as { offer: BarterOffer };
   setTapped(state, offer.source, true);
   state.play!.passes = 0;
-  state.play!.barter = offer;
+  state.play!.barter = { ...offer, ...(action.subterfuge ? { subterfuge: String(action.subterfuge) } : {}) };
 }
 
-export function validateRespond(state: KinState, player: string): string | null {
+export function validateRespond(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const offer = state.play?.barter;
   if (!offer) return "There is no offer to answer.";
-  return offer.to === player ? null : "The offer is not for you.";
+  if (offer.to !== player) return "The offer is not for you.";
+  return action.accept === true ? barterCardError(state, offer, player, action.subterfuge) : null;
 }
 
 function transfer(state: KinState, goods: BarterGoods, from: string, to: string) {
@@ -311,11 +336,16 @@ function transfer(state: KinState, goods: BarterGoods, from: string, to: string)
   }
 }
 
-export function respond(state: KinState, accept: boolean) {
+export function respond(state: KinState, accept: boolean, subterfuge?: unknown) {
   const play = state.play!;
   const offer = play.barter!;
   play.barter = null;
   if (accept) {
+    // Both players chose their subterfuge card in secret. The cards take effect after the Barter itself.
+    play.barterPlays = [
+      ...(offer.subterfuge && !barterCardError(state, offer, offer.from, offer.subterfuge) ? [{ by: offer.from, other: offer.to, card: offer.subterfuge }] : []),
+      ...(subterfuge ? [{ by: offer.to, other: offer.from, card: String(subterfuge) }] : [])
+    ];
     // Diplomats: treaties that change hands in this barter gift their receiver something.
     const received = [
       ...offer.give.treaties.map(id => ({ id, to: offer.to })),
@@ -341,11 +371,9 @@ export function respond(state: KinState, accept: boolean) {
     }
     // A Trade Treaty untaps the character its giver used in a successful Barter.
     if (state.items.some(item => item.def === treatyDef("trade") && item.giver === offer.from && item.owner === offer.to)) setTapped(state, offer.source, false);
-    onBarter(state, offer);
     for (const entry of received) diplomatGift(state, entry.type, entry.giver, entry.receiver);
   }
-  play.passes = 0;
-  endTurn(state);
+  continueBarterPlays(state);
 }
 
 // --- Dissolve ---

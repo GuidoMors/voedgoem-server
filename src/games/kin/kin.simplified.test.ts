@@ -190,6 +190,7 @@ test("Alchemical Plague and Trojan Trade tap activation cards in a simplified ga
     assert.ok(tacticTargets(state, "p1", "alchemical-plague")!.some(choice => choice.id === target.id && /Activation Card \(power \d\) in p2's court/.test(choice.label)));
     send(state, "playTactic", "p1", { card: "alchemical-plague", target: target.id });
     // Retaliation: its player chooses which card of the other player is tapped instead.
+    if (retaliation) send(state, "reactionRespond", "p2", { choices: ["play"] });
     if (retaliation) send(state, "reactionRespond", "p2", { choices: [state.play!.reactions![0].options[0].id] });
     assert.equal(target.tapped, !retaliation);
     assert.equal(activations(state, "p1").filter(item => item.tapped).length, retaliation ? 1 : 0);
@@ -202,7 +203,7 @@ test("Alchemical Plague and Trojan Trade tap activation cards in a simplified ga
   state.subterfuge = { deck: [], discard: [], hands: { p1: ["trojan-trade"] } };
   state.players.p1.resources.gold = 2;
   const card = activations(state, "p1").find(item => cardById(item.def)!.archetype === "discovery")!;
-  send(state, "barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: {} });
+  send(state, "barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: {}, subterfuge: "trojan-trade" });
   send(state, "barterRespond", "p2", { accept: true });
   assert.ok(activations(state, "p2").every(item => item.tapped));
   assert.deepEqual(activations(state, "p1").filter(item => item.tapped), [card]);

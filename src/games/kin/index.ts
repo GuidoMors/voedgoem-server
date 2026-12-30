@@ -10,7 +10,7 @@ import { eventOptions } from "./events";
 import { isDeepOnes, thrallTargets, whisperOptions } from "./deepones";
 import { activeLaws, availableLaws, enactedLaw, lawsFor, LAWS, lawBoard } from "./laws";
 import { canRebel, ironGripOptions, personalStrength } from "./kingdom";
-import { SUBTERFUGE, TACTICS, subterfugeOf, tacticOptions } from "./tactics";
+import { SUBTERFUGE, TACTICS, canCounterattack, subterfugeOf, tacticOptions } from "./tactics";
 import { buildOptions, canRevokeWithInfluence, observatoryChoices, demolishOptions, deployOptions } from "./expansion";
 import { canYuguan, embarkOptions, harvestOptions, recruitCost, recruitOptions, recruitPayment, reinforceOptions } from "./control";
 import { abilityOptions, courtPower, fleeTiles, hasChar } from "./neutrals";
@@ -31,11 +31,17 @@ import { barterInfo, dissolvable } from "./treaties";
 import { RIVER_COUNT, edgeId, riverNext, riverShouldStop, riverStarts } from "./world";
 import { kinBotMove } from "./bots";
 import { loadSave, saveRest } from "./saves";
-import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState } from "./types";
+import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState, type ReactionState } from "./types";
 import { COMMONWEALTH_LAWS } from "./cards.data";
 import { DISPLAY_VIEWER } from "../../viewer";
 
 const DESCRIPTION = "An asymmetric strategy game for up to 10 players. Pick a Kin, build, trade, fight and win the chapter.";
+
+// Whether somebody holds Retaliation is a secret, so the others do not see who has to decide, or about what.
+const shownReaction = (reaction: ReactionState | undefined, viewer: string) =>
+  reaction?.kind === "retaliate" && reaction.owner !== viewer
+    ? { kind: "response", owner: null, title: "Waiting for a possible response", text: "", options: [], min: 0, max: 0 }
+    : reaction ?? null;
 
 export const kin: GameModule<KinState> = {
   info: {
@@ -46,7 +52,7 @@ export const kin: GameModule<KinState> = {
     maxUsers: MAX_USERS
   },
   perViewer: true,
-  logFields: ["history"],
+  logFields: ["history", "resultMessages"],
 
   create: () => createState(),
 
@@ -330,7 +336,8 @@ export const kin: GameModule<KinState> = {
               longReach: hasChar(state, state.play.turn, "loong") && influence(state, state.play.turn) >= 1
             }
             : null,
-          barter: state.play.barter,
+          // The subterfuge card in an offer is a secret of the player who made it.
+          barter: state.play.barter && { ...state.play.barter, subterfuge: state.play.barter.from === viewerId ? state.play.barter.subterfuge : undefined },
           // A battle waiting for its defender; the attacker's dice stay hidden until the roll.
           battle: state.play.battle ? (({ dice: _hidden, ...open }) => ({
             ...open,
@@ -341,9 +348,10 @@ export const kin: GameModule<KinState> = {
             plea: canPlea(state, open.defender, "qumono"),
             flee: { tiles: fleeTiles(state, open.defender) },
             dice: unlockedDice(state, open.defender),
+            counterattack: open.defender === viewerId && canCounterattack(state, viewerId, open.attacker),
             round: open.round ? { stage: open.round.stage, report: open.round.report } : null
           }))(state.play.battle) : null,
-          reaction: state.play.reactions?.[0] ?? null,
+          reaction: shownReaction(state.play.reactions?.[0], viewerId),
           report: state.play.report ?? null,
           found: state.play.found ?? null,
           council: state.play.council ? { ...state.play.council, grand: undefined, canGrand: !state.play.council.king && hasChar(state, viewerId, "yamanano") && influence(state, viewerId) >= 1, grandBy: state.play.council.grand ?? [] } : null,
@@ -389,6 +397,7 @@ export const kin: GameModule<KinState> = {
           : []
       },
       eventCount: state.eventCount,
+      resultMessages: state.resultMessages ?? [],
       // What a save file needs besides the rest of the snapshot, secrets included. An admin's bot views use the main snapshot's copy.
       ...(viewerId.startsWith("bot-") ? {} : {
         history: state.history,
