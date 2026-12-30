@@ -1,8 +1,9 @@
 import type { GameModule } from "../types";
-import { WORDLE_GUESSES, WORDLE_WORDS } from "./words.generated";
+import { WORDLE_GUESSES, WORDLE_GUESSES_DE, WORDLE_WORDS, WORDLE_WORDS_DE } from "./words.generated";
 
 type TeamId = "red" | "blue";
 type Phase = "lobby" | "playing" | "ending" | "results";
+type Language = "en" | "de";
 
 interface Seat {
   id: string;
@@ -47,6 +48,8 @@ interface TeamState {
 
 interface WordleState {
   phase: Phase;
+  /** Which words the game uses. The host chooses it in the lobby. */
+  language: Language;
   nextOrder: number;
   singleTeam: boolean;
   singleTeamId: TeamId | null;
@@ -64,6 +67,10 @@ interface WordleState {
 }
 
 const TEAM_IDS: TeamId[] = ["red", "blue"];
+const WORD_LISTS: Record<Language, { name: string; answers: string[]; guesses: string[] }> = {
+  en: { name: "English", answers: WORDLE_WORDS, guesses: WORDLE_GUESSES },
+  de: { name: "German", answers: WORDLE_WORDS_DE, guesses: WORDLE_GUESSES_DE }
+};
 const GRACE_MS = 60_000;
 const FEEDBACK_MS = 1_500;
 const END_REVEAL_MS = 5_000;
@@ -97,11 +104,11 @@ function shuffled<T>(items: readonly T[]): T[] {
   return result;
 }
 
-function startingGuess(answer: string): string {
-  const candidates = WORDLE_GUESSES.filter(word =>
+function startingGuess(answer: string, guesses: string[]): string {
+  const candidates = guesses.filter(word =>
     word !== answer && evaluateGuess(answer, word).every(feedback => feedback !== "correct")
   );
-  if (candidates.length === 0) return shuffled(WORDLE_GUESSES).find(word => word !== answer)!;
+  if (candidates.length === 0) return shuffled(guesses).find(word => word !== answer)!;
   return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
@@ -294,6 +301,7 @@ export const wordlePvp: GameModule<WordleState> = {
 
   create: () => ({
     phase: "lobby",
+    language: "en",
     nextOrder: 0,
     singleTeam: false,
     singleTeamId: null,
@@ -309,6 +317,7 @@ export const wordlePvp: GameModule<WordleState> = {
   }),
 
   migrate(state) {
+    state.language ??= "en";
     state.singleTeam ??= false;
     state.singleTeamId ??= null;
     state.startedAt ??= null;
@@ -422,6 +431,13 @@ export const wordlePvp: GameModule<WordleState> = {
         delete state.seats[actor.userId];
         return "save";
       }
+      case "set_language": {
+        if (!actor.isHost || state.phase !== "lobby") return "ignore";
+        const language = message.language;
+        if (language !== "en" && language !== "de") return { error: "Choose English or German." };
+        state.language = language;
+        return "save";
+      }
       case "start": {
         if (!actor.isHost || state.phase !== "lobby") return "ignore";
         const error = startError(state);
@@ -429,11 +445,12 @@ export const wordlePvp: GameModule<WordleState> = {
         const filled = filledTeams(state);
         state.singleTeam = filled.length === 1;
         state.singleTeamId = state.singleTeam ? filled[0] : null;
-        const words = shuffled(WORDLE_WORDS).slice(0, PUZZLE_COUNT);
+        const list = WORD_LISTS[state.language];
+        const words = shuffled(list.answers).slice(0, PUZZLE_COUNT);
         if (words.length !== PUZZLE_COUNT) return { error: `The Wordle word list needs at least ${PUZZLE_COUNT} valid words.` };
         state.words = words;
         state.startingGuesses = Object.fromEntries(words.map((answer, puzzleId) => {
-          const guess = startingGuess(answer);
+          const guess = startingGuess(answer, list.guesses);
           return [puzzleId, guess];
         }));
         for (const id of TEAM_IDS) {
@@ -462,9 +479,10 @@ export const wordlePvp: GameModule<WordleState> = {
         if (state.phase !== "playing" || !seat) return "ignore";
         const team = state.teams[seat.team];
         const puzzleId = team.positions[actor.userId];
-        const guess = typeof message.word === "string" ? message.word.trim().toLowerCase() : "";
+        const guess = typeof message.word === "string" ? message.word.trim().toLowerCase().normalize("NFC") : "";
         if (team.locked || team.feedback[actor.userId] || puzzleId === undefined) return "ignore";
-        if (!/^[a-z]{5}$/.test(guess) || !WORDLE_GUESSES.includes(guess)) return { error: "That guess is not in the Wordle word list." };
+        const list = WORD_LISTS[state.language];
+        if (!list.guesses.includes(guess)) return { error: `That guess is not in the ${list.name} word list.` };
         const answer = state.words[puzzleId];
         const result = evaluateGuess(answer, guess);
         const solved = guess === answer;
@@ -670,6 +688,7 @@ export const wordlePvp: GameModule<WordleState> = {
     const activePuzzleId = waitingPuzzleId ?? feedback?.puzzleId ?? puzzleId;
     return {
       phase: state.phase === "ending" ? "playing" : state.phase,
+      language: state.language,
       matchOver: state.phase === "ending",
       seats: Object.values(state.seats).sort((a, b) => a.order - b.order).map(player => ({
         ...player,
@@ -701,6 +720,7 @@ export const wordlePvp: GameModule<WordleState> = {
       options: {
         join: state.phase === "lobby" && TEAM_IDS.some(id => id !== viewer?.team && teamMembers(state, id).length < 10),
         leave: state.phase === "lobby" && !!viewer,
+        setLanguage: state.phase === "lobby",
         start: state.phase === "lobby" && startError(state) === null,
         guess: state.phase === "playing" && !!viewer && !!team && !team.locked && !feedback && waitingPuzzleId === null && puzzleId !== null && puzzleId !== undefined,
         endGame: state.phase === "playing",

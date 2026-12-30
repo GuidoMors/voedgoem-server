@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { wordlePvp, wordleResult } from "./index";
-import { WORDLE_GUESSES, WORDLE_WORDS } from "./words.generated";
+import { WORDLE_GUESSES, WORDLE_GUESSES_DE, WORDLE_WORDS, WORDLE_WORDS_DE } from "./words.generated";
 
 test("accepted guesses include player attribution while starting guesses do not", () => {
   const state = wordlePvp.create();
@@ -377,7 +377,7 @@ test("players start evenly spaced and advance to the next numbered unsolved puzz
     const puzzleId = state.teams.red.positions.red1;
     const answer = state.words[puzzleId];
     const invalid = wordlePvp.handle(state, red1, { type: "guess", word: "zzzzz" }, context);
-    assert.deepEqual(invalid, { error: "That guess is not in the Wordle word list." });
+    assert.deepEqual(invalid, { error: "That guess is not in the English word list." });
     assert.equal(state.teams.red.guesses, 0);
 
     const wrongGuess = WORDLE_WORDS.find(word => word !== answer)!;
@@ -828,4 +828,50 @@ test("bot move targets the seated player's current puzzle and waits for feedback
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("the host chooses the language in the lobby and it decides answers and guesses", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["host", "Host"], ["guest", "Guest"]]);
+  const context = { connected };
+  const host = { userId: "host", username: "Host", isHost: true, isAdmin: false };
+  const guest = { userId: "guest", username: "Guest", isHost: false, isAdmin: false };
+  assert.equal(wordlePvp.snapshot(state, "guest", connected).language, "en");
+  assert.equal(wordlePvp.handle(state, guest, { type: "set_language", language: "de" }, context), "ignore");
+  assert.deepEqual(wordlePvp.handle(state, host, { type: "set_language", language: "fr" }, context), { error: "Choose English or German." });
+  assert.equal(state.language, "en");
+  assert.equal(wordlePvp.handle(state, host, { type: "set_language", language: "de" }, context), "save");
+  assert.equal(wordlePvp.snapshot(state, "guest", connected).language, "de");
+
+  wordlePvp.handle(state, host, { type: "join", team: "red" }, context);
+  wordlePvp.handle(state, host, { type: "start" }, context);
+  for (const word of state.words) assert.ok(WORDLE_WORDS_DE.includes(word));
+  for (const word of Object.values(state.startingGuesses)) assert.ok(WORDLE_GUESSES_DE.includes(word));
+  assert.equal(wordlePvp.handle(state, host, { type: "set_language", language: "en" }, context), "ignore");
+
+  state.words[state.teams.red.positions.host] = "größe";
+  assert.deepEqual(wordlePvp.handle(state, host, { type: "guess", word: "trees" }, context), { error: "That guess is not in the German word list." });
+  assert.equal(wordlePvp.handle(state, host, { type: "guess", word: "GRÖSSE" }, context) instanceof Object, true);
+  assert.equal(wordlePvp.handle(state, host, { type: "guess", word: "GRÖẞE" }, context), "save");
+  assert.equal(state.teams.red.solved.length, 1);
+
+  wordlePvp.handle(state, host, { type: "end_game" }, context);
+  state.phase = "results";
+  wordlePvp.handle(state, host, { type: "close_results" }, context);
+  assert.equal(state.language, "de");
+});
+
+test("lobbies saved before languages existed play in English", () => {
+  const state = wordlePvp.create();
+  delete (state as { language?: string }).language;
+  wordlePvp.migrate!(state);
+  assert.equal(state.language, "en");
+});
+
+test("German answers are accepted guesses with umlauts as letters of their own", () => {
+  assert.ok(WORDLE_WORDS_DE.length > 1000);
+  assert.ok(WORDLE_GUESSES_DE.length > WORDLE_WORDS_DE.length);
+  const guesses = new Set(WORDLE_GUESSES_DE);
+  for (const answer of WORDLE_WORDS_DE) assert.ok(guesses.has(answer));
+  assert.deepEqual(wordleResult("größe", "grosz"), ["correct", "correct", "absent", "absent", "absent"]);
 });
