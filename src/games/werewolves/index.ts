@@ -49,7 +49,6 @@ interface WerewolvesState {
   day: number;
   firstNight: boolean;
   nightActive: boolean;
-  nextOrder: number;
   seats: Record<string, Seat>;
   gmId: string | null;
   gmName: string | null;
@@ -2026,6 +2025,39 @@ function canActAsGM(state: WerewolvesState, actorId: string) {
   return actorId === state.gmId;
 }
 
+/** A safety limit only: the pool may hold more roles than there are players. */
+const MAX_ROLE_POOL = 100;
+/** One seat per role in the pool, as far as the lobby has room for players beside the GM. */
+const villageSeats = (state: WerewolvesState) => Math.min(state.settings.rolePool.length, werewolves.info.maxPlayers - (state.gmId ? 1 : 0));
+const lobbyPlaces = (state: WerewolvesState) => Math.max(villageSeats(state), Object.keys(state.seats).length);
+
+/**
+ * In the lobby a seat's order is its place around the village, so free places can lie between players.
+ * Lobbies from before that, and a role pool that shrank, can have places that do not exist; everyone then moves up.
+ */
+function settlePlaces(state: WerewolvesState) {
+  const players = Object.values(state.seats).sort((a, b) => a.order - b.order);
+  const places = lobbyPlaces(state);
+  if (new Set(players.map(player => player.order)).size === players.length
+    && players.every(player => Number.isInteger(player.order) && player.order >= 0 && player.order < places)) return;
+  players.forEach((player, index) => { player.order = index; });
+}
+
+/**
+ * Empties a place, unless it is free already: its player and the ones next to them move up by one, until the first free place.
+ * They move towards `from`, the place the newcomer just left, the shortest way around the village.
+ */
+function makeRoom(state: WerewolvesState, place: number, from: number | null, places: number) {
+  const by = from !== null && (from - place + places) % places > places / 2 ? -1 : 1;
+  const at = new Map(Object.values(state.seats).map(player => [player.order, player]));
+  for (let next = place, moving = at.get(place); moving;) {
+    next = (next + by + places) % places;
+    const displaced = at.get(next);
+    moving.order = next;
+    moving = displaced;
+  }
+}
+
 function dealRoles(state: WerewolvesState) {
   const players = Object.values(state.seats).sort((a, b) => a.order - b.order);
   const wolfPool = shuffle(state.settings.rolePool.filter(role => WOLF_ROLES.includes(role)));
@@ -2111,7 +2143,6 @@ export const werewolves: GameModule<WerewolvesState> = {
     day: 0,
     firstNight: true,
     nightActive: false,
-    nextOrder: 0,
     seats: {},
     gmId: null,
     gmName: null,
@@ -2252,9 +2283,14 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (actor.userId === state.gmId) return { error: "The GM cannot hold a village role." };
         if (state.seats[actor.userId]) return "ignore";
         if (Object.keys(state.seats).length + (state.gmId ? 1 : 0) >= werewolves.info.maxPlayers) return { error: "The game has reached its 20 participant limit." };
-        const roleCapacity = state.settings.rolePool.length;
+        const roleCapacity = villageSeats(state);
         if (Object.values(state.seats).length >= roleCapacity) return { error: "The village role pool is full; you will remain a spectator." };
-        state.seats[actor.userId] = { id: actor.userId, username: actor.username, order: state.nextOrder++, alive: true };
+        settlePlaces(state);
+        const taken = new Set(Object.values(state.seats).map(player => player.order));
+        const place = message.place ?? Array.from({ length: roleCapacity }, (_, index) => index).find(index => !taken.has(index));
+        if (typeof place !== "number" || !Number.isInteger(place) || place < 0 || place >= roleCapacity) return { error: "Choose a house in the village." };
+        makeRoom(state, place, null, roleCapacity);
+        state.seats[actor.userId] = { id: actor.userId, username: actor.username, order: place, alive: true };
         return "save";
       }
       case "leave": {
@@ -2267,7 +2303,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!Array.isArray(rolePool) || rolePool.some(role => typeof role !== "string" || !ROLE_IDS.includes(role as RoleId))) return { error: "Choose only roles from the Werewolves role list." };
         if (normalizeRolePool(rolePool as RoleId[]).length !== rolePool.length) return { error: "Only Villagers and Werewolves can be in the pool more than once." };
         if (rolePool.length < Object.keys(state.seats).length) return { error: "The pool must contain at least one role for every village player." };
-        if (rolePool.length + (state.gmId ? 1 : 0) > werewolves.info.maxPlayers) return { error: "The role pool cannot exceed the 20 participant limit including the GM." };
+        if (rolePool.length > MAX_ROLE_POOL) return { error: `The role pool can hold at most ${MAX_ROLE_POOL} roles.` };
         if (typeof wolfCount !== "number" || !Number.isInteger(wolfCount) || wolfCount < 0) return { error: "Choose a valid exact Werewolf count." };
         const availableWolves = rolePool.filter(role => WOLF_ROLES.includes(role as RoleId)).length;
         if (wolfCount > availableWolves) return { error: "The Werewolf count cannot exceed the number of Werewolf roles in the pool." };
@@ -2280,6 +2316,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (!Array.isArray(moonPool) || moonPool.some(card => !MOON_CARDS.includes(card))) return { error: "Choose only cards from the Moon card list." };
         if (message.moonCards && moonPool.length === 0) return { error: "Select at least one Moon card, or turn Moon cards off." };
         state.settings = { rolePool: rolePool as RoleId[], wolfCount, skipLynch: message.skipLynch, hideRolesOnDeath, moonCards: message.moonCards, moonPool: normalizeMoonPool(moonPool) };
+        settlePlaces(state);
         return "save";
       }
       case "set_gm": {
@@ -2291,15 +2328,26 @@ export const werewolves: GameModule<WerewolvesState> = {
         if (state.seats[userId]) delete state.seats[userId];
         state.gmId = userId;
         state.gmName = context.connected.get(userId) ?? null;
+        // With a GM there can be one house fewer.
+        settlePlaces(state);
         return "save";
       }
-      case "set_order": {
-        if (!canActAsGM(state, actor.userId) || state.phase !== "lobby") return "ignore";
-        const ids = message.userIds;
-        const expected = Object.keys(state.seats);
-        if (!Array.isArray(ids) || ids.length !== expected.length || new Set(ids).size !== ids.length || ids.some(id => !expected.includes(String(id)))) return { error: "Provide every village seat exactly once in seating order." };
-        ids.forEach((id, index) => { state.seats[String(id)].order = index; });
-        state.nextOrder = ids.length;
+      case "move_seat": {
+        if (state.phase !== "lobby") return "ignore";
+        // Players move themselves; the host and the GM can move anyone.
+        const moving = seat(state, message.userId ?? actor.userId);
+        if (!moving || moving.id !== actor.userId && !actor.isHost && !canActAsGM(state, actor.userId)) return "ignore";
+        const place = message.place;
+        const places = lobbyPlaces(state);
+        if (typeof place !== "number" || !Number.isInteger(place) || place < 0 || place >= places) return { error: "Choose a house in the village." };
+        settlePlaces(state);
+        const from = moving.order;
+        if (place === from) return "ignore";
+        // Out of the village first, so that the others can use the place they leave.
+        delete state.seats[moving.id];
+        makeRoom(state, place, from, places);
+        moving.order = place;
+        state.seats[moving.id] = moving;
         return "save";
       }
       case "start": {
@@ -2511,7 +2559,7 @@ export const werewolves: GameModule<WerewolvesState> = {
   openSpots(state, userId) {
     if (state.phase !== "lobby" || state.seats[userId] || userId === state.gmId) return [];
     if (Object.keys(state.seats).length + (state.gmId ? 1 : 0) >= werewolves.info.maxPlayers) return [];
-    if (Object.keys(state.seats).length >= state.settings.rolePool.length) return [];
+    if (Object.keys(state.seats).length >= villageSeats(state)) return [];
     return [{ type: "join" }];
   },
 
@@ -2719,7 +2767,7 @@ export const werewolves: GameModule<WerewolvesState> = {
       isGM,
       viewer: viewer ? { id: viewer.id, role: viewer.role ?? null, alive: isAlive(state, viewerId), faction: viewer.role === "wolfchild" ? factionOf(state, viewerId) : (viewer.role ? ROLE_INFO[viewer.role].faction : null) } : null,
       seats,
-      villageCapacity: state.settings.rolePool.length,
+      villageCapacity: villageSeats(state),
       villageCount: Object.keys(state.seats).length,
       townName: state.townName,
       mayorId: state.mayorId,
@@ -2790,7 +2838,7 @@ export const werewolves: GameModule<WerewolvesState> = {
         won: state.winners.includes(player.id)
       })) : undefined,
       options: {
-        join: state.phase === "lobby" && !viewer && !isGM && Object.keys(state.seats).length < Math.min(state.settings.rolePool.length, 20 - (state.gmId ? 1 : 0)),
+        join: state.phase === "lobby" && !viewer && !isGM && Object.keys(state.seats).length < villageSeats(state),
         leave: state.phase === "lobby" && !!viewer,
         configure: state.phase === "lobby",
         setGM: state.phase === "lobby",

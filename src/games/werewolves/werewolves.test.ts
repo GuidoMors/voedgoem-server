@@ -1761,7 +1761,7 @@ test("plain Villagers and Werewolves can fill the pool several times; other role
   assert.equal(werewolves.handle(state, admin, { type: "configure", rolePool: pool, wolfCount: 2, ...settings }, context), "save");
   assert.deepEqual(state.settings.rolePool, pool);
 
-  for (const id of ["a", "b", "c", "d", "e"]) state.seats[id] = { id, username: id, order: state.nextOrder++, alive: true };
+  for (const [order, id] of ["a", "b", "c", "d", "e"].entries()) state.seats[id] = { id, username: id, order, alive: true };
   state.gmId = "gm";
   const gm = { ...host, userId: "gm", isHost: false };
   assert.equal(werewolves.handle(state, gm, { type: "start" }, context), "save");
@@ -1797,7 +1797,7 @@ test("the host chooses which Moon cards are in the pool; all are in it by defaul
   assert.equal(configure({}), "save");
   assert.deepEqual(state.settings.moonPool, ["mistrust", "buried"]);
 
-  for (const id of ["a", "b", "c"]) state.seats[id] = { id, username: id, order: state.nextOrder++, alive: true };
+  for (const [order, id] of ["a", "b", "c"].entries()) state.seats[id] = { id, username: id, order, alive: true };
   state.gmId = "gm";
   assert.equal(werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "start" }, context), "save");
   assert.deepEqual([...state.moonDeck].sort(), ["buried", "mistrust"]);
@@ -1815,7 +1815,7 @@ test("roles can stay secret on death, which leaves the Buried card out", () => {
   assert.equal(configure({ hideRolesOnDeath: true, moonPool: ["buried", "mistrust"] }), "save");
   assert.deepEqual(state.settings.moonPool, ["mistrust"]);
 
-  for (const id of ["a", "b", "c"]) state.seats[id] = { id, username: id, order: state.nextOrder++, alive: true };
+  for (const [order, id] of ["a", "b", "c"].entries()) state.seats[id] = { id, username: id, order, alive: true };
   state.gmId = "gm";
   state.settings.moonPool.push("buried");
   assert.equal(werewolves.handle(state, { ...host, userId: "gm", isHost: false }, { type: "start" }, context), "save");
@@ -2564,4 +2564,104 @@ test("players can take back a chosen player, and the GM's decision leaves the pa
   assert.equal(state.submissions.attack.wolf.targetId, "seer", "the pack's choice survives");
   assert.equal(werewolves.handle(state, wolf, { type: "select_action", value: {} }, context), "save");
   assert.equal(state.submissions.attack.wolf, undefined);
+});
+
+/** The village in the lobby, place by place: "a b . c" has a free house between b and c. */
+function lobbyOf(places: string) {
+  const state = werewolves.create();
+  const plan = places.split(" ");
+  state.settings.rolePool = plan.map(() => "villager" as const);
+  state.settings.wolfCount = 0;
+  plan.forEach((id, order) => { if (id !== ".") state.seats[id] = { id, username: id, order, alive: true }; });
+  return state;
+}
+const placesOf = (state: ReturnType<typeof lobbyOf>) => Array.from({ length: state.settings.rolePool.length }, (_, place) =>
+  Object.values(state.seats).filter(player => player.order === place).map(player => player.id).join("+") || ".").join(" ");
+const person = (userId: string, isHost = false) => ({ userId, username: userId, isHost, isAdmin: false });
+const everyone = { connected: new Map(["a", "b", "c", "d", "e", "f", "new", "host", "gm"].map(id => [id, id])) };
+
+test("a player in the lobby moves to any house, and the others make room", () => {
+  const cases: [before: string, who: string, place: number, after: string, why: string][] = [
+    ["a b c . .", "a", 4, ". b c . a", "a free house: nobody else moves"],
+    ["a b c d e", "a", 1, "b a c d e", "next door: they swap"],
+    ["a b c d e f", "a", 2, "b c a d e f", "the ones in between move up"],
+    ["a b c d e f", "f", 3, "a b c f d e", "and the other way"],
+    ["a b c d e f", "a", 5, "f b c d e a", "the shortest way around the village"],
+    ["a b . d . . . .", "d", 0, "d a b . . . . .", "up to the house that was left"],
+    ["a b . c d . .", "d", 0, "d b . c . . a", "up to the first free house, around the end of the village"]
+  ];
+  for (const [before, who, place, after, why] of cases) {
+    const state = lobbyOf(before);
+    assert.equal(werewolves.handle(state, person(who), { type: "move_seat", place }, everyone), "save", why);
+    assert.equal(placesOf(state), after, why);
+  }
+});
+
+test("only the host and the GM move someone else, and only in the lobby", () => {
+  const state = lobbyOf("a b c");
+  state.gmId = "gm";
+  const move = (who: ReturnType<typeof person>, message: object) => werewolves.handle(state, who, { type: "move_seat", ...message }, everyone);
+  assert.equal(move(person("a"), { userId: "b", place: 2 }), "ignore");
+  assert.equal(move({ ...person("d"), isAdmin: true }, { userId: "b", place: 2 }), "ignore");
+  assert.equal(move(person("new"), { place: 1 }), "ignore", "without a seat there is nothing to move");
+  assert.equal(placesOf(state), "a b c");
+  assert.equal(move(person("host", true), { userId: "b", place: 2 }), "save");
+  assert.equal(placesOf(state), "a c b");
+  assert.equal(move(person("gm"), { userId: "b", place: 1 }), "save");
+  assert.equal(placesOf(state), "a b c");
+  assert.equal(move(person("a"), { place: 0 }), "ignore", "already there");
+  for (const place of [-1, 3, 1.5, "1", undefined]) assert.equal(typeof move(person("a"), { place }), "object", String(place));
+  state.phase = "playing";
+  assert.equal(move(person("host", true), { userId: "b", place: 2 }), "ignore");
+});
+
+test("a newcomer takes the first free house, or the house they click", () => {
+  const join = (before: string, message: object = {}) => {
+    const state = lobbyOf(before);
+    const outcome = werewolves.handle(state, person("new"), { type: "join", ...message }, everyone);
+    return typeof outcome === "object" ? "error" : placesOf(state);
+  };
+  assert.equal(join("a . b ."), "a new b .");
+  assert.equal(join("a . b .", { place: 3 }), "a . b new");
+  assert.equal(join("a . b .", { place: 0 }), "new a b .");
+  assert.equal(join("a b . c", { place: 3 }), "c a b new", "around the end of the village");
+  assert.equal(join("a . b .", { place: 4 }), "error");
+  assert.equal(join("a b", { place: 0 }), "error", "a full village stays full");
+});
+
+test("a smaller role pool and places from older lobbies leave everyone in a house, in the same order", () => {
+  const state = lobbyOf("a . b . c");
+  const setup = { type: "configure", wolfCount: 0, skipLynch: false, moonCards: false };
+  const admin = { ...person("host", true), isAdmin: true };
+  assert.equal(werewolves.handle(state, admin, { ...setup, rolePool: Array(6).fill("villager") }, everyone), "save");
+  assert.equal(placesOf(state), "a . b . c .", "a bigger pool only adds houses");
+  assert.equal(werewolves.handle(state, admin, { ...setup, rolePool: Array(4).fill("villager") }, everyone), "save");
+  assert.equal(placesOf(state), "a b c .");
+  state.seats.c.order = 9;
+  assert.equal(werewolves.handle(state, person("new"), { type: "join" }, everyone), "save");
+  assert.equal(placesOf(state), "a b c new");
+});
+
+test("the role pool can be larger than the village, which stays at 20 participants", () => {
+  const state = lobbyOf("a b c");
+  const admin = { ...person("host", true), isAdmin: true };
+  const configure = (size: number) => werewolves.handle(state, admin, { type: "configure", wolfCount: 6, skipLynch: false, moonCards: false,
+    rolePool: [...Array(10).fill("werewolf"), ...Array(size - 10).fill("villager")] }, everyone);
+  const capacity = () => werewolves.snapshot(state, "a", new Set()).villageCapacity;
+  assert.equal(typeof configure(101), "object");
+  assert.equal(configure(100), "save");
+  assert.equal(capacity(), 20);
+
+  for (let i = 3; i < 19; i++) state.seats[`p${i}`] = { id: `p${i}`, username: `p${i}`, order: i + 1, alive: true };
+  assert.equal(werewolves.handle(state, admin, { type: "set_gm", userId: "gm" }, everyone), "save");
+  assert.equal(capacity(), 19, "the GM takes one of the places in the lobby");
+  assert.deepEqual(Object.values(state.seats).map(player => player.order).sort((a, b) => a - b), Array.from({ length: 19 }, (_, i) => i), "nobody stands at the house that is gone");
+  assert.equal(typeof werewolves.handle(state, person("new"), { type: "join" }, everyone), "object");
+  assert.deepEqual(werewolves.openSpots!(state, "new"), []);
+
+  assert.equal(werewolves.handle(state, person("gm"), { type: "start" }, everyone), "save");
+  const roles = Object.values(state.seats).map(player => player.role);
+  assert.equal(roles.length, 19);
+  assert.equal(roles.filter(role => role === "werewolf").length, 6, "exactly the number of werewolves that was set");
+  assert.equal(roles.filter(role => role === "villager").length, 13);
 });

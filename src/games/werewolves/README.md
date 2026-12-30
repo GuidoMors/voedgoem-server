@@ -2,7 +2,9 @@
 
 Server game rules, state and validation notes. Consult the implementation and tests for current behavior; coordinate UI changes with the sibling frontend.
 
-The Werewolves Village seats list is the seating order. In the pregame lobby, the GM moves players up or down directly in that list; each move saves immediately for everyone, without a separate ordering menu.
+The Werewolves Village seats list is the seating order. In the pregame lobby a seat's `order` is its place around the village, from 0 to the number of seats, so free places can lie between players. `move_seat` with a `place` moves the sender there; the lobby host and the GM can add a `userId` to move someone else. If the place is taken, its player and the ones next to them move up by one until the first free place, the shortest way around towards the place that was left. `join` takes the first free place, or the `place` it asks for. When there are too few seats for the places in use, everyone moves up in the same order. Each move saves immediately for everyone.
+
+The role pool can be larger than the village: up to 100 roles (`MAX_ROLE_POOL`). There is one seat per role, but never more than 20 participants including the GM (`villageSeats`, `villageCapacity` in the snapshot). Roles that are not dealt stay out of the game.
 
 During an active Werewolves game, the lobby host can use **Exit game** in Host controls. After confirmation, everyone returns to the pregame lobby as spectators; the match and GM assignment are cleared, game settings are preserved, and no match result is recorded.
 
