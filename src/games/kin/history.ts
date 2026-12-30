@@ -14,7 +14,7 @@ import { tileCol, tileRow } from "./world";
 // - `secret` is only shown to `player`. The text itself must never give a secret away.
 
 const who = (id: string | null | undefined) => id ? `{${id}}` : "nobody";
-const tileName = (tile: unknown) => typeof tile !== "number" ? "the board" : tile < 0 ? "the Ark" : `row ${tileRow(tile) + 1}, column ${tileCol(tile) + 1}`;
+export const tileName = (tile: unknown) => typeof tile !== "number" ? "the board" : tile < 0 ? "the Ark" : `row ${tileRow(tile) + 1}, column ${tileCol(tile) + 1}`;
 const cardName = (id: unknown) => [...TACTICS_CARDS, ...SUBTERFUGE_CARDS].find(card => card.id === id)?.name ?? cardById(String(id))?.name ?? String(id);
 const characterName = (id: unknown) => characterById(String(id))?.name ?? String(id);
 const buildingName = (def: unknown) => buildingById(String(def))?.name ?? String(def);
@@ -90,7 +90,8 @@ function describe(state: KinState, action: Action): string | Line | null {
     case "reactionRespond": {
       const reaction = state.play!.reactions![0];
       const chosen = Array.isArray(action.choices) ? action.choices : [];
-      const labels = reaction.options.filter(option => chosen.includes(option.id)).map(option => option.label);
+      const labels = reaction.options.filter(option => chosen.includes(option.id))
+        .map(option => reaction.kind === "oxylium" ? `${chosen.filter(id => id === option.id).length} ${option.id}` : option.label);
       return labels.length ? `answered ${reaction.title}: ${list(labels)}.` : `declined ${reaction.title}.`;
     }
     case "consentRespond": return action.accept === true ? "agreed to the request." : "refused the request.";

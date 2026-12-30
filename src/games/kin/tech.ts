@@ -84,8 +84,8 @@ export function publicize(state: KinState, player: string, action: Record<string
   state.players[player].resources.gear = gears(state, player) - publicizeCost(item, player);
   const former = item.owner;
   makePublic(state, item);
-  // Technomancers (Archive Ark): when somebody else publicizes one of your technologies, gain 1 gear.
-  if (former && former !== player && hasCard(state, former, "technomancers")) state.players[former].resources.gear = gears(state, former) + 1;
+  // Technomancers (Archive Ark): when someone publicizes one of your technologies, you included, gain 1 gear.
+  if (former && hasCard(state, former, "technomancers")) state.players[former].resources.gear = gears(state, former) + 1;
   // Open Source (the Ethereal's core faction effect): gain 1 gear after the Publicize resolves.
   if (hasCard(state, player, "open-source")) state.players[player].resources.gear = gears(state, player) + 1;
     state.play!.passes = 0;

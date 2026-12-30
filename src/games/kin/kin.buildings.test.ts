@@ -262,7 +262,7 @@ test("a Wall blocks Moving across it unless you own it and a road crosses it", (
   assert.equal(stepCost(state, "p2", HOME, next), null);
 });
 
-test("a Fort cannot be crossed by anyone but its owner, not even with an Access Treaty", () => {
+test("a Fort can be crossed by its owner and with an Access Treaty, like any other building", () => {
   const state = blank();
   const next = neighbors(HOME)[0];
   addItem(state, "access-treaty", "court:p1", "p1", "p2");
@@ -270,6 +270,8 @@ test("a Fort cannot be crossed by anyone but its owner, not even with an Access 
   assert.equal(stepCost(state, "p1", HOME, next), 2);
   state.buildings.splice(state.buildings.indexOf(house), 1);
   addBuilding(state, { def: "fort", owner: "p2", kind: "center", tile: next });
-  assert.equal(stepCost(state, "p1", HOME, next), null);
+  assert.equal(stepCost(state, "p1", HOME, next), 2);
   assert.equal(stepCost(state, "p2", HOME, next), 2);
+  state.items = state.items.filter(item => item.def !== "access-treaty");
+  assert.equal(stepCost(state, "p1", HOME, next), null);
 });

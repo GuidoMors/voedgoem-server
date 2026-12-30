@@ -1,6 +1,6 @@
 import { cardParameter, hasCard } from "./cards";
 import { riverSystems, riverSystemsAt } from "./streams";
-import { produce, roadBetween, sideBetween, wallBlocks } from "./buildings";
+import { produce, roadBetween, sideBetween, wallAcross, wallBlocks } from "./buildings";
 import { canExpand } from "./expansion";
 import { forbiddenBy } from "./laws";
 import { rewardCommonwealthAction, startCommonwealth } from "./commonwealth";
@@ -14,7 +14,7 @@ import { characterById, naturalOrder } from "./draft";
 import { holdsTreaty, seasonsChangeTreaties } from "./treaties";
 import type { Army, KinState, MoveState, PlayPhase, ReactionState, SourceKind } from "./types";
 import { discardTactic, hasPlayableTactic } from "./tactics";
-import { characterPower, hasAbilityFor, hasChar } from "./neutrals";
+import { courtPower, hasAbilityFor, hasChar } from "./neutrals";
 import { relicOutlooks } from "./relics";
 import { influence, spendInfluence } from "./hanshu";
 import { hammersSeasons } from "./hammers";
@@ -39,7 +39,7 @@ export function sourcesFor(state: KinState, player: string, phase: PlayPhase): S
   for (const card of Object.values(state.cards)) {
     const def = characterById(card.def);
     if (card.owner !== player || card.tapped || card.hostageOf || !def) continue;
-    const power = card.id === "horus" ? def.power : characterPower(state, card.owner, card.id, def.power);
+    const power = courtPower(state, card);
     if (def.archetypes.includes(phase) || def.archetypes.includes("universal")) result.push({ kind: "character", id: card.id, name: def.name, power });
   }
   for (const item of state.items) {
@@ -78,7 +78,7 @@ export function adjacent(state: KinState, player: string, tile: number): number[
 
 
 // Other players have no access to tiles with your armies and tile or center buildings, unless they hold your Access Treaty
-// (then buildings can be passed, but not stopped on). A Fort can only be crossed by its owner.
+// (then buildings can be passed, Forts included, but not stopped on).
 const guestBuilding = (state: KinState, tile: number) =>
   state.buildings.find(building => building.tile === tile && (building.kind === "tile" || building.kind === "center") && building.owner !== null);
 
@@ -86,8 +86,18 @@ function accessible(state: KinState, player: string, tile: number): boolean {
   if (state.armies.some(army => army.tile === tile && army.owner !== player)) return false;
   const building = guestBuilding(state, tile);
   if (!building || building.owner === player) return true;
-  return building.def !== "fort" && holdsTreaty(state, player, building.owner!, "access");
+  return holdsTreaty(state, player, building.owner!, "access");
 }
+
+// A Wall lets its owner Move through where a road crosses it, and so it does for who holds the owner's Access Treaty.
+const wallStops = (state: KinState, player: string, from: number, to: number): boolean => {
+  if (!wallBlocks(state, player, from, to)) return false;
+  const owner = wallAcross(state, from, to)?.owner;
+  return !(owner && holdsTreaty(state, player, owner, "access") && roadBetween(state, from, to));
+};
+
+// A tile building on land covers its tile: it no longer counts as the terrain below it.
+const coveredTile = (state: KinState, tile: number) => state.tiles[tile].terrain !== "ocean" && state.buildings.some(building => building.tile === tile && building.kind === "tile");
 
 // A Move may not end on a building of someone whose Access Treaty you hold, nor on a tile with another army of yours.
 const mustNotStop = (state: KinState, player: string, tile: number, moving: string) => {
@@ -101,9 +111,10 @@ const isSeafarer = (state: KinState, player: string) => hasChar(state, player, "
 
 // Tile speed cost in halves, or null when the army may not move there.
 export function stepCost(state: KinState, player: string, from: number, to: number, embarked = false, seafarer = false): number | null {
-  if (!accessible(state, player, to) || wallBlocks(state, player, from, to)) return null;
+  if (!accessible(state, player, to) || wallStops(state, player, from, to)) return null;
   const terrain = state.tiles[to].terrain;
-  const origin = state.tiles[from].terrain;
+  const origin = coveredTile(state, from) ? null : state.tiles[from].terrain;
+  const covered = coveredTile(state, to);
   let cost: number;
   if (terrain === "ocean") {
     if (!embarked && !hasCard(state, player, "benthic-walkers")) return null;
@@ -116,10 +127,12 @@ export function stepCost(state: KinState, player: string, from: number, to: numb
     ? cardParameter("mountain-movement", "terrain-cost", 2)
     : cardParameter("mountain-movement", "normal-cost", 6);
   else cost = 2;
-  if (state.buildings.some(building => building.tile === to && building.kind === "tile" && building.owner === player)) cost = 2;
-  if (origin === "plains" && terrain === "plains" && hasCard(state, player, "plaintsriders")) cost = Math.min(cost, 1);
-  if (origin === "forest" && terrain === "forest" && hasCard(state, player, "rootwalkers")) cost = Math.min(cost, 1);
-  if (origin === "snow" && terrain === "snow" && hasCard(state, player, "snow-strider")) cost = Math.min(cost, 1);
+  // A tile or center building you own, or have access to, costs 1. On the ocean the cost of the ocean stays.
+  if (covered || (terrain !== "ocean" && guestBuilding(state, to))) cost = 2;
+  // Moving within one terrain is cheaper for some Kin; a tile building is no terrain. A center building leaves the tile as it is.
+  if (!covered && origin === "plains" && terrain === "plains" && hasCard(state, player, "plaintsriders")) cost = Math.min(cost, 1);
+  if (!covered && origin === "forest" && terrain === "forest" && hasCard(state, player, "rootwalkers")) cost = Math.min(cost, 1);
+  if (!covered && origin === "snow" && terrain === "snow" && hasCard(state, player, "snow-strider")) cost = Math.min(cost, 1);
   const side = sideBetween(from, to);
   if (roadBetween(state, from, to)) return 1;
   if (side !== null && sideEdge(from, side) in state.world!.rivers && !hasCard(state, player, "river-movement")) cost += 2;
@@ -141,14 +154,22 @@ function rawSteps(state: KinState, player: string, from: number, speed: number, 
 }
 
 // A tile where the Move may not end is only worth entering when the army can carry on to a tile where it may.
-function canEndFrom(state: KinState, player: string, tile: number, speed: number, moving: string): boolean {
+function canEndFrom(state: KinState, player: string, tile: number, speed: number, moving: string, embarked: boolean, seafarer: boolean): boolean {
   if (!mustNotStop(state, player, tile, moving)) return true;
-  return rawSteps(state, player, tile, speed).some(step => canEndFrom(state, player, step.tile, speed - step.cost, moving));
+  const afloat = embarked && state.tiles[tile].terrain === "ocean";
+  return rawSteps(state, player, tile, speed, afloat, seafarer).some(step => canEndFrom(state, player, step.tile, speed - step.cost, moving, afloat, seafarer));
 }
 
 export function legalSteps(state: KinState, army: Army, speed: number, seafarer = false): { tile: number; cost: number }[] {
   if (army.status) return [];
-  return rawSteps(state, army.owner, army.tile, speed, !!army.embarked && state.tiles[army.tile].terrain === "ocean", seafarer).filter(step => canEndFrom(state, army.owner, step.tile, speed - step.cost, army.id));
+  const afloat = !!army.embarked && state.tiles[army.tile].terrain === "ocean";
+  return rawSteps(state, army.owner, army.tile, speed, afloat, seafarer).filter(step => canEndFrom(state, army.owner, step.tile, speed - step.cost, army.id, afloat, seafarer));
+}
+
+// Puts an army on another tile, by a Move or an ability. An army that leaves the ocean is no longer embarked.
+export function relocate(state: KinState, army: Army, tile: number) {
+  army.tile = tile;
+  if (state.tiles[tile].terrain !== "ocean") army.embarked = false;
 }
 
 // Ocean tiles an army on a Harbor of its owner can embark onto.
@@ -163,9 +184,9 @@ export const mayStopOn = (state: KinState, player: string, tile: number, moving:
 
 export const armiesOf = (state: KinState, player: string) => state.armies.filter(army => army.owner === player && army.tile >= 0);
 
-// Armies that can make at least one step with the best card the player could tap.
+// Armies that can make at least one step with the best card the player could tap, or with Loong's Long Reach.
 export function movableArmies(state: KinState, player: string): Army[] {
-  const best = Math.max(0, ...sourcesFor(state, player, "discovery").map(source => source.power));
+  const best = Math.max(0, ...sourcesFor(state, player, "discovery").map(source => loongPower(state, player, source, { longReach: true })));
   return armiesOf(state, player).filter(army => legalSteps(state, army, best * 2, hasChar(state, player, "fjarjarl")).length > 0);
 }
 
@@ -198,11 +219,12 @@ function seasonsChange(state: KinState) {
   }
   produce(state);
   seasonsChangeTreaties(state);
+  // A borrowed ability ends with the round, before the power of the characters is set for the new one.
+  delete state.borrowed;
   hammersSeasons(state);
   deepSeasons(state);
   if (state.tactics) state.tactics.archeologists = [];
   delete state.sabotaged;
-  delete state.borrowed;
   delete state.predictions;
   for (const item of state.items) if (item.def === "seasons-change" && item.zone === "board:phase") item.tapped = true;
 }
@@ -377,8 +399,7 @@ export function moveStep(state: KinState, tile: number, blocks: string[] = []) {
   if (thrallInMove(state, move, tile)) return finishMove(state);
   // The army may bring 1 treasure block and 1 relic block along each tile it moves.
   for (const kind of blocks) state.blocks!.find(entry => entry.tile === army.tile && entry.kind === kind)!.tile = tile;
-  army.tile = tile;
-  if (state.tiles[tile].terrain !== "ocean") army.embarked = false;
+  relocate(state, army, tile);
   move.speed = Math.round((move.speed - step.cost) * 1e6) / 1e6;
   move.moved = true;
   const tolls = riverTollReactions(state, move.player, from, tile);

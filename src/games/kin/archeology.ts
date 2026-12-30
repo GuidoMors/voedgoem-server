@@ -5,7 +5,7 @@ import { activationError, endTurn, hasActionCard, setTapped, type Source } from 
 import { characterAbilitySource, hasChar } from "./neutrals";
 import { nextInt } from "./rng";
 import { isUnbuilt } from "./setup";
-import type { Block, BlockKind, KinState } from "./types";
+import type { Block, BlockKind, KinState, ReactionState } from "./types";
 import { TILE_COUNT } from "./world";
 
 // Archeology: the event that places ruins, Explore (Control) that turns ruins into a warp, treasure or relic block, and Reclaim
@@ -76,7 +76,9 @@ export function explore(state: KinState, player: string, action: Record<string, 
     // Mana Affluent (Children of the Great Tree): whenever someone explores a warp, its holders gain 1 mana.
     for (const holder of state.order) if (hasCard(state, holder, "mana-affluent")) state.players[holder].resources.mana = (state.players[holder].resources.mana ?? 0) + 1;
   }
-  else if (action.army === "ark") reclaimAtOnce(state, player, result, action.basic);
+  // Oxylium: what the Ark finds is reclaimed at once and for free. The owner chooses the resources of a treasure (see below).
+  else if (action.army === "ark" && result === "relic") state.players[player].resources.relic = (state.players[player].resources.relic ?? 0) + relicGain;
+  else if (action.army === "ark") (state.play!.reactions ??= []).push(treasureReaction(player));
   else (state.blocks ??= []).push({ tile, kind: result });
   state.play!.found = { id: (state.play!.found?.id ?? 0) + 1, player, tile, roll, result };
   setTapped(state, source, true);
@@ -86,14 +88,17 @@ export function explore(state: KinState, player: string, action: Record<string, 
 
 // --- Reclaim ---
 
-// Oxylium: a treasure or relic found by the Ark is reclaimed at once and for free. The treasure's 3 basic resources are the
-// ones in `basic` when that is a valid choice of 3, otherwise gold.
-function reclaimAtOnce(state: KinState, player: string, result: "treasure" | "relic", basic: unknown) {
+// Oxylium: a treasure found by the Ark waits for its 3 basic resources, because only the roll shows that there is a treasure.
+// The answer may name the same resource more than once.
+const treasureReaction = (player: string): ReactionState => ({
+  kind: "oxylium", owner: player, title: "Aero Magnetism",
+  text: `The Ark found a treasure block and reclaims it for free: choose ${TREASURE_RESOURCES} basic resources.`,
+  options: BASIC_RESOURCES.map(resource => ({ id: resource, label: resource[0].toUpperCase() + resource.slice(1) })), min: TREASURE_RESOURCES, max: TREASURE_RESOURCES
+});
+
+export function answerTreasure(state: KinState, player: string, choices: string[]) {
   const resources = state.players[player].resources;
-  if (result === "relic") return void (resources.relic = (resources.relic ?? 0) + cardParameter("explore", "relic-gain", 1));
-  const chosen = Object.entries((basic ?? {}) as Record<string, number>);
-  const valid = chosen.every(([resource, amount]) => BASIC_RESOURCES.includes(resource) && Number.isInteger(amount) && amount >= 0) && chosen.reduce((sum, [, amount]) => sum + amount, 0) === TREASURE_RESOURCES;
-  for (const [resource, amount] of valid ? chosen : [["gold", TREASURE_RESOURCES] as [string, number]]) resources[resource] = (resources[resource] ?? 0) + amount;
+  for (const resource of choices) resources[resource] = (resources[resource] ?? 0) + 1;
 }
 
 export interface ReclaimOption {

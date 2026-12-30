@@ -1,5 +1,13 @@
 # Repository Handoff
 
+## Session close: Kin rule decisions of 2026-12-30
+
+- Deploy the server before the frontend. No migrations.
+- Rules: an Access Treaty passes all buildings (Forts, and Walls where a road crosses), tile buildings are no longer the terrain below them, abilities move exhausted armies, Birchawe does not tap, tactics cards are not bartered, the owner chooses the resources of an Oxylium treasure.
+- Also: current power on character cards, space bar for passing, and blocks and ruins in a front corner of their tile.
+- Open: whether Shoulders of Giants and Reconnaissance count as Publicize for Technomancers and Open Source.
+- Validation: 1,042 server tests, 198 frontend tests, both typechecks and the frontend build. Kin was not played in a browser while closing.
+
 ## Session close: drawing anywhere, folding top bars, German Wordle
 
 - Deploy the server before the frontend. No migrations.

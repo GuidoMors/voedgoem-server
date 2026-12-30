@@ -64,6 +64,7 @@ export function kinBotMove(state: KinState, id: string, options: { forcePass: bo
   }
   if (!options.forcePass) return null;
   const reaction = state.play?.reactions?.[0];
+  if (reaction?.kind === "oxylium" && reaction.owner === id) return { type: "reactionRespond", choices: Array.from({ length: reaction.min }, () => pick(reaction.options).id) };
   if (reaction?.kind === "retaliation" && reaction.owner === id) return { type: "reactionRespond", choices: [pick(reaction.options).id] };
   if (state.play?.turn !== id) return null;
   if (state.play.council?.king === id) return { type: "royalEnact", law: state.play.council.laws[0], track: "rebel" };

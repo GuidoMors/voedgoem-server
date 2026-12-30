@@ -240,10 +240,11 @@ test("Birchawe borrows the ability of a character in another court until the end
   assert.equal(hasChar(state, "p2", "daegobark"), true, "its own player keeps the ability");
   assert.equal(hasChar(state, "p1", "birchawe"), false);
   assert.equal(state.players.p1.resources.mana, 2);
-  assert.equal(state.cards.birchawe.tapped, true);
-  // A borrowed tap ability is used through Birchawe, once he is untapped.
+  // Birchawe does not tap, but the turn is over.
+  assert.equal(state.cards.birchawe.tapped, false);
+  assert.equal(state.play!.turn, "p2");
+  // So a borrowed tap ability can be used on the next turn.
   state.borrowed = { birchawe: "steen" };
-  state.cards.birchawe.tapped = false;
   state.play!.turn = "p1";
   assert.equal(abilityOptions(state, "p1").find(option => option.character === "birchawe")?.ability, "steen");
   assert.equal(dispatch(state, act("ability", "p1", { character: "birchawe" })), null);

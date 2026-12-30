@@ -8,7 +8,7 @@ import { donationOrder, startDonation } from "./commonwealth";
 import { taxation } from "./kingdom";
 import { calculatorError, calculatorOptions, isArkPlayer, massHarvest, massHarvestYield, predict } from "./ark";
 import { canLapse, lapsedTreaties } from "./treaties";
-import { isDeepOnes, thrallError, thrallTargets, whisper, whisperError, whisperOptions } from "./deepones";
+import { isDeepOnes, thrallError, thrallTargets, thrallWaiting, whisper, whisperError, whisperOptions } from "./deepones";
 import type { Army, KinState } from "./types";
 
 // The Event Phase: Seasons Change happens by itself at its start (see play.ts); the other event cards on the phase board are
@@ -41,7 +41,7 @@ const CONDITIONS: Record<string, (state: KinState, player: string) => boolean> =
   calculators: (state, player) => isArkPlayer(state, player) && calculatorOptions(state, player).players.length > 0,
   "mass-harvest": (state, player) => massHarvestYield(state, player) !== null,
   // Deep Ones: Chosen Thrall once at a time, Whispered Gifts while the subterfuge deck has a card.
-  "chosen-thrall": (state, player) => isDeepOnes(state, player) && !state.thralls?.[player] && thrallTargets(state, player).length > 0,
+  "chosen-thrall": (state, player) => isDeepOnes(state, player) && !thrallWaiting(state, player) && thrallTargets(state, player).length > 0,
   "whispered-gifts": (state, player) => isDeepOnes(state, player) && whisperOptions(state, player).cards.length > 0 && whisperOptions(state, player).players.length > 0
 };
 

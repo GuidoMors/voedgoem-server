@@ -1,6 +1,7 @@
 import { addItem, hasCard } from "./cards";
 import { isUnbuiltTile } from "./archeology";
-import { adjacent, stepCost } from "./play";
+import { adjacent, mayStopOn, stepCost } from "./play";
+import { tradespeople } from "./streams";
 import { hasChar, onTradeGiven } from "./neutrals";
 import { hasTech, treatyAllowed, treatyDef, diplomacyDef, treatyType, TREATY_TYPES, type TreatyType } from "./treaties";
 import type { Army, KinState } from "./types";
@@ -40,7 +41,10 @@ export function forceTreaty(state: KinState, player: string, action: Record<stri
   const target = String(action.player);
   const item = addItem(state, treatyDef(type), `court:${target}`, target, player);
   if (type === "peace") item.duration = Number(action.duration);
-  if (type === "trade") onTradeGiven(state, player, target);
+  if (type === "trade") {
+    onTradeGiven(state, player, target);
+    tradespeople(state, target, player);
+  }
   diplomatGift(state, type, player, target);
 }
 
@@ -73,7 +77,7 @@ export const intimidates = (state: KinState, player: string, strength: number) =
 
 // Taahira, The Great Hunt: the non-ocean tiles the army could move to after the battle.
 export const huntTiles = (state: KinState, player: string, army: Army): number[] =>
-  adjacent(state, player, army.tile).filter(tile => state.tiles[tile].terrain !== "ocean" && !state.armies.some(other => other.tile === tile) && stepCost(state, player, army.tile, tile) !== null);
+  adjacent(state, player, army.tile).filter(tile => state.tiles[tile].terrain !== "ocean" && mayStopOn(state, player, tile, "") && stepCost(state, player, army.tile, tile) !== null);
 
 export const canHunt = (state: KinState, player: string, general: string | null | undefined) =>
   general === "taahira" && hasChar(state, player, "taahira") && virtue(state, player) >= 2;

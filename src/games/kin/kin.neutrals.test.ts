@@ -280,13 +280,14 @@ test("Sneachy leaps an army over a building of another player onto an empty tile
   assert.equal(state.cards.sneachy.tapped, true);
 });
 
-test("an exhausted army cannot leap with Sneachy", () => {
+test("an exhausted army can leap with Sneachy", () => {
   const state = field("control", [["mine", "p1", HOME, 2]]);
   give(state, "sneachy");
   state.buildings = [{ id: "b", def: "village", kind: "tile", owner: "p2", tile: NEXT }];
   assert.ok(abilityOptions(state, "p1")[0].leaps?.length);
   armyOf(state, "mine")!.status = "exhausted";
-  assert.match(use(state, "sneachy", { army: "mine", over: NEXT, tile: FAR }) ?? "", /could leap over/);
+  assert.equal(use(state, "sneachy", { army: "mine", over: NEXT, tile: FAR }), null);
+  assert.equal(armyOf(state, "mine")!.tile, FAR);
 });
 
 test("Wololay takes over a weaker army of a player who holds 3 of your treaties", () => {

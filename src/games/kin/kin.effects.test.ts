@@ -278,8 +278,9 @@ test("Goldenmane with 5 virtue stops armies below 3 strength from attacking his 
 test("Raheskah sets the power of the opposing general to 0, attacking and defending", () => {
   const attacking = field({ attacker: "raheskah", defender: "hazir" });
   ok(declare(attacking, { attacker: "raheskah" }));
-  assert.match(answer(attacking, { defender: "hazir" }) ?? "", /strength pool is 3/);
-  ok(answer(attacking, { defender: "hazir", pools: [0, 3] }));
+  assert.match(answer(attacking, { defender: "hazir", pools: [0, 7] }) ?? "", /strength pool is 3/);
+  // The power the defender is shown is 0 already, so the dice of that pool are accepted.
+  ok(answer(attacking, { defender: "hazir" }));
   assert.equal(reportOf(attacking).defender.pool.general, 0);
 
   const defending = fightOut({ attacker: "hazir", defender: "raheskah" });
@@ -892,6 +893,20 @@ test("Ruthless Capitalists: both Trade Treaties count for Doropolopolos, and the
     ok(dispatch(state, act("ruthless", "p1", { kind: "character", card: "saga", target: "p2" })));
     assert.equal(state.players[holder].resources.gear, 1);
     assert.equal(state.play!.turn, "p2");
+  }
+});
+
+test("Ruthless Capitalists: the Trade Treaty you receive counts for Tradespeople", () => {
+  for (const holder of ["p1", "p2"]) {
+    const state = blank();
+    village(state, "p1", HOME);
+    village(state, "p2", NEXT);
+    card(state, "ruthless-capitalists");
+    card(state, "tradespeople", holder);
+    own(state, "saga");
+    state.players.p1.resources.tradegood = 3;
+    ok(dispatch(state, act("ruthless", "p1", { kind: "character", card: "saga", target: "p2" })));
+    assert.equal(state.players[holder].resources.gold, 1);
   }
 });
 

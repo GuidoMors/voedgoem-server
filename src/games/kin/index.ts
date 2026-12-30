@@ -11,9 +11,9 @@ import { isDeepOnes, thrallTargets, whisperOptions } from "./deepones";
 import { activeLaws, availableLaws, enactedLaw, lawsFor, LAWS, lawBoard } from "./laws";
 import { canRebel, ironGripOptions, personalStrength } from "./kingdom";
 import { SUBTERFUGE, TACTICS, subterfugeOf, tacticOptions } from "./tactics";
-import { buildOptions, observatoryChoices, demolishOptions, deployOptions } from "./expansion";
+import { buildOptions, canRevokeWithInfluence, observatoryChoices, demolishOptions, deployOptions } from "./expansion";
 import { canYuguan, embarkOptions, harvestOptions, recruitCost, recruitOptions, recruitPayment, reinforceOptions } from "./control";
-import { abilityOptions, fleeTiles, hasChar } from "./neutrals";
+import { abilityOptions, courtPower, fleeTiles, hasChar } from "./neutrals";
 import { influence } from "./hanshu";
 import { canHunt, huntTiles, shownResources } from "./lumon";
 import { nomadOptions } from "./wanderers";
@@ -313,6 +313,7 @@ export const kin: GameModule<KinState> = {
               reclaim: reclaimOptions(state, state.play.turn),
               revoke: activeLaws(state).length > 0,
               revokeLaws: activeLaws(state),
+              revokeInfluence: canRevokeWithInfluence(state, state.play.turn),
               craft: canCraft(state, state.play.turn)
             }
             : state.play.phase === "discovery" && !state.play.move && !chapterDecision
@@ -374,6 +375,8 @@ export const kin: GameModule<KinState> = {
         charClaims: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, card.owner])),
         charTapped: Object.values(state.cards).filter(card => card.tapped).map(card => card.id),
         borrowed: state.borrowed ?? {},
+        // The power every claimed character has now, which for some differs from the printed one.
+        charPowers: Object.fromEntries(Object.values(state.cards).filter(card => card.owner).map(card => [card.id, courtPower(state, card)])),
         charPool: Object.values(state.cards).map(card => card.id),
         charRound: state.world.step === "characters" ? characterRound(state) : null,
         charEligible: state.world.step === "characters" ? eligibleCharacters(state, characterPicker(state)!, characterRound(state)).map(c => c.id) : [],

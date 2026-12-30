@@ -1,7 +1,7 @@
 import { cardById } from "./cards.data";
 import { breweries, wallBlocks } from "./buildings";
 import { isUnbuiltTile } from "./archeology";
-import { adjacent, endTurn } from "./play";
+import { adjacent, endTurn, relocate } from "./play";
 import { announce } from "./tactics";
 import { influence, spendInfluence } from "./hanshu";
 import { convertTargets, forceTreaty, lumonError, lumonOptions, prishnaCanPay, virtue } from "./lumon";
@@ -64,6 +64,12 @@ export function characterPower(state: KinState, player: string, id: string, base
   return base;
 }
 
+// The power a character card in a court has now. Horus' gold only counts when he attacks (see battleSources).
+export function courtPower(state: KinState, card: KinState["cards"][string]): number {
+  const base = characterById(card.def)?.power ?? 0;
+  return !card.owner || abilityOf(state, card.id) === "horus" ? base : characterPower(state, card.owner, card.id, base);
+}
+
 // --- Passives ---
 
 // Doropolopolos: the first Trade Treaty a player receives from you gives you 1 gear.
@@ -104,7 +110,6 @@ export function webTargets(state: KinState, player: string): string[] {
 export function leapOptions(state: KinState, player: string): { army: string; over: number; tiles: number[] }[] {
   const result: { army: string; over: number; tiles: number[] }[] = [];
   for (const army of placed(state, player)) {
-    if (army.status) continue;
     for (const over of adjacent(state, player, army.tile)) {
       const building = combatBuilding(state, over);
       if (!building || building.owner === player || wallBlocks(state, player, army.tile, over)) continue;
@@ -361,6 +366,10 @@ export function activateAbility(state: KinState, player: string, action: Record<
     state.players[player].resources.mana -= 2;
     (state.borrowed ??= {})[cardId] = String(action.target);
     announce(state, `${name(state, player)}'s Birchawe borrowed an ability until the end of the round.`);
+    // Birchawe stays untapped, so the borrowed ability can be used on a later turn. The turn does end.
+    state.play!.passes = 0;
+    endTurn(state);
+    return;
   } else if (id === "yewanna") {
     state.players[player].resources.mana -= 2;
     swapTiles(state, action.forest as number, action.tile as number);
@@ -382,7 +391,7 @@ export function activateAbility(state: KinState, player: string, action: Record<
   else if (id === "sha-shi-oq") {
     state.players[player].resources.mana -= 1;
     state.buildings.find(building => building.id === action.building)!.dedication = String(action.resource);
-  } else if (id === "ogilgalog") state.armies.find(army => army.id === action.army)!.tile = action.tile as number;
+  } else if (id === "ogilgalog") relocate(state, state.armies.find(army => army.id === action.army)!, action.tile as number);
   else if (id === "coppygen") {
     // The owner of the building must agree; the turn ends once they answered.
     const building = state.buildings.find(candidate => candidate.id === action.building)!;
@@ -417,7 +426,7 @@ export function activateAbility(state: KinState, player: string, action: Record<
   } else if (id === "arachonos") {
     state.players[player].resources.mana -= 3;
     state.armies.find(army => army.id === action.army)!.status = "exhausted";
-  } else if (id === "sneachy") state.armies.find(army => army.id === action.army)!.tile = action.tile as number;
+  } else if (id === "sneachy") relocate(state, state.armies.find(army => army.id === action.army)!, action.tile as number);
   else if (id === "eyir") {
     state.players[player].resources.mana -= 4;
     applyAttrition(state);
@@ -468,7 +477,7 @@ function grogRoll(state: KinState, player: string, action: Record<string, unknow
   if (roll === 1 && options.grow.includes(String(action.grow))) state.armies.find(army => army.id === action.grow)!.strength += 1;
   else if (roll === 2) {
     const march = options.march.find(option => option.army === action.marchArmy);
-    if (march && march.tiles.includes(action.marchTile as number)) state.armies.find(army => army.id === action.marchArmy)!.tile = action.marchTile as number;
+    if (march && march.tiles.includes(action.marchTile as number)) relocate(state, state.armies.find(army => army.id === action.marchArmy)!, action.marchTile as number);
   } else if (roll === 3 && options.untap.includes(String(action.untap))) state.cards[String(action.untap)].tapped = false;
   announce(state, `${name(state, player)}'s Grog rolled a ${roll}.`);
 }
@@ -499,7 +508,7 @@ export function flee(state: KinState, player: string, action: Record<string, unk
   const army = state.armies.find((candidate: Army) => candidate.tile === battle.tile && candidate.owner === player)!;
   const holder = characterAbilityHolder(state, player, "znort");
   if (holder) state.cards[holder].tapped = true;
-  army.tile = action.tile as number;
+  relocate(state, army, action.tile as number);
   play.battle = null;
   announce(state, `${name(state, player)}'s army fled from ${name(state, battle.attacker)}'s attack with Znort: the battle is cancelled.`);
   endTurn(state);

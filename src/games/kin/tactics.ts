@@ -7,8 +7,8 @@ import { eventOrder } from "./commonwealth";
 import { nextInt, shuffle } from "./rng";
 import { SUBTERFUGE_CARDS, TACTICS_CARDS } from "./tactics.data";
 import { PUBLIC_ZONE, RESEARCH_ZONE, makePublic } from "./tech";
-import { removeItem, treatyType } from "./treaties";
-import { hear } from "./history";
+import { holdsTreaty, removeItem, treatyType } from "./treaties";
+import { hear, tileName } from "./history";
 import { ownerName } from "./empire";
 import type { Army, BarterGoods, BarterOffer, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
 
@@ -279,7 +279,7 @@ export function tacticTargets(state: KinState, player: string, card: string): Ta
     case "blackmail": {
       const maximum = TACTICS_CARDS.find(card => card.id === "blackmail")?.parameters?.["maximum-strength"];
       const limit = typeof maximum === "number" ? maximum : 3;
-      return state.armies.filter(army => army.strength <= limit).map(army => ({ id: army.id, label: `Army ${army.id} of ${name(state, army.owner)} (strength ${army.strength})` }));
+      return state.armies.filter(army => army.strength <= limit).map(army => ({ id: army.id, label: `Army of ${name(state, army.owner)} (strength ${army.strength}, ${tileName(army.tile)})` }));
     }
     case "shoulders-of-giants":
       return state.items.filter(item => cardById(item.def)?.kind === "technology" && courtOf(item) && item.def !== "steampower").map(item => ({
@@ -432,7 +432,8 @@ function barterEffect(state: KinState, card: string, by: string, other: string) 
     state.players[by].resources.gold = gold(state, by) + loot;
   } else if (card === "feigned-allegiance") {
     for (const item of state.items.filter(candidate => candidate.def === "faction-treaty" && candidate.zone === `court:${other}` && candidate.giver === by)) removeItem(state, item);
-    addItem(state, "faction-treaty", `court:${by}`, by, other);
+    // Never a second one: Retaliation or Dolomor Darkeye can turn this on a player whose treaty `by` already holds.
+    if (!holdsTreaty(state, by, other, "faction")) addItem(state, "faction-treaty", `court:${by}`, by, other);
   } else if (card === "trojan-trade") {
     for (const entry of tappable(state)) if (entry.owner === other) entry.card.tapped = true;
   }
@@ -501,7 +502,7 @@ export function dolomorActivate(state: KinState, by: string, other: string, inde
     if (armies.length === 0) return null;
     return {
       kind: "dolomor-army", owner: by, title: "Counterattack", text: `Choose the army of ${name(state, other)} that loses up to 3 strength.`,
-      options: armies.map(army => ({ id: army.id, label: `Army of strength ${army.strength}${army.tile >= 0 ? ` on tile ${army.tile}` : ""}` })), min: 1, max: 1
+      options: armies.map(army => ({ id: army.id, label: `Army of strength ${army.strength}${army.tile >= 0 ? ` on ${tileName(army.tile)}` : ""}` })), min: 1, max: 1
     };
   }
   if (card !== "retaliation") barterEffect(state, card, by, other);

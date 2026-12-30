@@ -290,6 +290,42 @@ test("Nitrosium removes the garrison of a building next to your army for the rou
   assert.equal(state.players.p1.resources.mana, 0);
 });
 
+test("Technomancers also gives a gear when you publicize your own technology", () => {
+  const { state } = arkGame();
+  addItem(state, "publicize", "board:phase");
+  const tech = addItem(state, "wall-construction", "court:p1", "p1");
+  const card = addItem(state, "activation-discovery", "court:p1", "p1");
+  state.play!.phase = "discovery";
+  const before = state.players.p1.resources.gear ?? 0;
+  assert.equal(dispatch(state, act("publicize", "p1", { kind: "item", card: card.id, tech: tech.id })), null);
+  assert.equal(state.players.p1.resources.gear, before + 1);
+});
+
+test("Oxylium: the owner chooses the 3 resources of a treasure, also the same one twice", () => {
+  const { state } = arkGame();
+  own(state, "oxylium");
+  addItem(state, "quantum-collapse", "court:p1", "p1");
+  addItem(state, "explore", "court:p1", "p1");
+  const card = addItem(state, "activation-control", "court:p1", "p1");
+  state.play!.phase = "control";
+  state.play!.turn = "p1";
+  state.players.p1.resources = {};
+  const next = oxyliumNeighbor(state);
+  state.blocks = [{ tile: next, kind: "ruins" }];
+  assert.equal(dispatch(state, act("explore", "p1", { kind: "item", card: card.id, army: "ark", tile: next, choice: "treasure" })), null);
+  assert.deepEqual(state.players.p1.resources, {});
+  const answer = (player: string, choices: string[]) => dispatch(state, act("reactionRespond", player, { choices }));
+  assert.match(answer("p2", ["gold", "gold", "food"]) ?? "", /not yours/);
+  assert.match(answer("p1", ["gold", "gold"]) ?? "", /Choose 3/);
+  assert.notEqual(answer("p1", ["gold", "gold", "mana"]), null);
+  assert.notEqual(dispatch(state, act("pass", "p2")), null);
+  assert.equal(answer("p1", ["gold", "food", "gold"]), null);
+  assert.deepEqual(state.players.p1.resources, { gold: 2, food: 1 });
+  assert.match(state.history.at(-1)!.text, /2 gold and 1 food|2 gold, 1 food/);
+  assert.deepEqual(state.blocks, []);
+  assert.equal(state.play!.turn, "p2");
+});
+
 test("Oxylium lets the Ark Explore a ruins on an adjacent tile and reclaims at once", () => {
   const { state } = arkGame();
   own(state, "oxylium");

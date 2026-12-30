@@ -57,6 +57,13 @@ export function whisper(state: KinState, player: string, action: Record<string, 
 export const thrallTargets = (state: KinState, player: string): string[] =>
   Object.values(state.cards).filter(card => card.owner && card.owner !== player && !card.hostageOf && characterById(card.def)).map(card => card.id);
 
+// The chosen character can still be claimed: it is in the court of another player. Otherwise (bartered to the Deep Ones, or back in
+// the character deck) the card would do nothing for the rest of the game, so they may choose again.
+export const thrallWaiting = (state: KinState, player: string): boolean => {
+  const owner = state.cards[state.thralls?.[player] ?? ""]?.owner;
+  return !!owner && owner !== player;
+};
+
 export function thrallError(state: KinState, player: string, action: Record<string, unknown>): string | null {
   return thrallTargets(state, player).includes(String(action.character)) ? null : "Choose a character from the court of another player.";
 }

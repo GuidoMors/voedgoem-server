@@ -1,6 +1,7 @@
 import { arkBoardOf, arkOf, wallBlocks } from "./buildings";
 import { hasCard } from "./cards";
 import { cardById } from "./cards.data";
+import { characterById } from "./draft";
 import { isUnbuiltTile } from "./archeology";
 import { activationError, adjacent, endTurn, setTapped, type Source } from "./play";
 import { neighbors } from "./world";
@@ -85,7 +86,7 @@ export function resolvePredictions(state: KinState, action: Record<string, unkno
   state.predictions = state.predictions.filter(entry => entry !== found);
   const reward = technologies(state, found.player);
   gear(state, found.player, reward);
-  announce(state, `${state.players[found.player].username}'s Calculators predicted ${state.players[found.target].username}'s ${cardById(found.action)?.name ?? found.action} with ${found.character}: +${reward} gear.`);
+  announce(state, `${state.players[found.player].username}'s Calculators predicted ${state.players[found.target].username}'s ${cardById(found.action)?.name ?? found.action} with ${characterById(found.character)?.name ?? found.character}: +${reward} gear.`);
 }
 
 // --- Mass Harvest ---

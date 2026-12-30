@@ -2,7 +2,7 @@ import { isSimplified, hasCard, maxArmyStrength } from "./cards";
 import { KIN_RULES } from "./cards.data";
 import { arkBoardOf, garrison, wallBlocks } from "./buildings";
 import { characterById } from "./draft";
-import { adjacent, activationError, armiesOf, endTurn, resumeMove, setTapped, sourcesFor, type Source } from "./play";
+import { adjacent, activationError, armiesOf, endTurn, relocate, resumeMove, setTapped, sourcesFor, type Source } from "./play";
 import { rollDie } from "./rng";
 import { breakOnAttack } from "./treaties";
 import { announce, answerRetaliation, counterattack, dolomorActivate, dolomorReaction, dolomorStrike } from "./tactics";
@@ -12,9 +12,13 @@ import { influence, spendInfluence } from "./hanshu";
 import { canHunt, huntTiles, intimidates, canBeHostage, canLead, redeemed } from "./lumon";
 import { answerRiverToll, canPlea, startPlea } from "./streams";
 import { CITY_STATES, demagogue, isPlayer } from "./empire";
+import { answerTreasure } from "./archeology";
+import { tileName } from "./history";
 import type { Army, BattleReport, BattleSide, BattleState, Building, DiceChoice, DiceKind, KinState, ReactionState } from "./types";
 
 // Battle: an army attacks an adjacent tile with an army or a tile or center building of another player.
+
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 interface Face { hits?: number; blocks?: number; self?: number; ambush?: number }
 
@@ -90,11 +94,16 @@ export function defenderBase(state: KinState, defender: string, tile: number) {
 // What a player can tap as their general, attacking or defending: a Control character. A simplified game has no characters, so there
 // activation cards lead the battles.
 export const battleSources = (state: KinState, player: string): Source[] =>
-  sourcesFor(state, player, "control").filter(source => source.kind === "character" ? canLead(source.id) : isSimplified(state));
+  sourcesFor(state, player, "control").filter(source => source.kind === "character" ? canLead(source.id) : isSimplified(state))
+    .map(source => characterAbilitySource(state, player, source, "horus") ? { ...source, power: characterPower(state, player, source.id, source.power) } : source);
 
-// What the defender can tap as their general. Horus only has his gold-based power as an attacker.
-export const defenderGenerals = (state: KinState, defender: string): Source[] =>
-  battleSources(state, defender).map(source => characterAbilitySource(state, defender, source, "horus") ? { ...source, power: 0 } : source);
+// What the defender can tap as their general. Horus only has his gold-based power as an attacker, and Raheskah as the attacking
+// general sets the power of every general against her to 0.
+export const defenderGenerals = (state: KinState, defender: string): Source[] => {
+  const battle = state.play?.battle;
+  const dominated = battle?.defender === defender && dominates(state, battle.attacker, battle.source.kind === "character" ? battle.source.id : null);
+  return battleSources(state, defender).map(source => dominated || characterAbilitySource(state, defender, source, "horus") ? { ...source, power: 0 } : source);
+};
 
 // Barendam's Smite: 2 mana adds 2 strength to the pool of a battle where he is the general.
 export const SMITE = 2;
@@ -135,7 +144,7 @@ export function validateBattle(state: KinState, player: string, action: Record<s
   const army = state.armies.find(candidate => candidate.id === action.army)!;
   if (action.smite === true && !canSmite(state, player, source.kind === "character" ? source.id : null)) return "Smite needs Barendam as your general and 2 mana.";
   if (action.predict !== undefined && !canPredict(state, player, source.kind === "character" ? source.id : null, action.predict)) return "A prediction needs Liangzhuge as your general, 1 influence and a whole number of hits.";
-  const power = source.kind === "character" && source.id === "horus" ? characterPower(state, player, source.id, source.power) : source.power;
+  const power = characterAbilitySource(state, player, source, "horus") ? characterPower(state, player, source.id, source.power) : source.power;
   const dice = readDice(state, player, action.dice, power + smiteOf(state, player, source.id, action.smite) + army.strength);
   return typeof dice === "string" ? dice : null;
 }
@@ -153,7 +162,7 @@ export function battle(state: KinState, player: string, action: Record<string, u
     return endTurn(state);
   }
   const smite = source.kind === "character" ? smiteOf(state, player, source.id, action.smite) : 0;
-  const power = source.kind === "character" && source.id === "horus" ? characterPower(state, player, source.id, source.power) : source.power;
+  const power = characterAbilitySource(state, player, source, "horus") ? characterPower(state, player, source.id, source.power) : source.power;
   const battleSource = { ...source, power };
   const dice = readDice(state, player, action.dice, power + smite + army.strength) as DiceChoice;
   const predict = source.kind === "character" && canPredict(state, player, source.id, action.predict) ? (action.predict as number) : undefined;
@@ -168,6 +177,7 @@ export function battle(state: KinState, player: string, action: Record<string, u
     const building = mainBuilding(state, tile, defender)!;
     destroy(state, building);
     play.report = emptyReport(state, player, defender, tile, battleSource, army, building);
+    feastOnSlaughter(state, player, source, army);
     demagogue(state, player, building.def);
     endTurn(state);
     return;
@@ -175,6 +185,12 @@ export function battle(state: KinState, player: string, action: Record<string, u
   play.battle = { attacker: player, defender, army: army.id, tile, source: { kind: source.kind, id: source.id }, generalPower: power, ...(smite ? { smite } : {}), ...(predict !== undefined ? { predict } : {}), dice };
   // The City States have nobody to ask: a strategic die for each strength in their pool.
   if (defender === CITY_STATES) battleRespond(state, CITY_STATES, { dice: { strategic: base.army + base.garrison } });
+}
+
+// Bull of Akantash: when he leads the attack and the army survives, it gains 1 strength.
+function feastOnSlaughter(state: KinState, attacker: string, source: { kind: string; id: string }, army: Army) {
+  if (source.kind === "character" && source.id === "bull-of-akantash" && hasChar(state, attacker, "bull-of-akantash") && state.armies.includes(army))
+    army.strength = Math.min(maxArmyStrength(state, attacker), army.strength + 1);
 }
 
 function emptyReport(state: KinState, attacker: string, defender: string, tile: number, source: Source, army: Army, building: Building): BattleReport {
@@ -200,7 +216,7 @@ export function validateBattleRespond(state: KinState, player: string, action: R
   if (action.general !== undefined && action.general !== null) {
     const chosen = defenderGenerals(state, player).find(source => source.id === action.general);
     if (!chosen) return `Choose an untapped Control ${isSimplified(state) ? "activation card" : "character"} in your court as your general, or none.`;
-    power = dominates(state, battle.attacker, battle.source.kind === "character" ? battle.source.id : null) ? 0 : chosen.power;
+    power = chosen.power;
     general = chosen.id;
   }
   if (action.smite === true && !canSmite(state, player, general)) return "Smite needs Barendam as your general and 2 mana.";
@@ -303,8 +319,6 @@ export function battleRespond(state: KinState, player: string, action: Record<st
         play.passes = 0;
         return endTurn(state);
       }
-      // Raheskah: the opposing general has no power.
-      if (dominates(state, pending.attacker, attackerSource.kind === "character" ? attackerSource.id : null)) defenderGeneral = { ...defenderGeneral, power: 0 };
     }
   }
   // Raheskah as the defending general sets the power of the attacking general to 0.
@@ -408,9 +422,7 @@ function resolveDice(state: KinState): ReactionState[] {
 
   const left = hitArmies(state, defendingArmies(state, battle.defender, battle.tile), defenderSide.unblocked, report);
   hitArmies(state, [attackerArmy], attackerSide.unblocked, report);
-  // Bull of Akantash: when he leads the attack and the army survives, it gains 1 strength.
-  if (battle.source.kind === "character" && battle.source.id === "bull-of-akantash" && hasChar(state, battle.attacker, "bull-of-akantash")
-    && state.armies.includes(attackerArmy)) attackerArmy.strength = Math.min(maxArmyStrength(state, battle.attacker), attackerArmy.strength + 1);
+  feastOnSlaughter(state, battle.attacker, battle.source, attackerArmy);
   greatFeasts(state, [battle.attacker, battle.defender], report.disbanded.length);
   if (building && left > 0 && left >= round.garrison) {
     destroy(state, building);
@@ -493,7 +505,7 @@ function afterBattle(state: KinState): ReactionState[] {
       reactions.push({
         kind: "taahira", owner: battle.attacker, title: "The Great Hunt",
         text: "Taahira: untap her and move the army to an adjacent non-ocean tile, or decline.",
-        options: tiles.map(tile => ({ id: String(tile), label: `Tile ${tile}` })), min: 0, max: 1
+        options: tiles.map(tile => ({ id: String(tile), label: capital(tileName(tile)) })), min: 0, max: 1
       });
     }
   }
@@ -513,7 +525,8 @@ export function validateReaction(state: KinState, player: string, action: Record
   if (reaction.owner !== player) return "That decision is not yours.";
   const choices = action.choices;
   if (!Array.isArray(choices) || choices.some(choice => typeof choice !== "string")) return "Choose from the options.";
-  if (new Set(choices).size !== choices.length || choices.some(choice => !reaction.options.some(option => option.id === choice))) return "Choose valid, different options.";
+  // Only the resources of Oxylium's treasure may be the same.
+  if ((reaction.kind !== "oxylium" && new Set(choices).size !== choices.length) || choices.some(choice => !reaction.options.some(option => option.id === choice))) return "Choose valid, different options.";
   if (choices.length < reaction.min || choices.length > reaction.max) return reaction.min === reaction.max ? `Choose ${reaction.min}.` : `Choose between ${reaction.min} and ${reaction.max} options.`;
   if (reaction.kind === "river-toll-pay" && choices[0] !== "pay" && choices[0] !== "decline") return "Choose to pay or decline the River Toll.";
   if (reaction.kind === "river-toll-pay" && choices[0] === "pay" && (state.players[player].resources.gold ?? 0) < 1) return "You need 1 gold to pay the River Toll.";
@@ -531,6 +544,7 @@ export function reactionRespond(state: KinState, player: string, action: Record<
     if (!play.reactions!.length) resumeMove(state);
     return;
   }
+  if (reaction.kind === "oxylium") return answerTreasure(state, player, choices);
   if (reaction.kind === "retaliation") return answerRetaliation(state, reaction, choices[0]);
   const battle = play.battle!;
   const round = battle.round!;
@@ -556,7 +570,7 @@ export function reactionRespond(state: KinState, player: string, action: Record<
   else if (reaction.kind === "taahira" && choices.length > 0) {
     const army = state.armies.find(candidate => candidate.id === battle.army)!;
     state.cards.taahira.tapped = false;
-    army.tile = Number(choices[0]);
+    relocate(state, army, Number(choices[0]));
   } else if (reaction.kind === "dolomor" && choices.length > 0) {
     const next = dolomorActivate(state, player, battle.defender, Number(choices[0]));
     if (next) play.reactions!.unshift(next);

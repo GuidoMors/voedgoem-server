@@ -106,11 +106,14 @@ export function canExpand(state: KinState, player: string): boolean {
 
 export const REVOKE_POWER = cardParameter("revoke", "power", 5);
 
+// Influential: 1 influence replaces the 5 power.
+export const canRevokeWithInfluence = (state: KinState, player: string) => hasCard(state, player, "influential") && influence(state, player) >= 1;
+
 export const canRevoke = (state: KinState, player: string, total: number) =>
-  activeLaws(state).length > 0 && (total >= REVOKE_POWER || (hasCard(state, player, "influential") && influence(state, player) >= 1)) && hasActionCard(state, player, "revoke");
+  activeLaws(state).length > 0 && (total >= REVOKE_POWER || canRevokeWithInfluence(state, player)) && hasActionCard(state, player, "revoke");
 
 // Influential: pay 1 influence instead of tapping extra sources for build power.
-const withInfluence = (state: KinState, player: string, action: Record<string, unknown>) => action.influence === true && hasCard(state, player, "influential") && influence(state, player) >= 1;
+const withInfluence = (state: KinState, player: string, action: Record<string, unknown>) => action.influence === true && canRevokeWithInfluence(state, player);
 
 export function validateRevoke(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = activationError(state, player, action, "revoke", "expansion");

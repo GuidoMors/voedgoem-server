@@ -1,5 +1,6 @@
 import { addItem, hasCard } from "./cards";
 import { battleRespond, destroy } from "./battle";
+import { buildingById } from "./buildings.data";
 import { onTradeGiven, hasChar } from "./neutrals";
 import { activationError, endTurn, setTapped, type Source } from "./play";
 import { announce } from "./tactics";
@@ -42,7 +43,7 @@ export function guildHallConvert(state: KinState, player: string, resource: unkn
 export const guildHallError = (state: KinState, player: string, resource: unknown): string | null =>
   tradegoods(state, player) > 0 && !BASIC.includes(String(resource)) ? "Choose gold, lumber, stone or food for your tradegoods." : null;
 
-// Tradespeople: gain 1 gold for each Trade Treaty received from another player in a barter.
+// Tradespeople: gain 1 gold for each Trade Treaty received from another player, in a barter or by a card.
 export function tradespeople(state: KinState, receiver: string, giver: string) {
   if (giver !== receiver && hasCard(state, receiver, "tradespeople")) state.players[receiver].resources.gold = amount(state, receiver, "gold") + 1;
 }
@@ -139,6 +140,8 @@ export function ruthless(state: KinState, player: string, action: Record<string,
   addItem(state, treatyDef("trade"), `court:${player}`, player, target);
   onTradeGiven(state, player, target);
   onTradeGiven(state, target, player);
+  tradespeople(state, player, target);
+  tradespeople(state, target, player);
   announce(state, `${name(state, player)}'s Ruthless Capitalists exchanged Trade Treaties with ${name(state, target)}.`);
   state.play!.passes = 0;
   endTurn(state);
@@ -198,5 +201,5 @@ export function tsunami(state: KinState, player: string, buildingId: string) {
   state.players[player].resources.mana = amount(state, player, "mana") - TSUNAMI_COST;
   breakOnAttack(state, player, building.owner!);
   destroy(state, building);
-  announce(state, `${name(state, player)}'s Sunumo sent a tsunami over a ${building.def} of ${name(state, building.owner!)}.`);
+  announce(state, `${name(state, player)}'s Sunumo sent a tsunami over a ${buildingById(building.def)?.name ?? building.def} of ${name(state, building.owner!)}.`);
 }

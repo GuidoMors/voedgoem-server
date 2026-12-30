@@ -218,7 +218,7 @@ export interface BattleRound {
 // A decision a player has to take (or may decline) in the middle of an action. The reactions are a queue in `play.reactions`: the first
 // one is active and blocks every other action until its owner answers with `reactionRespond` and between `min` and `max` of the option ids.
 export interface ReactionState {
-  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay" | "retaliation";
+  kind: "dorhor" | "iherat" | "bulu" | "steal" | "taahira" | "dolomor" | "dolomor-army" | "river-toll" | "river-toll-pay" | "retaliation" | "oxylium";
   owner: string;
   title: string;
   text: string;

@@ -1,6 +1,6 @@
 import { maxArmyStrength } from "./cards";
 import { wallBlocks } from "./buildings";
-import { adjacent } from "./play";
+import { adjacent, mayStopOn } from "./play";
 import type { KinState } from "./types";
 
 // Beastmen Tribes: helpers for Horned Hoof, Grog, Dinker and the battle effects.
@@ -28,8 +28,9 @@ export interface GrogOptions {
 export function grogOptions(state: KinState, player: string): GrogOptions {
   const max = maxArmyStrength(state, player);
   const mine = state.armies.filter(army => army.owner === player && army.tile >= 0);
+  // Not onto another army or a building of somebody else.
   const free = (from: number, tile: number) =>
-    state.tiles[tile].terrain === "desert" && !state.armies.some(army => army.tile === tile) && !wallBlocks(state, player, from, tile);
+    state.tiles[tile].terrain === "desert" && !state.armies.some(army => army.tile === tile) && mayStopOn(state, player, tile, "") && !wallBlocks(state, player, from, tile);
   return {
     grow: mine.filter(army => army.strength < max).map(army => army.id),
     march: mine.map(army => ({ army: army.id, tiles: adjacent(state, player, army.tile).filter(tile => free(army.tile, tile)) })).filter(option => option.tiles.length > 0),
