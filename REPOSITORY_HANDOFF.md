@@ -251,10 +251,8 @@ game IDs in the route and aggregate map, including hyphenated IDs such as
 Do not commit, push, merge or deploy on an implementation turn unless the user
 explicitly asks. At the close-session signal:
 
-1. Commit branch work in both repositories.
-2. Push both feature branches.
-3. Merge both to `main` only after required validation.
-4. Push `main` and record final commit/status.
+1. Commit the work on `main` in each changed repository, after required validation.
+2. Push `main` and document the final commit/status.
 
 ## 2026-12-02 Plenet UI handoff
 
