@@ -1,5 +1,12 @@
 # Repository Handoff
 
+## Session close: Kin card review
+
+- Commit `c2947b5`, deployed. No migrations.
+- Harbor Construction also unlocks Embark, and Lapsed Treaties is always on the phase board. Running games and older saves get the missing cards when they load (`addForgottenCards`).
+- Snow Strider only counts for Move. Technomancers pays for every technology that becomes public, Open Source only for the Publicize action. An army on the Ark drifts along. Birchawe counts what his own player has. Bulu, Bank Heist, Veil of the Deep and treaty bans during an open Barter are fixed.
+- Validation: 1068 tests, type check and `npm run kin:verify` pass.
+
 ## Session close: faster Kin updates
 
 - Merged from `feature/kin-speed`. The server and the frontend have to be live together: with only one of them new, saving a Kin game fails. No migrations.
