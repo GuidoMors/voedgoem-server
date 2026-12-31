@@ -1,5 +1,10 @@
 # Repository Handoff
 
+## Session close: Wordle PvP wait countdown and scramble teams
+
+- Commit `49daf8b`. The snapshot has `current.waitingMs` for a waiting player, and the host can send `scramble_teams` in the lobby. No migrations.
+- Validation: 1071 tests and the typecheck pass; both were checked in a browser.
+
 ## Session close: Kin animations
 
 - Commit `240d220`. No migrations. Only extra fields for the page: `card` on notices, `votes` on council results, `army` and `smite` on battle reports.
