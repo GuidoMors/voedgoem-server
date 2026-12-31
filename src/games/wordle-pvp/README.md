@@ -2,7 +2,9 @@
 
 The server manages team state, puzzles, guesses, feedback, the 60-second grace period and results in
 `index.ts`. The host picks English or German words in the lobby (`set_language`);
-the choice stays for the next games in that lobby.
+the choice stays for the next games in that lobby. The host can also scramble the
+teams (`scramble_teams`): seated players and connected spectators are dealt into
+two random teams that differ by one player at most.
 
 Each language has a lowercase five-letter answer pool and a broader accepted-guess
 pool: `words.txt` and `guesses.txt` for English, `words.de.txt` and

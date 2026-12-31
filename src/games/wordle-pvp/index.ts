@@ -76,6 +76,7 @@ const FEEDBACK_MS = 1_500;
 const END_REVEAL_MS = 5_000;
 const WAIT_MS = 10_000;
 const PUZZLE_COUNT = 10;
+const TEAM_SIZE = 10;
 
 function emptyTeam(now: number): TeamState {
   return {
@@ -151,6 +152,13 @@ function nextUnsolved(team: TeamState, start: number, puzzleCount: number): numb
     if (!team.solved.includes(puzzleId)) return puzzleId;
   }
   return null;
+}
+
+/** How long a waiting player still waits before moving on; null when there is no other Wordle to move to. */
+function waitRemaining(state: WordleState, team: TeamState, userId: string, now: number): number | null {
+  const target = team.waiting[userId];
+  if (target === undefined || nextUnsolved(team, target + 1, state.words.length) === target) return null;
+  return Math.max(0, (team.waitingSince[userId] ?? now) + WAIT_MS - now);
 }
 
 function assignTeam(state: WordleState, teamId: TeamId) {
@@ -275,6 +283,11 @@ function advance(state: WordleState, now: number): boolean {
 /** Teams with at least one player. One filled team makes a one-team game. */
 function filledTeams(state: WordleState): TeamId[] {
   return TEAM_IDS.filter(team => teamMembers(state, team).length > 0);
+}
+
+/** Everyone a scramble puts in a team: the seated players, also when briefly disconnected, and all connected spectators. */
+function scrambleIds(state: WordleState, connectedIds: Iterable<string>): string[] {
+  return [...new Set([...Object.keys(state.seats), ...connectedIds])];
 }
 
 function startError(state: WordleState): string | null {
@@ -429,6 +442,21 @@ export const wordlePvp: GameModule<WordleState> = {
         // Back to spectating: only in the lobby, never during a game.
         if (state.phase !== "lobby" || !seat) return "ignore";
         delete state.seats[actor.userId];
+        return "save";
+      }
+      case "scramble_teams": {
+        if (!actor.isHost || state.phase !== "lobby") return "ignore";
+        const ids = shuffled(scrambleIds(state, context.connected.keys()));
+        if (ids.length < 2) return { error: "At least two players are needed to scramble teams." };
+        if (ids.length > TEAM_IDS.length * TEAM_SIZE) return { error: `At most ${TEAM_IDS.length * TEAM_SIZE} people can be assigned to teams.` };
+        // Dealt out in turns, so the teams differ by one player at most. Chance decides who gets the extra one.
+        const teams = shuffled(TEAM_IDS);
+        state.seats = Object.fromEntries(ids.map((id, index) => [id, {
+          id,
+          username: context.connected.get(id) ?? state.seats[id].username,
+          team: teams[index % teams.length],
+          order: state.nextOrder++
+        }]));
         return "save";
       }
       case "set_language": {
@@ -701,6 +729,7 @@ export const wordlePvp: GameModule<WordleState> = {
             puzzleId: activePuzzleId,
             history: team.history[activePuzzleId] ?? [],
             waiting: waitingPuzzleId !== null,
+            waitingMs: waitRemaining(state, team, viewerId, now),
             feedback: feedback ? {
               guess: feedback.guess,
               result: feedback.result,
@@ -721,6 +750,7 @@ export const wordlePvp: GameModule<WordleState> = {
         join: state.phase === "lobby" && TEAM_IDS.some(id => id !== viewer?.team && teamMembers(state, id).length < 10),
         leave: state.phase === "lobby" && !!viewer,
         setLanguage: state.phase === "lobby",
+        scramble: state.phase === "lobby" && scrambleIds(state, connected.keys()).length >= 2,
         start: state.phase === "lobby" && startError(state) === null,
         guess: state.phase === "playing" && !!viewer && !!team && !team.locked && !feedback && waitingPuzzleId === null && puzzleId !== null && puzzleId !== undefined,
         endGame: state.phase === "playing",

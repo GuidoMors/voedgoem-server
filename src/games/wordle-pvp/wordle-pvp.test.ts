@@ -56,6 +56,54 @@ test("teams accept at most ten players without rejecting an existing member", ()
   }, { type: "join", team: "red" }, context), "save");
 });
 
+test("the host scrambles everyone into balanced random teams", () => {
+  const state = wordlePvp.create();
+  const connected = new Map(Array.from({ length: 6 }, (_, index) => [`p${index}`, `Player ${index}`]));
+  const context = { connected };
+  const host = { userId: "p0", username: "Player 0", isHost: true, isAdmin: false };
+  const guest = { userId: "p1", username: "Player 1", isHost: false, isAdmin: false };
+  // A seated player who is not connected, such as a test bot, keeps a seat.
+  wordlePvp.handle(state, { userId: "away", username: "Away", isHost: false, isAdmin: false }, { type: "join", team: "red" },
+    { connected: new Map([...connected, ["away", "Away"]]) });
+
+  assert.equal(wordlePvp.handle(state, guest, { type: "scramble_teams" }, context), "ignore");
+  const layouts = new Set<string>();
+  const sizes = new Set<number>();
+  for (let round = 0; round < 60; round++) {
+    assert.equal(wordlePvp.handle(state, host, { type: "scramble_teams" }, context), "save");
+    const seats = Object.values(state.seats);
+    assert.deepEqual(seats.map(seat => seat.id).sort(), ["away", ...connected.keys()].sort());
+    assert.equal(state.seats.away.username, "Away");
+    const red = seats.filter(seat => seat.team === "red").map(seat => seat.id).sort();
+    assert.ok(red.length === 3 || red.length === 4);
+    sizes.add(red.length);
+    layouts.add(red.join());
+  }
+  assert.equal(sizes.size, 2, "either team can get the extra player");
+  assert.ok(layouts.size > 5, "the teams must be random");
+
+  wordlePvp.handle(state, host, { type: "start" }, context);
+  assert.equal(state.phase, "playing");
+  assert.equal(wordlePvp.handle(state, host, { type: "scramble_teams" }, context), "ignore");
+  assert.equal(wordlePvp.snapshot(state, "p0", new Set(connected.keys())).options.scramble, false);
+});
+
+test("scrambling needs two to twenty people", () => {
+  const people = (count: number) => new Map(Array.from({ length: count }, (_, index) => [`p${index}`, `Player ${index}`]));
+  const host = { userId: "p0", username: "Player 0", isHost: true, isAdmin: false };
+  const scramble = (count: number) => {
+    const state = wordlePvp.create();
+    const outcome = wordlePvp.handle(state, host, { type: "scramble_teams" }, { connected: people(count) });
+    return { state, outcome };
+  };
+  assert.deepEqual(scramble(1).outcome, { error: "At least two players are needed to scramble teams." });
+  assert.equal(wordlePvp.snapshot(scramble(1).state, "p0", new Set(["p0"])).options.scramble, false);
+  assert.equal(scramble(2).outcome, "save");
+  const full = scramble(20);
+  assert.equal(Object.values(full.state.seats).filter(seat => seat.team === "red").length, 10);
+  assert.deepEqual(scramble(21).outcome, { error: "At most 20 people can be assigned to teams." });
+});
+
 test("one filled team starts a one-team game automatically", () => {
   const state = wordlePvp.create();
   const connected = new Map([["host", "Host"], ["player", "Player"]]);
@@ -508,6 +556,27 @@ test("waiting player snapshot shows the occupied target puzzle", () => {
   assert.equal(snapshot.current?.waiting, true);
   assert.deepEqual(snapshot.current?.history, state.teams.red.history[2]);
   assert.equal(snapshot.options.guess, false);
+});
+
+test("a waiting player sees the time until the next Wordle", () => {
+  const state = wordlePvp.create();
+  const connected = new Map([["red1", "Red 1"], ["red2", "Red 2"]]);
+  for (const [userId, username] of connected) {
+    wordlePvp.handle(state, { userId, username, isHost: userId === "red1", isAdmin: false }, { type: "join", team: "red" }, { connected });
+  }
+  wordlePvp.handle(state, { userId: "red1", username: "Red 1", isHost: true, isAdmin: false }, { type: "start" }, { connected });
+  const team = state.teams.red;
+  assert.equal(wordlePvp.snapshot(state, "red2", connected).current?.waitingMs, null);
+
+  team.positions = { red1: 2 };
+  team.waiting = { red2: 2 };
+  team.waitingSince = { red2: Date.now() - 4_000 };
+  const left = wordlePvp.snapshot(state, "red2", connected).current?.waitingMs;
+  assert.ok(typeof left === "number" && left > 5_000 && left <= 6_000);
+
+  // The last unsolved Wordle: there is nothing to move on to.
+  team.solved = [0, 1, 3, 4, 5, 6, 7, 8, 9];
+  assert.equal(wordlePvp.snapshot(state, "red2", connected).current?.waitingMs, null);
 });
 
 test("oldest waiter is assigned before a newer waiter when a spot opens", () => {
