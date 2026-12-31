@@ -1,5 +1,10 @@
 # Repository Handoff
 
+## Session close: Droewgoem drawing time per word
+
+- Commit `bf448fd`. `drawBaseSeconds` and `drawWordSeconds` (both 30 by default) replace the fixed drawing times of Rounds and Telephone; the host can change them without being an admin. No D1 migrations; older lobbies get the defaults.
+- Validation: 1073 tests and the typecheck pass; the timers were checked in a browser.
+
 ## Session close: Wordle PvP wait countdown and scramble teams
 
 - Commit `49daf8b`. The snapshot has `current.waitingMs` for a waiting player, and the host can send `scramble_teams` in the lobby. No migrations.
