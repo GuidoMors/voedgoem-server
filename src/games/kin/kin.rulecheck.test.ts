@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { grogOptions } from "./beastmen";
-import { addItem } from "./cards";
+import { battleTargets } from "./battle";
+import { grogOptions, trampleTargets } from "./beastmen";
+import { addItem, dealBoardCards } from "./cards";
 import { eventOptions } from "./events";
 import { createState, dispatch } from "./engine";
 import { hammersSeasons } from "./hammers";
@@ -11,9 +12,10 @@ import { characterPower } from "./neutrals";
 import { beginChapterPlay, legalSteps, movableArmies, stepCost } from "./play";
 import { addArmy, addBuilding } from "./setup";
 import { continueBarterPlays, subterfugeBoard } from "./tactics";
+import { makePublic } from "./tech";
 import { holdsTreaty } from "./treaties";
 import type { Action, KinState } from "./types";
-import { TILE_COUNT, createWorld, neighbors, sideNeighbor, tileCol, tileIndex, tileRow } from "./world";
+import { ROWS, TILE_COUNT, createWorld, neighbors, sideNeighbor, tileCol, tileIndex, tileRow } from "./world";
 
 // Abilities and faction effects that meet each other, the browser, or a rule of another page of the rulebook.
 
@@ -91,6 +93,93 @@ test("a power that Birchawe borrowed does not change the power of its owner in t
   state.borrowed = { birchawe: "ostraria" };
   beginChapterPlay(state);
   assert.equal(characterPower(state, "p1", "ostraria", 0), 1);
+});
+
+test("Birchawe counts what his own player has at the moment of borrowing", () => {
+  const borrow = (ability: string, mine: number, theirs: number) => {
+    const state = blank("plains", "expansion");
+    own(state, "birchawe");
+    own(state, ability, "p2");
+    state.players.p1.resources.mana = 2;
+    for (const [player, count, tile] of [["p1", mine, HOME], ["p2", theirs, BEYOND]] as const) for (let side = 0; side < count; side++) addBuilding(state, { def: "brewery", owner: player, kind: "slice", tile, side });
+    hammersSeasons(state);
+    assert.equal(dispatch(state, act("ability", "p1", { character: "birchawe", target: ability })), null);
+    const power = characterPower(state, "p1", "birchawe", 3);
+    state.buildings = [];
+    assert.equal(characterPower(state, "p1", "birchawe", 3), power, "what changes later does not count");
+    beginChapterPlay(state);
+    assert.equal(characterPower(state, "p1", "birchawe", 3), 3, "his own power is back in the next round");
+    return power;
+  };
+  assert.equal(borrow("gottrek", 0, 5), 0);
+  assert.equal(borrow("gottrek", 5, 0), 5);
+  assert.equal(borrow("khaz", 3, 0), 4);
+  assert.equal(borrow("khaz", 0, 3), 3);
+});
+
+test("Bulu stays when only a building was hit, and is Disloyal when an army was", () => {
+  const left = { army: 0, building: 0 };
+  for (const target of ["army", "building"] as const) for (let seed = 1; seed <= 60; seed++) {
+    const state = blank("plains", "control");
+    state.rng = createState(seed).rng;
+    addItem(state, "battle", "board:phase");
+    addArmy(state, "p1", HOME, 3);
+    if (target === "army") addArmy(state, "p2", NEXT, 3);
+    else addBuilding(state, { def: "village", owner: "p2", kind: "tile", tile: NEXT });
+    own(state, "thorngast");
+    own(state, "bulu", "p2");
+    const power = view(state, "p1").world.play.options.battleSources[0].power;
+    assert.equal(dispatch(state, act("battle", "p1", { kind: "character", card: "thorngast", army: state.armies[0].id, tile: NEXT, dice: { strategic: power + 3 } })), null);
+    const { generals, base } = view(state, "p2").world.play.battle;
+    assert.equal(dispatch(state, act("battleRespond", "p2", { general: "bulu", dice: { strategic: generals[0].power + base.army + base.garrison } })), null);
+    if (state.cards.bulu.owner === "p1") left[target]++;
+  }
+  assert.ok(left.army > 0);
+  assert.equal(left.building, 0);
+});
+
+test("Snow Strider only connects the top and bottom of the board for a Move, not for a Battle or an ability", () => {
+  const state = blank("snow", "control");
+  card(state, "snow-strider");
+  const top = addArmy(state, "p1", tileIndex(0, 5), 3);
+  addArmy(state, "p2", tileIndex(ROWS - 1, 5), 1);
+  assert.deepEqual(battleTargets(state, top), []);
+  assert.deepEqual(trampleTargets(state, "p1"), []);
+});
+
+test("Harbor Construction unlocks Embark, and Lapsed Treaties is there from the start", () => {
+  const state = blank();
+  dealBoardCards(state);
+  assert.ok(state.items.some(item => item.def === "lapsed-treaties" && item.zone === "board:phase"));
+  state.play!.phase = "event";
+  assert.ok(!eventOptions(state, "p1").includes("lapsed-treaties"), "nothing can lapse yet");
+  card(state, "trade-treaty", "p1", "p2");
+  assert.ok(eventOptions(state, "p1").includes("lapsed-treaties"));
+  state.play!.phase = "discovery";
+  own(state, "saga");
+  state.players.p1.resources.gear = 2;
+  const tech = state.items.find(item => item.def === "harbor-construction")!;
+  const embark = () => state.items.filter(item => item.def === "embark").map(item => item.zone);
+  assert.deepEqual(embark(), []);
+  assert.equal(dispatch(state, act("research", "p1", { kind: "character", card: "saga", tech: tech.id })), null);
+  assert.deepEqual(embark(), ["court:p1"]);
+  makePublic(state, tech);
+  assert.deepEqual(embark(), ["board:phase"]);
+});
+
+test("a game from before those cards gets them once", () => {
+  const cards = (state: KinState) => state.items.filter(item => ["embark", "lapsed-treaties"].includes(item.def)).map(item => [item.def, item.zone, item.owner]);
+  for (const zone of ["board:research", "court:p1", "board:public"]) {
+    const state = blank();
+    addItem(state, "seasons-change", "board:phase");
+    addItem(state, "harbor-construction", zone, zone === "court:p1" ? "p1" : null);
+    kin.migrate!(state);
+    kin.migrate!(state);
+    assert.deepEqual(cards(state), [["lapsed-treaties", "board:phase", null], ...(zone === "court:p1" ? [["embark", "court:p1", "p1"]] : zone === "board:public" ? [["embark", "board:phase", null]] : [])]);
+  }
+  const lobby = createState(1);
+  kin.migrate!(lobby);
+  assert.deepEqual(lobby.items, []);
 });
 
 test("an embarked army passes another embarked army of its player", () => {
@@ -255,4 +344,16 @@ test("Influential: the browser is told that 1 influence can replace the 5 power 
   assert.equal(view(state, "p1").world.play.options.revokeInfluence, false);
   state.players.p1.resources.influence = 1;
   assert.equal(view(state, "p1").world.play.options.revokeInfluence, true);
+});
+
+test("the armies that can move are listed for each power, so a weak card does not offer an army it cannot move", () => {
+  const state = blank("mountain");
+  own(state, "loong");
+  own(state, "bull-of-akantash");
+  state.players.p1.resources.influence = 1;
+  const army = addArmy(state, "p1", HOME, 1);
+  const { sources, armiesByPower } = view(state, "p1").world.play.options;
+  assert.ok(sources.some((source: { power: number }) => source.power < 3));
+  for (const { power } of sources) assert.deepEqual(armiesByPower[power], power < 3 ? [] : [army.id]);
+  assert.deepEqual(armiesByPower[6], [army.id]);
 });

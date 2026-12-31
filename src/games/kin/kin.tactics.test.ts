@@ -248,11 +248,36 @@ function bartered(hand: string[], give: Record<string, unknown>, take: Record<st
   return state;
 }
 
-test("Bank Heist takes all the gold of the player who received gold in the barter", () => {
+test("Bank Heist takes all the gold of the other player when you gave gold", () => {
   const state = bartered(["bank-heist"], { resources: { gold: 1 } }, { resources: { lumber: 1 } });
   assert.equal(state.players.p2.resources.gold, 0);
   assert.equal(state.players.p1.resources.gold, 10);
   assert.deepEqual(state.subterfuge!.discard, ["bank-heist"]);
+});
+
+test("Bank Heist also works when the other player gives the gold, for both sides of the barter", () => {
+  const offered = bartered(["bank-heist"], { resources: { lumber: 1 } }, { resources: { gold: 1 } });
+  assert.deepEqual([offered.players.p1.resources.gold, offered.players.p2.resources.gold], [10, 0]);
+  const answered = heist({ p2: ["bank-heist"] }, undefined, {});
+  assert.equal(dispatch(answered, act("barterRespond", "p2", { accept: true, subterfuge: "bank-heist" })), null);
+  assert.deepEqual([answered.players.p1.resources.gold, answered.players.p2.resources.gold], [0, 10]);
+  assert.throws(() => bartered(["bank-heist"], { resources: { lumber: 1 } }, {}), /cannot play that subterfuge card/);
+});
+
+test("Retaliation cannot be played against a player with the Veil of the Deep", () => {
+  for (const veil of [false, true]) {
+    const state = tactics([]);
+    state.subterfuge = { deck: [], discard: [], hands: { p1: ["bank-heist"], p2: ["retaliation"] } };
+    state.players.p1.resources.gold = 4;
+    state.players.p2.resources.gold = 6;
+    if (veil) addItem(state, "veil-of-the-deep", "court:p1", "p1");
+    const card = addItem(state, "activation-discovery", "court:p1", "p1");
+    addItem(state, "barter", "board:phase");
+    assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: {}, subterfuge: "bank-heist" })), null);
+    assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true })), null);
+    assert.equal(state.play!.reactions?.[0]?.kind, veil ? undefined : "retaliate");
+    if (veil) assert.deepEqual([state.players.p1.resources.gold, state.players.p2.resources.gold, state.subterfuge.hands.p2], [10, 0, ["retaliation"]]);
+  }
 });
 
 test("Trojan Trade taps their characters when you give and receive nothing", () => {
@@ -272,14 +297,14 @@ test("a subterfuge card is only played in a barter when its holder chooses it", 
 });
 
 // p1 offers 1 gold for 1 gold, so that Bank Heist fits on both sides.
-function heist(hands: Record<string, string[]>, subterfuge?: string): KinState {
+function heist(hands: Record<string, string[]>, subterfuge?: string, take: Record<string, unknown> = { resources: { gold: 1 } }): KinState {
   const state = tactics([]);
   state.subterfuge = { deck: [], discard: [], hands };
   state.players.p1.resources.gold = 4;
   state.players.p2.resources.gold = 6;
   const card = addItem(state, "activation-discovery", "court:p1", "p1");
   addItem(state, "barter", "board:phase");
-  assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take: { resources: { gold: 1 } }, ...(subterfuge ? { subterfuge } : {}) })), null);
+  assert.equal(dispatch(state, act("barter", "p1", { kind: "item", card: card.id, to: "p2", give: { resources: { gold: 1 } }, take, ...(subterfuge ? { subterfuge } : {}) })), null);
   return state;
 }
 const playOf = (state: KinState, viewer: string) => (kin.snapshot(state, viewer, new Set()) as { world: { play: { barter: { subterfuge?: string } | null; reaction: { kind: string; owner: string | null } | null; battle: { counterattack: boolean } | null } } }).world.play;

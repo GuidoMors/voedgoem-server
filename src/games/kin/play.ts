@@ -64,7 +64,8 @@ export function setTapped(state: KinState, source: { kind: SourceKind; id: strin
   else state.items.find(item => item.id === source.id)!.tapped = tapped;
 }
 
-// With Snow Strider the top and bottom tile of a column count as adjacent.
+// Adjacent for the Move action: with Snow Strider the top and bottom tile of a column count as adjacent. Battles and abilities do
+// not use this, but `neighbors`.
 export function adjacent(state: KinState, player: string, tile: number): number[] {
   const result = neighbors(tile);
   if (hasCard(state, player, "snow-strider")) {
@@ -186,9 +187,18 @@ export const armiesOf = (state: KinState, player: string) => state.armies.filter
 
 // Armies that can make at least one step with the best card the player could tap, or with Loong's Long Reach.
 export function movableArmies(state: KinState, player: string): Army[] {
-  const best = Math.max(0, ...sourcesFor(state, player, "discovery").map(source => loongPower(state, player, source, { longReach: true })));
-  return armiesOf(state, player).filter(army => legalSteps(state, army, best * 2, hasChar(state, player, "fjarjarl")).length > 0);
+  return armiesForPower(state, player, Math.max(0, ...movePowers(state, player)));
 }
+
+const armiesForPower = (state: KinState, player: string, power: number) =>
+  armiesOf(state, player).filter(army => legalSteps(state, army, power * 2, isSeafarer(state, player)).length > 0);
+
+const movePowers = (state: KinState, player: string) =>
+  sourcesFor(state, player, "discovery").flatMap(source => [source.power, loongPower(state, player, source, { longReach: true })]);
+
+// For each power the player can Move with: the armies that can make at least one step with it.
+export const armiesByPower = (state: KinState, player: string): Record<number, string[]> =>
+  Object.fromEntries([...new Set(movePowers(state, player))].map(power => [power, armiesForPower(state, player, power).map(army => army.id)]));
 
 function canActivate(state: KinState, player: string): boolean {
   const phase = state.play!.phase;

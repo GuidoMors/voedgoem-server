@@ -3,7 +3,7 @@ import { hasCard } from "./cards";
 import { cardById } from "./cards.data";
 import { characterById } from "./draft";
 import { isUnbuiltTile } from "./archeology";
-import { activationError, adjacent, endTurn, setTapped, type Source } from "./play";
+import { activationError, endTurn, relocate, setTapped, type Source } from "./play";
 import { neighbors } from "./world";
 import { announce, counterfuge } from "./tactics";
 import { hasChar } from "./neutrals";
@@ -22,22 +22,26 @@ const technologies = (state: KinState, player: string) => state.items.filter(ite
 
 // --- Drifting Citadel ---
 
-// Unbuilt tiles next to the Ark, of any tile type, that no other player has an army on.
+// Unbuilt tiles next to the Ark, of any tile type, that no other player has an army on. An army on the Ark comes along, so then the tile must have no army at all.
 export function driftTiles(state: KinState, player: string): number[] {
   const ark = arkOf(state, player);
   if (!ark) return [];
-  return neighbors(ark.tile).filter(tile => isUnbuiltTile(state, tile) && !state.armies.some(army => army.tile === tile && army.owner !== player) && !wallBlocks(state, player, ark.tile, tile));
+  const carries = state.armies.some(army => army.tile === ark.tile);
+  return neighbors(ark.tile).filter(tile => isUnbuiltTile(state, tile) && !state.armies.some(army => army.tile === tile && (carries || army.owner !== player)) && !wallBlocks(state, player, ark.tile, tile));
 }
 
 export function validateDrift(state: KinState, player: string, action: Record<string, unknown>): string | null {
   const source = activationError(state, player, action, "drifting-citadel");
   if (typeof source === "string") return source;
-  return driftTiles(state, player).includes(action.tile as number) ? null : "Choose an unbuilt tile next to the Ark, without an army of another player.";
+  return driftTiles(state, player).includes(action.tile as number) ? null : "Choose an unbuilt tile next to the Ark, without an army of another player. With an army on the Ark, the tile must have no army at all.";
 }
 
 export function drift(state: KinState, player: string, action: Record<string, unknown>) {
   const source = activationError(state, player, action, "drifting-citadel") as Source;
-  arkOf(state, player)!.tile = action.tile as number;
+  const ark = arkOf(state, player)!;
+  const tile = action.tile as number;
+  for (const army of state.armies.filter(candidate => candidate.tile === ark.tile)) relocate(state, army, tile);
+  ark.tile = tile;
   setTapped(state, source, true);
   state.play!.passes = 0;
   endTurn(state);
@@ -112,7 +116,7 @@ export function massHarvest(state: KinState, player: string) {
 export function researchTargets(state: KinState, player: string): string[] {
   const ark = arkOf(state, player);
   if (!ark) return [];
-  const near = adjacent(state, player, ark.tile);
+  const near = neighbors(ark.tile);
   return state.buildings.filter(building => building.kind === "tile" && isPlayer(state, building.owner) && building.owner !== player && near.includes(building.tile)).map(building => building.id);
 }
 
@@ -120,13 +124,13 @@ export function researchTargets(state: KinState, player: string): string[] {
 export function barrageTargets(state: KinState, player: string): string[] {
   const ark = arkOf(state, player);
   if (!ark) return [];
-  const near = adjacent(state, player, ark.tile);
+  const near = neighbors(ark.tile);
   return state.armies.filter(army => army.owner !== player && army.tile >= 0 && near.includes(army.tile)).map(army => army.id);
 }
 
 // Nitrosium: tile and center buildings of other players next to an army of yours.
 export function sabotageTargets(state: KinState, player: string): string[] {
-  const near = new Set(state.armies.filter(army => army.owner === player && army.tile >= 0).flatMap(army => adjacent(state, player, army.tile)));
+  const near = new Set(state.armies.filter(army => army.owner === player && army.tile >= 0).flatMap(army => neighbors(army.tile)));
   return state.buildings
     .filter(building => (building.kind === "tile" || building.kind === "center") && building.owner && building.owner !== player && near.has(building.tile) && !state.sabotaged?.includes(building.id))
     .map(building => building.id);
@@ -136,7 +140,7 @@ export function sabotageTargets(state: KinState, player: string): string[] {
 export function oxyliumTiles(state: KinState, player: string): number[] {
   const ark = arkOf(state, player);
   if (!ark || ark.tile < 0 || !hasChar(state, player, "oxylium")) return [];
-  const near = adjacent(state, player, ark.tile);
+  const near = neighbors(ark.tile);
   return [...new Set((state.blocks ?? []).filter(block => block.kind === "ruins" && near.includes(block.tile)).map(block => block.tile))];
 }
 export const oxyliumReady = (state: KinState, player: string) => oxyliumTiles(state, player).length > 0;

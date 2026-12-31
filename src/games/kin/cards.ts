@@ -64,6 +64,16 @@ export function claimCard(state: KinState, player: string, def: string) {
   } else addItem(state, def, `court:${player}`, player);
 }
 
+// Games from before Embark came with Harbor Construction, and before Lapsed Treaties was always on the phase board, get those cards.
+export function addForgottenCards(state: KinState) {
+  // The cards are dealt after the Kin are picked.
+  if (!hasOnPhaseBoard(state, "seasons-change")) return;
+  if (!hasOnPhaseBoard(state, "lapsed-treaties")) addItem(state, "lapsed-treaties", "board:phase");
+  const harbor = state.items.find(item => item.def === "harbor-construction");
+  const zone = harbor?.zone === "board:public" ? "board:phase" : harbor?.zone.startsWith("court:") ? harbor.zone : null;
+  if (zone && !state.items.some(item => item.def === "embark" && item.zone === zone)) addItem(state, "embark", zone, zone === "board:phase" ? null : harbor!.owner);
+}
+
 // Starting setup of a Kin, the part that claims cards: faction effects, the faction building blueprint and the starting technologies.
 export function claimStartingCards(state: KinState, player: string) {
   const kin = state.world!.kinPicks[player];

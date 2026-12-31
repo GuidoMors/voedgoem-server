@@ -1,6 +1,6 @@
 import { characterAbilityHolder, hasChar } from "./neutrals";
 import { redeemed } from "./lumon";
-import { adjacent } from "./play";
+import { neighbors } from "./world";
 import { announce, subterfugeBoard } from "./tactics";
 import { characterById } from "./draft";
 import type { Building, KinState, MoveState, ReactionState } from "./types";
@@ -97,7 +97,7 @@ export function thrallInMove(state: KinState, move: MoveState, tile: number): bo
   if (move.source.kind !== "character") return false;
   for (const deep of Object.keys(state.thralls ?? {})) {
     if (deep === move.player || state.thralls![deep] !== move.source.id) continue;
-    if (!adjacent(state, deep, tile).some(next => state.armies.some(army => army.tile === next && army.owner === deep))) continue;
+    if (!neighbors(tile).some(next => state.armies.some(army => army.tile === next && army.owner === deep))) continue;
     if (protectedThrall(state, move.source.id)) continue;
     claimThrall(state, deep, move.source.id);
     return true;
@@ -137,11 +137,14 @@ export function iheratPay(state: KinState, player: string) {
 
 // --- Goahl'fiesj, Courtdweller: Seasons Change sets his power to 1 with strictly more characters in court than any other player. ---
 
+export function courtdwellerPower(state: KinState, owner: string): number {
+  const count = (player: string) => Object.values(state.cards).filter(other => other.owner === player).length;
+  return state.order.every(other => other === owner || count(other) < count(owner)) ? 1 : 0;
+}
+
 export function deepSeasons(state: KinState) {
   const card = state.cards["goahl-fiesj"];
   const power = (state.charPower ??= {});
   if (!card?.owner) return void delete power["goahl-fiesj"];
-  const count = (player: string) => Object.values(state.cards).filter(other => other.owner === player).length;
-  const mine = count(card.owner);
-  power["goahl-fiesj"] = state.order.every(other => other === card.owner || count(other) < mine) ? 1 : 0;
+  power["goahl-fiesj"] = courtdwellerPower(state, card.owner);
 }

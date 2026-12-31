@@ -4,10 +4,10 @@ import { KIN_RULES } from "./cards.data";
 import { recruitOptions } from "./control";
 import { naturalOrder, placesComponents } from "./draft";
 import { kinById } from "./kins";
-import { activationError, adjacent, beginChapterPlay, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
+import { activationError, beginChapterPlay, endTurn, hasActionCard, setTapped, sourcesFor, type Source } from "./play";
 import { addArmy, addBuilding } from "./setup";
 import type { Building, KinState } from "./types";
-import { TILE_COUNT, tileDistance } from "./world";
+import { TILE_COUNT, neighbors, tileDistance } from "./world";
 
 // The Empire chapter: neutral villages of the City States, and the authority that they produce for the player who holds them.
 
@@ -109,7 +109,7 @@ export function unifyOptions(state: KinState, player: string): string[] {
   const factor = cardParameter("unify", "strength-factor", 2);
   return state.buildings.filter(building => {
     if (!isNeutralBuilding(building.def) || building.owner === player || building.tile < 0) return false;
-    const near = adjacent(state, player, building.tile);
+    const near = neighbors(building.tile);
     const mine = state.armies.filter(army => army.owner === player && near.includes(army.tile)).reduce((sum, army) => sum + army.strength, 0);
     return mine > factor * strengthOn(state, building.tile);
   }).map(building => building.id);

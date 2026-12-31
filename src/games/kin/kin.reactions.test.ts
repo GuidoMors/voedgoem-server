@@ -4,7 +4,9 @@ import { createState, dispatch, tilePlacer } from "./engine";
 import { eligibleCharacters, characterPicker, characterRound } from "./draft";
 import { addItem } from "./cards";
 import { DICE } from "./battle";
+import { kin } from "./index";
 import { sourcesFor } from "./play";
+import { saveRest } from "./saves";
 import { createRng, nextInt } from "./rng";
 import { addBuilding, setupChoices } from "./setup";
 import { dolomorActivate, dolomorStrike } from "./tactics";
@@ -439,6 +441,15 @@ test("Relic Seekers: the attacker decides before the ambush whether to steal a r
     assert.equal(reaction(state)!.owner, "p1");
     assert.equal(state.play!.battle!.round!.stage, "ambush");
     assert.match(answer(state, "p2", "steal") ?? "", /not yours/);
+    // A save of this moment loads, also when the attacking army is already gone.
+    const save = JSON.parse(JSON.stringify({ ...saveRest(state), terrain: state.tiles.map(tile => tile.terrain), buildings: state.buildings, armies: state.armies.filter(army => army.id !== "a1"), items: state.items, history: state.history }));
+    if (!save.play.battle.round.report.disbanded.includes("a1")) save.play.battle.round.report.disbanded.push("a1");
+    const people = new Map(state.order.map(id => [id, id]));
+    const loaded = kin.load!(structuredClone(save), people, { userId: "p1", username: "p1" });
+    assert.ok("state" in loaded, "error" in loaded ? loaded.error : "");
+    assert.equal(answer(loaded.state as KinState, "p1", "steal"), null);
+    save.play.battle.round.report.disbanded = [];
+    assert.ok("error" in kin.load!(structuredClone(save), people, { userId: "p1", username: "p1" }));
     if (stole === 0) {
       assert.equal(answer(state, "p1", "steal"), null);
       assert.equal(state.players.p1.resources.relic, 1);

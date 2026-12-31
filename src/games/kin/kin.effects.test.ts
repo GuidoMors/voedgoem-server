@@ -521,7 +521,7 @@ test("Izz'Ether keeps the Trade Treaties of his player through Lapsed Treaties, 
     village(state, "p2", FAR);
     if (izz) own(state, "izz-ether");
     if (izz === "hostage") state.cards["izz-ether"].hostageOf = "p3";
-    const event = addItem(state, "lapsed-treaties", "board:phase");
+    const event = state.items.find(item => item.def === "lapsed-treaties")!;
     const held = addItem(state, "trade-treaty", "court:p1", "p1", "p2");
     const given = addItem(state, "trade-treaty", "court:p2", "p2", "p1");
     const others = addItem(state, "trade-treaty", "court:p3", "p3", "p2");
@@ -536,7 +536,6 @@ test("Izz'Ether keeps the Trade Treaties of his player through Lapsed Treaties, 
 test("Lapsed Treaties cannot be activated when only treaties kept by Izz'Ether are unconnected", () => {
   const state = blank("plains", "event");
   own(state, "izz-ether");
-  addItem(state, "lapsed-treaties", "board:phase");
   addItem(state, "trade-treaty", "court:p2", "p2", "p1");
   assert.notEqual(dispatch(state, act("activateEvent", "p1", { def: "lapsed-treaties" })), null);
 });

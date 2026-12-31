@@ -1,6 +1,7 @@
 import { maxArmyStrength } from "./cards";
 import { wallBlocks } from "./buildings";
-import { adjacent, mayStopOn } from "./play";
+import { mayStopOn } from "./play";
+import { neighbors } from "./world";
 import type { KinState } from "./types";
 
 // Beastmen Tribes: helpers for Horned Hoof, Grog, Dinker and the battle effects.
@@ -9,7 +10,7 @@ import type { KinState } from "./types";
 export function trampleTargets(state: KinState, player: string): string[] {
   const mine = state.armies.filter(army => army.owner === player && army.tile >= 0);
   return state.armies
-    .filter(army => army.owner !== player && army.tile >= 0 && army.strength === 1 && mine.some(own => adjacent(state, player, own.tile).includes(army.tile)))
+    .filter(army => army.owner !== player && army.tile >= 0 && army.strength === 1 && mine.some(own => neighbors(own.tile).includes(army.tile)))
     .map(army => army.id);
 }
 
@@ -33,7 +34,7 @@ export function grogOptions(state: KinState, player: string): GrogOptions {
     state.tiles[tile].terrain === "desert" && !state.buildings.some(building => building.kind === "tile" && building.tile === tile) && !state.armies.some(army => army.tile === tile) && mayStopOn(state, player, tile, "") && !wallBlocks(state, player, from, tile);
   return {
     grow: mine.filter(army => army.strength < max).map(army => army.id),
-    march: mine.map(army => ({ army: army.id, tiles: adjacent(state, player, army.tile).filter(tile => free(army.tile, tile)) })).filter(option => option.tiles.length > 0),
+    march: mine.map(army => ({ army: army.id, tiles: neighbors(army.tile).filter(tile => free(army.tile, tile)) })).filter(option => option.tiles.length > 0),
     untap: Object.values(state.cards).filter(card => card.owner === player && card.tapped && !card.hostageOf && card.id !== "grog-og-n-zog").map(card => card.id)
   };
 }

@@ -121,6 +121,13 @@ function dissolveAll(state: KinState, type: TreatyType, player: string) {
 function giveBan(state: KinState, player: string, type: TreatyType, reason: BanReason) {
   dissolveAll(state, type, player);
   if (!hasBan(state, player, type)) addItem(state, banDef(type), court(player), player).reason = reason;
+  // An arbiter can judge a promise while a Barter waits for its answer: the ban also stops the treaties in that offer.
+  const offer = state.play?.barter;
+  if (!offer || (offer.from !== player && offer.to !== player)) return;
+  const allowed = offer.mint.filter(entry => treatyType(entry.def) !== type);
+  if (allowed.length === offer.mint.length) return;
+  offer.mint = allowed;
+  announce(state, `The ${cardById(banDef(type))?.name ?? "ban"} of ${state.players[player].username} takes the ${cardById(treatyDef(type))?.name ?? "treaty"} out of the open Barter.`);
 }
 
 // A new chapter starts: every treaty and ban leaves the courts. Nothing counts as broken, so there are no penalties.

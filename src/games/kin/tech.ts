@@ -82,11 +82,8 @@ export function publicize(state: KinState, player: string, action: Record<string
   const item = state.items.find(candidate => candidate.id === action.tech)!;
   setTapped(state, source, true);
   state.players[player].resources.gear = gears(state, player) - publicizeCost(item, player);
-  const former = item.owner;
   makePublic(state, item);
-  // Technomancers (Archive Ark): when someone publicizes one of your technologies, you included, gain 1 gear.
-  if (former && hasCard(state, former, "technomancers")) state.players[former].resources.gear = gears(state, former) + 1;
-  // Open Source (the Ethereal's core faction effect): gain 1 gear after the Publicize resolves.
+  // Open Source (the Ethereal's core faction effect): gain 1 gear after the Publicize action resolves. Cards that publicize do not count.
   if (hasCard(state, player, "open-source")) state.players[player].resources.gear = gears(state, player) + 1;
   state.play!.passes = 0;
   endTurn(state);
@@ -103,12 +100,14 @@ export function relockTechnologies(state: KinState, player: string) {
   state.items = state.items.filter(item => !(item.zone === "board:phase" && events.has(item.def)));
 }
 
-// The technology moves to the public track; what it grants moves along.
+// The technology is publicized, by the Publicize action or by anything else: it moves to the public track, and what it grants moves along.
 export function makePublic(state: KinState, item: Item) {
   const def = cardById(item.def)!;
   const owner = item.owner!;
   item.zone = PUBLIC_ZONE;
   item.owner = null;
+  // Technomancers (Archive Ark): 1 gear for each technology of yours that is publicized, by whom or what does not matter.
+  if (owner && hasCard(state, owner, "technomancers")) state.players[owner].resources.gear = gears(state, owner) + 1;
   for (const grant of def.grants ?? []) {
     const card = cardById(grant);
     const held: Item | undefined = state.items.find(candidate => candidate.def === grant && candidate.zone === `court:${owner}`);

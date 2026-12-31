@@ -1,4 +1,5 @@
 import { buildingById } from "./buildings.data";
+import { addForgottenCards } from "./cards";
 import { cardById } from "./cards.data";
 import { characterById } from "./draft";
 import { CITY_STATES } from "./empire";
@@ -187,7 +188,8 @@ function readSave(data: unknown, people: Map<string, string>): KinState {
     check(isCount(play.passes), "The number of passes must be a whole number.");
     const { move, battle } = saved.play!;
     check(!move || saved.armies.some(army => army.id === move.army), "The army of the Move in progress does not exist.");
-    check(!battle || (isPlayer(battle.attacker) && isTile(battle.tile) && saved.armies.some(army => army.id === battle.army)), "The battle in progress has an unknown player, army or tile.");
+    // The attacking army can be gone already while a player answers a question after the dice, like Relic Seekers or Bulu.
+    check(!battle || (isPlayer(battle.attacker) && isTile(battle.tile) && (saved.armies.some(army => army.id === battle.army) || battle.round?.report?.disbanded?.includes(battle.army))), "The battle in progress has an unknown player, army or tile.");
   }
   check(world.step !== "done" || play || saved.chapter?.pending || saved.result, "The setup is done, but nobody has the turn.");
   check(saved.phase !== "results" || isDict(saved.result), "A finished game needs a result.");
@@ -213,6 +215,7 @@ function readSave(data: unknown, people: Map<string, string>): KinState {
     recorded: saved.recorded === true
   };
   for (const key of OPTIONAL) if (saved[key] !== undefined) Object.assign(state, { [key]: saved[key] });
+  addForgottenCards(state);
   return state;
 }
 

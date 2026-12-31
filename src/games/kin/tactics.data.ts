@@ -28,7 +28,7 @@ export const TACTICS_CARDS: readonly { id: string; name: string; text: string; b
   {
     "id": "shoulders-of-giants",
     "name": "Shoulders of Giants",
-    "text": "Publicize a technology."
+    "text": "A technology of your choice is publicized."
   },
   {
     "id": "great-archeologist",
@@ -41,7 +41,7 @@ export const SUBTERFUGE_CARDS: readonly { id: string; name: string; text: string
   {
     "id": "reconnaissance",
     "name": "Reconnaissance",
-    "text": "When a succesful Barter offer includes: an Access Treaty or Promise Treaty Then: play this to Publicize all their technologies. You gain all their Tactics Cards"
+    "text": "When a succesful Barter offer includes: an Access Treaty or Promise Treaty Then: play this and all their technologies are publicized. You gain all their Tactics Cards"
   },
   {
     "id": "bank-heist",

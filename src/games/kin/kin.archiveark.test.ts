@@ -11,6 +11,7 @@ import { eventOptions } from "./events";
 import { massHarvestYield } from "./ark";
 import { createRng, nextInt } from "./rng";
 import { addArmy, addBuilding, setupChoices } from "./setup";
+import { continueBarterPlays, subterfugeBoard, tacticsBoard } from "./tactics";
 import { neighbors, tileIndex } from "./world";
 import type { Action, KinState } from "./types";
 
@@ -342,4 +343,42 @@ test("Oxylium lets the Ark Explore a ruins on an adjacent tile and reclaims at o
   assert.equal(dispatch(state, act("explore", "p1", { kind: "item", card: card.id, army: "ark", tile: next, choice: "relic" })), null);
   assert.equal(state.players.p1.resources.relic, 1);
   assert.deepEqual(state.blocks, [{ tile: A, kind: "ruins" }]);
+});
+
+test("an army on the Ark moves along with Drifting Citadel, and then the tile must have no army at all", () => {
+  const { state, ark } = arkGame();
+  const [from, to] = neighbors(A);
+  const card = addItem(state, "activation-discovery", "court:p1", "p1");
+  state.play!.phase = "discovery";
+  state.tiles[A].terrain = "ocean";
+  state.armies.push({ id: "rider", owner: "p1", tile: A, strength: 2, status: "exhausted" }, { id: "other", owner: "p1", tile: from, strength: 1 });
+  const drift = (tile: number) => dispatch(state, act("driftingCitadel", "p1", { kind: "item", card: card.id, tile }));
+  assert.match(String(drift(from)), /no army at all/);
+  assert.equal(drift(to), null);
+  assert.deepEqual([ark.tile, ...state.armies.map(army => army.tile)], [to, to, from]);
+  assert.equal(state.armies[0].status, "exhausted");
+});
+
+test("Technomancers gives a gear for each technology that a card publicizes, and Open Source gives nothing for that", () => {
+  const recon = arkGame().state;
+  addItem(recon, "open-source", "court:p2", "p2");
+  const techs = ["wall-construction", "market-construction", "smith-construction", "steampower"].map(def => addItem(recon, def, "court:p1", "p1"));
+  Object.assign(recon.players.p1.resources, { gear: 0 });
+  Object.assign(recon.players.p2.resources, { gear: 0 });
+  subterfugeBoard(recon).hands.p2 = ["reconnaissance"];
+  recon.play!.barterPlays = [{ by: "p2", other: "p1", card: "reconnaissance" }];
+  continueBarterPlays(recon);
+  assert.deepEqual(techs.map(tech => tech.zone), ["board:public", "board:public", "board:public", "court:p1"]);
+  assert.deepEqual([recon.players.p1.resources.gear, recon.players.p2.resources.gear], [3, 0]);
+
+  const giants = arkGame().state;
+  addItem(giants, "open-source", "court:p2", "p2");
+  const tech = addItem(giants, "wall-construction", "court:p1", "p1");
+  Object.assign(giants.players.p1.resources, { gear: 0 });
+  Object.assign(giants.players.p2.resources, { gear: 0 });
+  tacticsBoard(giants).hands.p2 = ["shoulders-of-giants"];
+  giants.play!.phase = "discovery";
+  giants.play!.turn = "p2";
+  assert.equal(dispatch(giants, act("playTactic", "p2", { card: "shoulders-of-giants", target: tech.id })), null);
+  assert.deepEqual([giants.players.p1.resources.gear, giants.players.p2.resources.gear], [1, 0]);
 });

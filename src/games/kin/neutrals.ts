@@ -1,7 +1,8 @@
 import { cardById } from "./cards.data";
 import { breweries, wallBlocks } from "./buildings";
 import { isUnbuiltTile } from "./archeology";
-import { adjacent, endTurn, relocate } from "./play";
+import { endTurn, relocate } from "./play";
+import { neighbors } from "./world";
 import { announce } from "./tactics";
 import { influence, spendInfluence } from "./hanshu";
 import { convertTargets, forceTreaty, lumonError, lumonOptions, prishnaCanPay, virtue } from "./lumon";
@@ -12,8 +13,8 @@ import { DINKER_TRADES, dinkerOptions, grogOptions, trampleTargets, type GrogOpt
 import { barrageTargets, researchTargets, sabotageTargets } from "./ark";
 import { characterById } from "./draft";
 import { LEAVAVEL_CONVERT, movingForest, rejuvenationTargets, swapTiles } from "./tree";
-import { DEDICATIONS, dedicatedBuildings, isDeepOnes, shadowOptions } from "./deepones";
-import { refineMax, transferOptions } from "./hammers";
+import { DEDICATIONS, courtdwellerPower, dedicatedBuildings, isDeepOnes, shadowOptions } from "./deepones";
+import { countedPower, refineMax, transferOptions } from "./hammers";
 import { TRADEGOOD, TSUNAMI_COST, tradeTreaties, tradegoods, tsunamiTargets, tsunami } from "./streams";
 import { ownerName } from "./empire";
 import type { Army, KinState, PlayPhase } from "./types";
@@ -55,6 +56,8 @@ const gain = (state: KinState, player: string, resource: string, count = 1) => {
 // Ostraria: power of the Access Treaties in your court (max 5). Horus: your gold (max 5), only as an attacking general.
 export function characterPower(state: KinState, player: string, id: string, base: number): number {
   const ability = abilityOf(state, id);
+  // Birchawe: the borrowed power counts what his own player has, at the moment of borrowing. Horus always looks at the gold of now.
+  if (ability !== id && ability !== "horus") return state.charPower?.[id] ?? base;
   if (ability === "ostraria") return state.charPower?.[ability] ?? base;
   if (ability === "horus") return Math.min(5, amount(state, player, "gold"));
   // Trotskyr, The Great Fortifier: the number of Forts you own, to a maximum of 5.
@@ -102,7 +105,7 @@ const combatBuilding = (state: KinState, tile: number) => state.buildings.find(b
 
 // Arachonos: armies of other players next to one of your armies.
 export function webTargets(state: KinState, player: string): string[] {
-  const near = new Set(placed(state, player).flatMap(army => adjacent(state, player, army.tile)));
+  const near = new Set(placed(state, player).flatMap(army => neighbors(army.tile)));
   return state.armies.filter(army => army.owner !== player && army.tile >= 0 && !army.status && near.has(army.tile)).map(army => army.id);
 }
 
@@ -110,10 +113,10 @@ export function webTargets(state: KinState, player: string): string[] {
 export function leapOptions(state: KinState, player: string): { army: string; over: number; tiles: number[] }[] {
   const result: { army: string; over: number; tiles: number[] }[] = [];
   for (const army of placed(state, player)) {
-    for (const over of adjacent(state, player, army.tile)) {
+    for (const over of neighbors(army.tile)) {
       const building = combatBuilding(state, over);
       if (!building || building.owner === player || wallBlocks(state, player, army.tile, over)) continue;
-      const tiles = adjacent(state, player, over).filter(tile => state.tiles[tile].terrain !== "ocean" && isUnbuiltTile(state, tile) && !state.armies.some(other => other.tile === tile) && !wallBlocks(state, player, over, tile));
+      const tiles = neighbors(over).filter(tile => state.tiles[tile].terrain !== "ocean" && isUnbuiltTile(state, tile) && !state.armies.some(other => other.tile === tile) && !wallBlocks(state, player, over, tile));
       if (tiles.length > 0) result.push({ army: army.id, over, tiles });
     }
   }
@@ -364,7 +367,11 @@ export function activateAbility(state: KinState, player: string, action: Record<
     state.armies.find(army => army.id === action.army)!.strength += 1;
   } else if (id === "birchawe") {
     state.players[player].resources.mana -= 2;
-    (state.borrowed ??= {})[cardId] = String(action.target);
+    const ability = String(action.target);
+    (state.borrowed ??= {})[cardId] = ability;
+    const power = ability === "goahl-fiesj" ? courtdwellerPower(state, player) : countedPower(state, player, ability);
+    if (power === undefined) delete state.charPower?.[cardId];
+    else (state.charPower ??= {})[cardId] = power;
     announce(state, `${name(state, player)}'s Birchawe borrowed an ability until the end of the round.`);
     // Birchawe stays untapped, so the borrowed ability can be used on a later turn. The turn does end.
     state.play!.passes = 0;
@@ -490,7 +497,7 @@ export function fleeTiles(state: KinState, defender: string): number[] {
   const holder = characterAbilityHolder(state, defender, "znort");
   if (!battle || battle.defender !== defender || battle.round || state.play?.consent || !holder || state.cards[holder].tapped) return [];
   if (!state.armies.some(army => army.tile === battle.tile && army.owner === defender)) return [];
-  return adjacent(state, defender, battle.tile).filter(tile =>
+  return neighbors(battle.tile).filter(tile =>
     state.tiles[tile].terrain === "plains" && isUnbuiltTile(state, tile) && !state.armies.some(army => army.tile === tile) && !wallBlocks(state, defender, battle.tile, tile));
 }
 

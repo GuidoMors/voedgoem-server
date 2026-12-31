@@ -1,6 +1,7 @@
 import { addItem, hasCard } from "./cards";
 import { isUnbuiltTile } from "./archeology";
-import { adjacent, mayStopOn, stepCost } from "./play";
+import { mayStopOn, stepCost } from "./play";
+import { neighbors } from "./world";
 import { tradespeople } from "./streams";
 import { hasChar, onTradeGiven } from "./neutrals";
 import { hasTech, treatyAllowed, treatyDef, diplomacyDef, treatyType, TREATY_TYPES, type TreatyType } from "./treaties";
@@ -63,7 +64,7 @@ export function convertTargets(state: KinState, player: string): string[] {
     if (army.owner === player || army.tile < 0 || !isUnbuiltTile(state, army.tile)) return false;
     const held = state.items.filter(item => treatyType(item.def) && item.giver === player && item.owner === army.owner).length;
     if (held < 3) return false;
-    return state.armies.some(own => own.owner === player && own.tile >= 0 && own.strength > army.strength && adjacent(state, player, own.tile).includes(army.tile));
+    return state.armies.some(own => own.owner === player && own.tile >= 0 && own.strength > army.strength && neighbors(own.tile).includes(army.tile));
   }).map(army => army.id);
 }
 
@@ -77,7 +78,7 @@ export const intimidates = (state: KinState, player: string, strength: number) =
 
 // Taahira, The Great Hunt: the non-ocean tiles the army could move to after the battle.
 export const huntTiles = (state: KinState, player: string, army: Army): number[] =>
-  adjacent(state, player, army.tile).filter(tile => state.tiles[tile].terrain !== "ocean" && mayStopOn(state, player, tile, "") && stepCost(state, player, army.tile, tile) !== null);
+  neighbors(army.tile).filter(tile => state.tiles[tile].terrain !== "ocean" && mayStopOn(state, player, tile, "") && stepCost(state, player, army.tile, tile) !== null);
 
 export const canHunt = (state: KinState, player: string, general: string | null | undefined) =>
   general === "taahira" && hasChar(state, player, "taahira") && virtue(state, player) >= 2;

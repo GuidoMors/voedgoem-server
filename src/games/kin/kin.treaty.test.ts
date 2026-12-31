@@ -375,7 +375,6 @@ test("a Trade Treaty needs a connection, untaps the card, and cannot be passed o
 test("Lapsed Treaties dissolves unconnected Trade Treaties and asks arbiters for a verdict", () => {
   const state = playing("hammers");
   if (state.cards["izz-ether"]) state.cards["izz-ether"].owner = undefined;
-  state.items.push({ id: "ev", def: "lapsed-treaties", zone: "board:phase", owner: null, tapped: false });
   give(state, "p2", "trade-treaty", "p1");
   const promise = give(state, "p2", "promise-treaty", "p1");
   promise.promise = "Do not attack.";
@@ -383,7 +382,7 @@ test("Lapsed Treaties dissolves unconnected Trade Treaties and asks arbiters for
   lapsedTreaties(state);
   assert.equal(courtOf(state, "p2", "trade-treaty").length, 0);
   assert.equal(state.play!.verdicts.length, 1);
-  assert.equal(state.items.find(item => item.id === "ev")!.tapped, true);
+  assert.equal(state.items.find(item => item.def === "lapsed-treaties")!.tapped, true);
 
   assert.match(dispatch(state, act("verdict", "p1", { treaty: promise.id, broken: true })) ?? "", /not the arbiter/);
   assert.equal(dispatch(state, act("verdict", "p2", { treaty: promise.id, broken: true })), null);
@@ -394,7 +393,6 @@ test("Lapsed Treaties dissolves unconnected Trade Treaties and asks arbiters for
 
 test("a kept promise stays, and a Peace Treaty that is broken dissolves them all and gives a Peace Ban", () => {
   const state = playing("hammers");
-  state.items.push({ id: "ev", def: "lapsed-treaties", zone: "board:phase", owner: null, tapped: false });
   const promise = give(state, "p2", "promise-treaty", "p1");
   promise.promise = "Be kind.";
   promise.arbiter = "p2";
@@ -562,4 +560,23 @@ test("Promise Treaties run out; with an arbiter there is a last verdict first", 
   seasonsChangeTreaties(state);
   assert.equal(dispatch(state, act("verdict", "p2", { treaty: longer.id, broken: true })), null);
   assert.equal(courtOf(state, "p1", "promise-ban").length, 1);
+});
+
+test("a Promise Ban that comes while a Barter is open takes the Promise Treaty out of the offer", () => {
+  const state = playing("hammers");
+  const promise = Object.assign(give(state, "p2", "promise-treaty", "p1"), { promise: "Be kind.", arbiter: "p2" });
+  lapsedTreaties(state);
+  state.players.p1.resources.gold = 1;
+  state.players.p2.resources.gold = 0;
+  state.play!.barter = {
+    from: "p1", to: "p2", source: { kind: "item", id: "none" },
+    give: { resources: { gold: 1 }, characters: [], treaties: [] }, take: { resources: {}, characters: [], treaties: [] },
+    mint: [{ def: "promise-treaty", giver: "to", duration: 2, promise: "x", arbiter: "p1" }, { def: "access-treaty", giver: "from" }]
+  };
+  assert.equal(dispatch(state, act("verdict", "p2", { treaty: promise.id, broken: true })), null);
+  assert.deepEqual(state.play!.barter!.mint.map(entry => entry.def), ["access-treaty"]);
+  assert.equal(dispatch(state, act("barterRespond", "p2", { accept: true })), null);
+  assert.equal(state.items.some(item => item.def === "promise-treaty"), false);
+  assert.equal(courtOf(state, "p2", "access-treaty").length, 1);
+  assert.equal(state.players.p2.resources.gold, 1);
 });

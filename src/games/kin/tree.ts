@@ -1,6 +1,6 @@
 import { isUnbuiltTile } from "./archeology";
 import { maxArmyStrength } from "./cards";
-import { adjacent } from "./play";
+import { neighbors } from "./world";
 import type { KinState } from "./types";
 
 // Children of the Great Tree: helpers for the Great Tree, Seedling Villages and the tree characters.
@@ -42,7 +42,7 @@ export function movingForest(state: KinState, player: string): { forest: number;
   const result: { forest: number; tiles: number[] }[] = [];
   state.tiles.forEach((tile, index) => {
     if (tile.terrain !== "forest" || !free(index)) return;
-    const tiles = [...new Set(adjacent(state, player, index))].filter(other => free(other) && state.tiles[other].terrain !== "forest");
+    const tiles = [...new Set(neighbors(index))].filter(other => free(other) && state.tiles[other].terrain !== "forest");
     if (tiles.length > 0) result.push({ forest: index, tiles });
   });
   return result;

@@ -2,7 +2,8 @@ import { isSimplified, hasCard, maxArmyStrength } from "./cards";
 import { KIN_RULES } from "./cards.data";
 import { arkBoardOf, garrison, wallBlocks } from "./buildings";
 import { characterById } from "./draft";
-import { adjacent, activationError, armiesOf, endTurn, relocate, resumeMove, setTapped, sourcesFor, type Source } from "./play";
+import { activationError, armiesOf, endTurn, relocate, resumeMove, setTapped, sourcesFor, type Source } from "./play";
+import { neighbors } from "./world";
 import { rollDie } from "./rng";
 import { showResult } from "./messages";
 import { breakOnAttack, takeHostage } from "./treaties";
@@ -65,7 +66,7 @@ const mainBuilding = (state: KinState, tile: number, owner: string): Building | 
 export function battleTargets(state: KinState, army: Army): number[] {
   if (army.tile < 0 || army.status) return [];
   const targets = new Set<number>();
-  for (const tile of adjacent(state, army.owner, army.tile)) {
+  for (const tile of neighbors(army.tile)) {
     if (wallBlocks(state, army.owner, army.tile, tile)) continue;
     const enemy = state.armies.some(other => other.tile === tile && other.owner !== army.owner) || buildingsOn(state, tile).some(building => building.owner !== army.owner);
     const owner = enemy ? defenderOn(state, army.owner, tile) : null;
@@ -443,11 +444,11 @@ function resolveDice(state: KinState): ReactionState[] {
     report.destroyed = building.def;
   }
 
-  // Before the ambush: Bulu is Disloyal, and Relic Seekers may steal a relic.
+  // Before the ambush: Bulu is Disloyal when an army of his player took hits (hits on only a building do not count), and Relic Seekers may steal a relic.
   const reactions: ReactionState[] = [];
   const attackerGeneral = battle.source.kind === "character" ? battle.source.id : null;
   for (const entry of [
-    { who: battle.defender, other: battle.attacker, general: round.defenderGeneral?.id, unblocked: defenderSide.unblocked },
+    { who: battle.defender, other: battle.attacker, general: round.defenderGeneral?.id, unblocked: round.defendersBefore > 0 ? defenderSide.unblocked : 0 },
     { who: battle.attacker, other: battle.defender, general: attackerGeneral, unblocked: attackerSide.unblocked }
   ]) {
     // The City States have no court for Bulu to join.

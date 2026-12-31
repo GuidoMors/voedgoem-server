@@ -347,7 +347,10 @@ function retaliationTargets(state: KinState, player: string, card: string): Targ
   }) ?? [];
 }
 
-const holdsRetaliation = (state: KinState, player: string) => subterfugeOf(state, player).includes("retaliation");
+const VEIL = "veil-of-the-deep";
+
+// Whether `player` can turn a card of `by` around. The Veil of the Deep of `by` keeps every subterfuge card from being played against them.
+const canRetaliate = (state: KinState, player: string, by: string) => subterfugeOf(state, player).includes("retaliation") && !hasCard(state, by, VEIL);
 
 // A card hits a player who holds Retaliation: they choose whether to play it. Nobody else may see who is asked (see index.ts).
 // TODO: the pause itself still gives away that somebody holds the card; see "Subterfuge cards" in README.md.
@@ -406,7 +409,7 @@ export function playTactic(state: KinState, player: string, action: Record<strin
     return finishTurn(state);
   }
   const victim = victimOf(state, card, target);
-  if (victim && victim !== player && holdsRetaliation(state, victim)) {
+  if (victim && victim !== player && canRetaliate(state, victim, player)) {
     return askRetaliation(state, victim, `${name(state, player)} played ${cardName(card)} on ${targetLabel(state, player, card, target)}.`, { player, card, target });
   }
   applyPlayed(state, player, card, target);
@@ -435,8 +438,6 @@ export function answerRetaliation(state: KinState, reaction: ReactionState, targ
 }
 
 // --- Subterfuge ---
-
-const VEIL = "veil-of-the-deep";
 
 const nonEmpty = (goods: BarterGoods) => Object.values(goods.resources).some(amount => amount > 0) || goods.characters.length > 0 || goods.treaties.length > 0;
 
@@ -478,7 +479,7 @@ export function barterCards(state: KinState, offer: BarterOffer, holder: string)
   const mintGets = offer.mint.filter(entry => (entry.giver === "from") !== from).map(entry => entry.def);
   const conditions: Record<string, boolean> = {
     reconnaissance: [...mintGives, ...mintGets].some(def => def === "access-treaty" || def === "promise-treaty"),
-    "bank-heist": (gives.resources.gold ?? 0) > 0,
+    "bank-heist": [gives, gets].some(goods => (goods.resources.gold ?? 0) > 0),
     "feigned-allegiance": mintGives.includes("faction-treaty") && !mintGets.includes("faction-treaty") && !holdsTreaty(state, holder, other, "faction"),
     "trojan-trade": (nonEmpty(gives) || mintGives.length > 0) && !nonEmpty(gets) && mintGets.length === 0
   };
@@ -503,7 +504,7 @@ export function continueBarterPlays(state: KinState) {
   while (play.barterPlays?.length) {
     const next = play.barterPlays.shift()!;
     spend(state, next.by, next.card);
-    if (holdsRetaliation(state, next.other)) {
+    if (canRetaliate(state, next.other, next.by)) {
       return askRetaliation(state, next.other, `${name(state, next.by)} played ${cardName(next.card)} against you.`, { by: next.by, card: next.card });
     }
     applyBarterPlay(state, next, false);

@@ -25,11 +25,12 @@ import { characterPicker, characterRound, eligibleCharacters } from "./draft";
 import { createState, dispatch, isLatePass, kinPicker, lastTilePlacer, riverMaker, tilePlacer } from "./engine";
 import { KINS } from "./kins";
 import { setupChoices } from "./setup";
-import { hasActionCard, moveTargets, movableArmies, sourcesFor, startPlay } from "./play";
+import { armiesByPower, hasActionCard, moveTargets, movableArmies, sourcesFor, startPlay } from "./play";
 import { publicizeOptions, researchOptions } from "./tech";
 import { barterInfo, dissolvable } from "./treaties";
 import { RIVER_COUNT, edgeId, riverNext, riverShouldStop, riverStarts } from "./world";
 import { kinBotMove } from "./bots";
+import { addForgottenCards } from "./cards";
 import { loadSave, saveData } from "./saves";
 import { MAX_PLAYERS, MAX_USERS, MIN_PLAYERS, type Action, type KinState, type PlayState, type ReactionState } from "./types";
 import { COMMONWEALTH_LAWS } from "./cards.data";
@@ -103,6 +104,7 @@ function turnChoices(state: KinState, play: PlayState, chapterDecision: boolean)
       ? {
         sources: sourcesFor(state, play.turn, "discovery"),
         armies: movableArmies(state, play.turn).map(army => army.id),
+        armiesByPower: armiesByPower(state, play.turn),
         research: researchOptions(state, play.turn),
         publicize: publicizeOptions(state, play.turn),
         dissolve: dissolvable(state, play.turn),
@@ -362,6 +364,7 @@ export const kin: GameModule<KinState> = {
     state.tiles ??= [];
     state.world ??= null;
     if (state.world) { state.world.kinPicks ??= {}; state.world.charPicks ??= []; state.world.setup ??= {}; state.world.claimed ??= []; }
+    addForgottenCards(state);
   },
 
   connect(state, userId) {
