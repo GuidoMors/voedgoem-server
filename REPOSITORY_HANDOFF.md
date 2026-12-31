@@ -1,5 +1,10 @@
 # Repository Handoff
 
+## Session close: Kin animations
+
+- Commit `240d220`. No migrations. Only extra fields for the page: `card` on notices, `votes` on council results, `army` and `smite` on battle reports.
+- Validation: 1068 tests, type check and `npm run kin:verify` pass.
+
 ## Session close: Kin card review
 
 - Commit `c2947b5`, deployed. No migrations.
