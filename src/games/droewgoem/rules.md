@@ -43,7 +43,8 @@ Agreed:
    and cannot select the same normalized answer twice; conflicting choices are
    disabled. If three distinct choices or enough categories are unavailable,
    stop selection with an actionable error and let the admin return to the lobby.
-7. Admins configure the mode and game settings in the lobby. Show an estimated
+7. Admins configure the mode and game settings in the lobby; the host can also
+   change the drawing time. Show an estimated
    maximum timed-play duration based on those settings, excluding untimed
    activities such as a host-led reveal.
 8. Admins may enable Blind mode, which hides a drawing from its drawer while
@@ -101,8 +102,10 @@ Agreed:
   still see the regular chat. Players who finish can see earlier victory
   messages from the same drawing turn. Victory chat is cleared for the next
   turn; unfinished players and spectators cannot see it.
-- The drawing timer defaults to 80 seconds and is admin-configurable from
-  15–300 seconds. End the turn early when everyone has guessed every answer;
+- The drawing time is a flat part plus a part per word in the prompt, by
+  default 30 seconds plus 30 per word: 60 seconds for one word, 90 for two and
+  120 for three. The host or an admin can set the flat part from 15–300 seconds
+  and the part per word from 0–120 seconds; Telephone uses the same settings. End the turn early when everyone has guessed every answer;
   otherwise it ends at the deadline. Disconnected players still count as
   guessers, kicked players do not.
 - After each turn, show the answer and the drawing to everyone for five
@@ -142,9 +145,9 @@ Agreed:
 3. A player can mark their current work finished but cannot undo that status.
    Drawers can still edit their drawing while waiting; finished guesses remain
    locked. Everyone receives their next chain
-   together when all players have finished or the stage timer ends. Drawing
-   defaults to 120 seconds and guessing to 40 seconds; admins can configure
-   either from 15–300 seconds.
+   together when all players have finished or the stage timer ends. The
+   drawing time depends on the answers per prompt, as in Rounds. Guessing
+   defaults to 40 seconds; admins can configure it from 15–300 seconds.
 4. Continue until every player has been assigned every chain. There are no
    points or winners in this mode. Show completed chains one at a time in a
    host-controlled, step-by-step group reveal.

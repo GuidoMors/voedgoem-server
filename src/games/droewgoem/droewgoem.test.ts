@@ -124,7 +124,7 @@ test("Rounds reactions accept every offered emote and retain validation and rate
   try {
     const state = game("rounds", ["a", "b"]);
     assert.deepEqual(droewgoem.snapshot(state, "b", new Set(connected.keys())).reactionOptions, []);
-    state.drawSeconds = 300;
+    state.drawBaseSeconds = 270;
     selectAll(state, ["a"]);
     const options = droewgoem.snapshot(state, "b", new Set(connected.keys())).reactionOptions as string[];
     assert.equal(options.length, 30);
@@ -183,16 +183,16 @@ test("A busy lobby keeps all unexpired reactions and drops legacy undated ones",
 test("Lobby settings support validated individual updates without overwriting other settings", () => {
   const state = droewgoem.create();
   const original = {
-    mode: state.mode, rounds: state.rounds, drawSeconds: state.drawSeconds,
-    telephoneDrawSeconds: state.telephoneDrawSeconds, telephoneGuessSeconds: state.telephoneGuessSeconds
+    mode: state.mode, rounds: state.rounds, drawBaseSeconds: state.drawBaseSeconds,
+    drawWordSeconds: state.drawWordSeconds, telephoneGuessSeconds: state.telephoneGuessSeconds
   };
   assert.equal(handle(state, "b", { type: "settings", rounds: 5 }), "ignore");
   assert.equal(handle(state, "a", { type: "settings", rounds: 5 }, true), "save");
-  assert.equal(handle(state, "a", { type: "settings", drawSeconds: 90 }, true), "save");
+  assert.equal(handle(state, "a", { type: "settings", drawBaseSeconds: 90 }, true), "save");
   assert.equal(state.rounds, 5);
-  assert.equal(state.drawSeconds, 90);
+  assert.equal(state.drawBaseSeconds, 90);
   assert.equal(state.mode, original.mode);
-  assert.equal(state.telephoneDrawSeconds, original.telephoneDrawSeconds);
+  assert.equal(state.drawWordSeconds, original.drawWordSeconds);
   assert.deepEqual(handle(state, "a", { type: "settings", mode: "telephone", rounds: 0 }, true),
     { error: "Choose 1–10 rounds and timers between 15 and 300 seconds." });
   assert.equal(state.mode, original.mode);
@@ -200,7 +200,24 @@ test("Lobby settings support validated individual updates without overwriting ot
   assert.deepEqual(handle(state, "a", { type: "settings" }, true), { error: "Choose a setting to update." });
   assert.equal(handle(state, "a", { type: "settings", ...original }, true), "save");
   assert.equal(state.rounds, original.rounds);
-  assert.equal(state.drawSeconds, original.drawSeconds);
+  assert.equal(state.drawBaseSeconds, original.drawBaseSeconds);
+});
+
+test("The host may change the drawing time but no other setting", () => {
+  const state = droewgoem.create();
+  const asHost = (message: Record<string, unknown>) =>
+    droewgoem.handle(state, { userId: "a", username: "A", isHost: true, isAdmin: false }, { type: "settings", ...message }, context);
+  assert.equal(asHost({ drawBaseSeconds: 45 }), "save");
+  assert.equal(asHost({ drawWordSeconds: 0 }), "save");
+  assert.deepEqual([state.drawBaseSeconds, state.drawWordSeconds], [45, 0]);
+  assert.equal(asHost({ rounds: 5 }), "ignore");
+  assert.equal(asHost({ drawBaseSeconds: 60, blindMode: true }), "ignore");
+  assert.equal(state.drawBaseSeconds, 45);
+  assert.equal(handle(state, "b", { type: "settings", drawBaseSeconds: 60 }), "ignore");
+  for (const drawWordSeconds of [-1, 121, 1.5, "30"]) {
+    assert.deepEqual(asHost({ drawWordSeconds }), { error: "Choose 0–120 extra seconds per word." });
+  }
+  assert.ok("error" in (asHost({ drawBaseSeconds: 14 }) as object));
 });
 
 test("Telephone word count is an admin-only setting from 1 to 4, defaulting to 2", () => {
@@ -321,11 +338,34 @@ test("Droewgoem retains active players and spectators when returning to the lobb
   }
 });
 
-test("Rounds defaults to an 80-second drawing turn", () => {
-  const state = game("rounds");
-  assert.equal(state.drawSeconds, 80);
-  selectAll(state, ["a"]);
-  assert.equal(state.deadline - state.startedAt, 80_000);
+test("Drawing takes 30 seconds plus 30 per word by default", () => {
+  const drawTime = (state: DroewgoemState, ids: string[]) => {
+    selectAll(state, ids);
+    assert.equal(state.step, "draw");
+    const seconds = (state.deadline - state.startedAt) / 1000;
+    assert.equal(droewgoem.snapshot(state, "b", new Set(connected.keys())).drawSeconds, seconds);
+    return seconds;
+  };
+  const rounds = game("rounds", ["a", "b"]);
+  rounds.rounds = 4;
+  const times: number[] = [];
+  for (let turn = 0; turn < 8; turn++) {
+    times.push(drawTime(rounds, [turn % 2 ? "b" : "a"]));
+    rounds.deadline = 1;
+    droewgoem.tick!(rounds);
+    passAnswer(rounds);
+  }
+  assert.deepEqual(times, [60, 60, 90, 90, 120, 120, 120, 120]);
+  assert.equal(drawTime(game("telephone", ["a", "b"], false, 1), ["a", "b"]), 60);
+  assert.equal(drawTime(game("telephone", ["a", "b"]), ["a", "b"]), 90);
+});
+
+test("A lobby from before the time per word gets the default times", () => {
+  const state = droewgoem.create() as Partial<DroewgoemState>;
+  delete state.drawBaseSeconds;
+  delete state.drawWordSeconds;
+  droewgoem.migrate!(state as DroewgoemState);
+  assert.deepEqual([state.drawBaseSeconds, state.drawWordSeconds], [30, 30]);
 });
 
 test("Rounds hides answers, scores each distinct word and admits late players", () => {
@@ -334,7 +374,6 @@ test("Rounds hides answers, scores each distinct word and admits late players", 
   Date.now = () => now;
   try {
     const state = game("rounds");
-    state.drawSeconds = 60;
     selectAll(state, ["a"]);
     assert.equal(state.step, "draw");
     const word = state.selections.a.selected[0].word;
@@ -655,7 +694,8 @@ test("Selection and drawing deadlines advance even after an early timer callback
   Date.now = () => now;
   try {
     const state = game("rounds", ["a", "b"]);
-    state.drawSeconds = 15;
+    state.drawBaseSeconds = 15;
+    state.drawWordSeconds = 0;
     selectAll(state, ["a"]);
     now += 1_000;
     assert.equal(droewgoem.tick?.(state), "ignore");
@@ -1093,7 +1133,7 @@ test("Without points nobody wins or reaches the podium in the statistics", () =>
 test("The lobby keeps its settings after a game", () => {
   const state = droewgoem.create();
   for (const id of ["a", "b"]) handle(state, id, { type: "seat" });
-  const settings = { mode: "telephone", blindMode: true, rounds: 7, drawSeconds: 45, telephoneWords: 1, telephoneDrawSeconds: 60, telephoneGuessSeconds: 20 };
+  const settings = { mode: "telephone", blindMode: true, rounds: 7, drawBaseSeconds: 45, drawWordSeconds: 20, telephoneWords: 1, telephoneGuessSeconds: 20 };
   assert.equal(handle(state, "a", { type: "settings", ...settings }, true), "save");
   state.phase = "playing";
   state.nextMessage = 12;

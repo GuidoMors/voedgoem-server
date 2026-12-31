@@ -49,9 +49,10 @@ export interface DroewgoemState {
   step: Step;
   players: Player[];
   rounds: number;
-  drawSeconds: number;
+  /** Drawing time in both modes: a flat part, plus a part for every word in the prompt. */
+  drawBaseSeconds: number;
+  drawWordSeconds: number;
   telephoneWords: number;
-  telephoneDrawSeconds: number;
   telephoneGuessSeconds: number;
   catalog: FavoredQuestionCategory[];
   catalogLoaded: boolean;
@@ -102,6 +103,11 @@ const MAX_STROKES = 100;
 const MAX_POINTS = 1000;
 const SELECT_MS = 30_000;
 const ANSWER_MS = 5_000;
+const DRAW_BASE_SECONDS = 30;
+const DRAW_WORD_SECONDS = 30;
+/** The host may change these; the other settings are for admins. */
+const TIME_SETTINGS = ["drawBaseSeconds", "drawWordSeconds"];
+const SETTINGS = ["mode", "blindMode", "rounds", "telephoneWords", "telephoneGuessSeconds", ...TIME_SETTINGS];
 /** Guesses are kept for the whole game; this only limits very long games. */
 const MAX_GUESS_MESSAGES = 400;
 const EMOJI = [
@@ -387,6 +393,11 @@ function selectionView(state: DroewgoemState, selection: Selection) {
   };
 }
 
+/** How long the current prompt may be drawn. */
+function drawingSeconds(state: DroewgoemState) {
+  return state.drawBaseSeconds + state.drawWordSeconds * selectionCount(state);
+}
+
 function startDrawing(state: DroewgoemState, now: number) {
   for (const selection of Object.values(state.selections)) {
     for (const item of selection.selected) state.used.push(normalize(item.word));
@@ -399,7 +410,7 @@ function startDrawing(state: DroewgoemState, now: number) {
   state.guesses = {};
   state.reactions = [];
   if (state.mode === "rounds") {
-    state.deadline = now + state.drawSeconds * 1000;
+    state.deadline = now + drawingSeconds(state) * 1000;
     state.hintSeed = randomInt(0x100000000);
     state.hintBroadcastCount = 0;
   } else {
@@ -410,7 +421,7 @@ function startDrawing(state: DroewgoemState, now: number) {
     state.drafts = Object.fromEntries(state.players.map(player => [player.id, {
       strokes: [], text: "", done: !player.active, drawing: state.drawingFormat === "tiles" ? newDrawing() : undefined
     }]));
-    state.deadline = now + state.telephoneDrawSeconds * 1000;
+    state.deadline = now + drawingSeconds(state) * 1000;
   }
 }
 
@@ -481,7 +492,7 @@ function advanceTelephone(state: DroewgoemState, now: number) {
     drawing: state.step === "draw" && state.drawingFormat === "tiles" ? newDrawing() : undefined
   }]));
   state.startedAt = now;
-  state.deadline = now + (state.step === "draw" ? state.telephoneDrawSeconds : state.telephoneGuessSeconds) * 1000;
+  state.deadline = now + (state.step === "draw" ? drawingSeconds(state) : state.telephoneGuessSeconds) * 1000;
 }
 
 function allTelephoneDone(state: DroewgoemState) {
@@ -565,8 +576,8 @@ export function reconcileDrawingMetadata(state: DroewgoemState, info: (id: strin
 
 function createState(): DroewgoemState {
   return {
-    phase: "lobby", mode: "rounds", blindMode: false, step: "select", players: [], rounds: 3, drawSeconds: 80,
-    telephoneWords: 2, telephoneDrawSeconds: 120, telephoneGuessSeconds: 40, catalog: [], catalogLoaded: false,
+    phase: "lobby", mode: "rounds", blindMode: false, step: "select", players: [], rounds: 3,
+    drawBaseSeconds: DRAW_BASE_SECONDS, drawWordSeconds: DRAW_WORD_SECONDS, telephoneWords: 2, telephoneGuessSeconds: 40, catalog: [], catalogLoaded: false,
     questions: {}, answers: {}, answerNames: {}, pool: [], fallback: [], bannedWordKeys: null, offeredFresh: [], used: [], selections: {}, round: 1,
     drawerIndex: 0, deadline: 0, persistAt: 0, startedAt: 0, guesses: {}, messages: [], victoryMessages: [], reactions: [],
     lastReaction: {}, nextMessage: 0, strokes: [], drawing: undefined, drawingFormat: undefined, chains: [], stage: 0, drafts: {},
@@ -586,6 +597,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
     state.victoryMessages ??= [];
     state.blindMode ??= false;
     state.telephoneWords ??= state.phase === "playing" && state.mode === "telephone" && state.step === "select" ? 3 : 2;
+    state.drawBaseSeconds ??= DRAW_BASE_SECONDS;
+    state.drawWordSeconds ??= DRAW_WORD_SECONDS;
     state.bannedWordKeys ??= null;
     state.offeredFresh ??= [];
     // Older versions stored the tiles of the last undo with the drawing.
@@ -677,16 +690,16 @@ export const droewgoem: GameModule<DroewgoemState> = {
         return "save";
       }
       case "settings": {
-        if (state.phase !== "lobby" || !actor.isAdmin) return "ignore";
-        if (!["mode", "blindMode", "rounds", "drawSeconds", "telephoneWords", "telephoneDrawSeconds", "telephoneGuessSeconds"].some(key => key in message)) {
-          return { error: "Choose a setting to update." };
-        }
+        if (state.phase !== "lobby" || (!actor.isAdmin && !actor.isHost)) return "ignore";
+        const changed = SETTINGS.filter(key => key in message);
+        if (!actor.isAdmin && changed.some(key => !TIME_SETTINGS.includes(key))) return "ignore";
+        if (!changed.length) return { error: "Choose a setting to update." };
         const mode = message.mode === undefined ? state.mode : message.mode;
         const blindMode = message.blindMode === undefined ? state.blindMode : message.blindMode;
         const rounds = message.rounds === undefined ? state.rounds : message.rounds;
-        const drawSeconds = message.drawSeconds === undefined ? state.drawSeconds : message.drawSeconds;
+        const drawBaseSeconds = message.drawBaseSeconds === undefined ? state.drawBaseSeconds : message.drawBaseSeconds;
+        const drawWordSeconds = message.drawWordSeconds === undefined ? state.drawWordSeconds : message.drawWordSeconds;
         const telephoneWords = message.telephoneWords === undefined ? state.telephoneWords : message.telephoneWords;
-        const telephoneDrawSeconds = message.telephoneDrawSeconds === undefined ? state.telephoneDrawSeconds : message.telephoneDrawSeconds;
         const telephoneGuessSeconds = message.telephoneGuessSeconds === undefined ? state.telephoneGuessSeconds : message.telephoneGuessSeconds;
         if (typeof blindMode !== "boolean") return { error: "Blind mode must be on or off." };
         if (typeof telephoneWords !== "number" || !Number.isInteger(telephoneWords) || telephoneWords < 1 || telephoneWords > 4) {
@@ -694,16 +707,19 @@ export const droewgoem: GameModule<DroewgoemState> = {
         }
         if ((mode !== "rounds" && mode !== "telephone") ||
             typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1 || rounds > 10 ||
-            ![drawSeconds, telephoneDrawSeconds, telephoneGuessSeconds].every(value =>
+            ![drawBaseSeconds, telephoneGuessSeconds].every(value =>
               typeof value === "number" && Number.isInteger(value) && value >= 15 && value <= 300)) {
           return { error: "Choose 1–10 rounds and timers between 15 and 300 seconds." };
+        }
+        if (typeof drawWordSeconds !== "number" || !Number.isInteger(drawWordSeconds) || drawWordSeconds < 0 || drawWordSeconds > 120) {
+          return { error: "Choose 0–120 extra seconds per word." };
         }
         state.mode = mode;
         state.blindMode = blindMode;
         state.rounds = rounds;
-        state.drawSeconds = drawSeconds as number;
+        state.drawBaseSeconds = drawBaseSeconds as number;
+        state.drawWordSeconds = drawWordSeconds;
         state.telephoneWords = telephoneWords;
-        state.telephoneDrawSeconds = telephoneDrawSeconds as number;
         state.telephoneGuessSeconds = telephoneGuessSeconds as number;
         return "save";
       }
@@ -851,7 +867,7 @@ export const droewgoem: GameModule<DroewgoemState> = {
           const index = matches.find(match => !guessed.includes(match));
           if (index === undefined) return { error: "You already guessed that word." };
           guessed.push(index);
-          player.score += Math.round(30 * Math.max(0, state.deadline - now) / (state.drawSeconds * 1000));
+          player.score += Math.round(30 * Math.max(0, state.deadline - now) / (state.deadline - state.startedAt));
           player.correct++;
           currentDrawer(state).score += 10;
           state.messages.push({ id: ++state.nextMessage, ...sender, correct: guessed.length === words.length ? "sentence" : "word",
@@ -944,11 +960,11 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (!actor.isHost && !actor.isAdmin) return "ignore";
         if (state.phase === "lobby") return "ignore";
         {
-          const { catalog, catalogLoaded, questions, mode, blindMode, rounds, drawSeconds,
-            telephoneWords, telephoneDrawSeconds, telephoneGuessSeconds, nextMessage } = state;
+          const { catalog, catalogLoaded, questions, mode, blindMode, rounds, drawBaseSeconds, drawWordSeconds,
+            telephoneWords, telephoneGuessSeconds, nextMessage } = state;
           const players = activePlayers(state).map(player => ({ ...player, score: 0, correct: 0 }));
-          Object.assign(state, createState(), { catalog, catalogLoaded, questions, players, mode, blindMode, rounds, drawSeconds,
-            telephoneWords, telephoneDrawSeconds, telephoneGuessSeconds, nextMessage, lastAnswer: undefined });
+          Object.assign(state, createState(), { catalog, catalogLoaded, questions, players, mode, blindMode, rounds, drawBaseSeconds, drawWordSeconds,
+            telephoneWords, telephoneGuessSeconds, nextMessage, lastAnswer: undefined });
         }
         return "save";
       default:
@@ -1028,6 +1044,8 @@ export const droewgoem: GameModule<DroewgoemState> = {
     const victoryChat = state.phase === "playing" && state.mode === "rounds" && state.step === "draw" &&
       !!viewer && (drawer?.id === viewerId || (selected.length > 0 && guessed.length === selected.length));
     const now = Date.now();
+    const drawSeconds = state.phase === "playing" && state.step === "draw"
+      ? Math.round((state.deadline - state.startedAt) / 1000) : drawingSeconds(state);
     // The next drawer is choosing words, so only the others keep looking at the last drawing.
     const answer = state.phase === "playing" && state.mode === "rounds" &&
       (state.step === "answer" || (state.step === "select" && !selection)) ? state.lastAnswer ?? null : null;
@@ -1044,7 +1062,9 @@ export const droewgoem: GameModule<DroewgoemState> = {
         : [message]);
     return {
       phase: state.phase, mode: state.mode, blindMode: state.blindMode, step: state.step, rounds: state.rounds,
-      drawSeconds: state.drawSeconds, telephoneWords: state.telephoneWords, telephoneDrawSeconds: state.telephoneDrawSeconds,
+      drawBaseSeconds: state.drawBaseSeconds, drawWordSeconds: state.drawWordSeconds, drawSeconds,
+      // Only for pages that were opened before the drawing time depended on the words.
+      telephoneDrawSeconds: drawSeconds, telephoneWords: state.telephoneWords,
       telephoneGuessSeconds: state.telephoneGuessSeconds, round: state.round, stage: state.stage,
       turn: state.turn ?? 0, turnStartedAt: state.turnStartedAt ?? 0,
       deadline: state.deadline, now, error: state.error,
