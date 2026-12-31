@@ -11,7 +11,7 @@ import { PUBLIC_ZONE, RESEARCH_ZONE, makePublic } from "./tech";
 import { holdsTreaty, removeItem, treatyType } from "./treaties";
 import { hear, tileName } from "./history";
 import { ownerName } from "./empire";
-import type { Army, BarterGoods, BarterOffer, BarterPlay, Item, KinState, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
+import type { Army, BarterGoods, BarterOffer, BarterPlay, Item, KinState, PlayedCard, ReactionState, SubterfugeBoard, TacticsBoard } from "./types";
 
 // Tactics and Subterfuge (24-tactics-subterfuge.md). The Tactician event auctions a card of the tactics deck. Tactics cards are
 // held open in a court and played for a one-time effect. A secret tactics card gives a hidden subterfuge card, which its holder plays when
@@ -45,11 +45,11 @@ export const subterfugeBoard = (state: KinState): SubterfugeBoard =>
 const gold = (state: KinState, player: string) => state.players[player].resources.gold ?? 0;
 const name = (state: KinState, player: string) => ownerName(state, player);
 
-export function announce(state: KinState, text: string) {
+export function announce(state: KinState, text: string, card?: PlayedCard) {
   hear(text);
   const play = state.play!;
   play.notice = { id: (play.notice?.id ?? 0) + 1, text };
-  showResult(state, { kind: "notice", text });
+  showResult(state, { kind: "notice", text, ...(card ? { card } : {}) });
 }
 
 // The players who know a Science: only the owner when it is in a court, everybody when it is public.
@@ -395,7 +395,7 @@ const targetLabel = (state: KinState, player: string, card: string, target: stri
 function applyPlayed(state: KinState, player: string, card: string, target: string) {
   const label = targetLabel(state, player, card, target);
   applyTactic(state, card, target);
-  announce(state, `${name(state, player)} played ${cardName(card)}: ${label}.`);
+  announce(state, `${name(state, player)} played ${cardName(card)}: ${label}.`, { id: card, by: player });
 }
 
 // Playing a tactics card uses the turn, like any other action. The card goes to the discard pile.
@@ -405,7 +405,7 @@ export function playTactic(state: KinState, player: string, action: Record<strin
   discardTactic(state, player, card);
   if (card === "great-archeologist") {
     tacticsBoard(state).archeologists.push(player);
-    announce(state, `${name(state, player)} played ${cardName(card)}: their Explore this round has the outcome they choose.`);
+    announce(state, `${name(state, player)} played ${cardName(card)}: their Explore this round has the outcome they choose.`, { id: card, by: player });
     return finishTurn(state);
   }
   const victim = victimOf(state, card, target);
@@ -426,7 +426,7 @@ function turnTactic(state: KinState, player: string, card: string, target: strin
     text: `${state.players[player].username} played ${cardName(card)} on ${label}. Your Retaliation turns it around: choose what it hits instead.`,
     options, min: 1, max: 1, data: { player, card }
   });
-  announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${options.length > 1 ? "they choose what it hits instead" : options.length === 1 ? "it hit them instead" : "it had no effect"}.`);
+  announce(state, `${name(state, player)} played ${cardName(card)} on ${label}, but ${name(state, victim)} played Retaliation: ${options.length > 1 ? "they choose what it hits instead" : options.length === 1 ? "it hit them instead" : "it had no effect"}.`, { id: card, by: player, against: victim });
 }
 
 // The player of Retaliation chose what the tactics card hits instead.
@@ -494,7 +494,7 @@ export function barterCardError(state: KinState, offer: BarterOffer, holder: str
 
 function applyBarterPlay(state: KinState, { by, other, card }: BarterPlay, turned: boolean) {
   barterEffect(state, card, turned ? other : by, turned ? by : other);
-  announce(state, `${name(state, by)} played ${cardName(card)} against ${name(state, other)}${turned ? ", but " + name(state, other) + " played Retaliation: it hit them instead" : ""}.`);
+  announce(state, `${name(state, by)} played ${cardName(card)} against ${name(state, other)}${turned ? ", but " + name(state, other) + " played Retaliation: it hit them instead" : ""}.`, { id: card, by, against: other });
 }
 
 // After an accepted Barter: the chosen subterfuge cards take effect one by one, that of the player who made the offer first. Then the
@@ -523,7 +523,7 @@ export function counterattack(state: KinState, defender: string, attacker: strin
   army.strength = Math.max(0, army.strength - 3);
   const gone = army.strength === 0;
   if (gone) disband(state, army);
-  announce(state, `${name(state, defender)} played Counterattack against ${name(state, attacker)}: the attacking army loses 3 strength.`);
+  announce(state, `${name(state, defender)} played Counterattack against ${name(state, attacker)}: the attacking army loses 3 strength.`, { id: "counterattack", by: defender, against: attacker });
   return gone;
 }
 
@@ -545,7 +545,7 @@ export function dolomorActivate(state: KinState, by: string, other: string, inde
   const card = subterfugeOf(state, other)[index];
   if (!card || hasCard(state, other, VEIL)) return null;
   spend(state, other, card);
-  announce(state, `${name(state, by)}'s Dolomor Darkeye activated ${cardName(card)} against ${name(state, other)}.`);
+  announce(state, `${name(state, by)}'s Dolomor Darkeye activated ${cardName(card)} against ${name(state, other)}.`, { id: card, by, against: other });
   if (card === "counterattack") {
     const armies = state.armies.filter(army => army.owner === other);
     if (armies.length === 0) return null;

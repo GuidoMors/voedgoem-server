@@ -82,6 +82,7 @@ test("the Council event draws three laws, the voters vote in natural order and t
   assert.equal(state.laws!.enacted, "zone-districts");
   assert.deepEqual(state.laws!.discard.sort(), ["block-inquiry", "general-blockade"]);
   assert.deepEqual(state.play!.councilResult!.tally, { "zone-districts": 2, "block-inquiry": 1, "general-blockade": 0 });
+  assert.deepEqual(state.play!.councilResult!.votes!.map(vote => [vote.voter, vote.count]).sort(), [["p1", 2], ["p2", 1]]);
   assert.deepEqual(eventOptions(state), []);
 });
 

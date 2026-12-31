@@ -436,6 +436,8 @@ test("Barendam's Smite costs 2 mana, attacking and defending, and only when it i
   attack.players.p1.resources.mana = 3;
   ok(declare(attack, { attacker: "barendam", pools: [8, 0], attack: { smite: true } }));
   assert.equal(attack.players.p1.resources.mana, 1);
+  ok(answer(attack, { attacker: "barendam" }));
+  assert.deepEqual(reportOf(attack).smite, ["p1"]);
 
   const defend = field({ defender: "barendam" });
   defend.players.p2.resources.mana = 2;
@@ -443,6 +445,7 @@ test("Barendam's Smite costs 2 mana, attacking and defending, and only when it i
   ok(answer(defend, { defender: "barendam", pools: [0, 8], respond: { smite: true } }));
   assert.equal(defend.players.p2.resources.mana, 0);
   assert.equal(reportOf(defend).defender.pool.general, 5);
+  assert.deepEqual(reportOf(defend).smite, ["p2"]);
 
   const unused = field({ attacker: "barendam" });
   unused.players.p1.resources.mana = 2;

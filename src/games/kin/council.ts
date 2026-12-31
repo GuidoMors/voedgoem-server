@@ -139,7 +139,8 @@ function resolveCouncil(state: KinState) {
   const play = state.play!;
   const council = play.council!;
   const tally: Record<string, number> = Object.fromEntries(council.laws.map(law => [law, 0]));
-  for (const [voter, law] of Object.entries(council.votes)) tally[law] += population(state, voter) + (council.grand?.includes(voter) ? GRAND_WORKS : 0);
+  const votes = Object.entries(council.votes).map(([voter, law]) => ({ voter, law, count: population(state, voter) + (council.grand?.includes(voter) ? GRAND_WORKS : 0) }));
+  for (const { law, count } of votes) tally[law] += count;
   const best = Math.max(0, ...Object.values(tally));
   const leaders = council.laws.filter(law => tally[law] === best);
   const board = lawBoard(state);
@@ -148,7 +149,7 @@ function resolveCouncil(state: KinState) {
   board.discard.push(...council.laws.filter(law => law !== enacted));
   // Influential: voters of the enacted law gain 1 influence.
   if (enacted) for (const [voter, law] of Object.entries(council.votes)) if (law === enacted && hasCard(state, voter, "influential")) gainInfluence(state, voter);
-  play.councilResult = { id: (play.councilResult?.id ?? 0) + 1, laws: council.laws, tally, enacted };
+  play.councilResult = { id: (play.councilResult?.id ?? 0) + 1, laws: council.laws, tally, enacted, votes };
   showResult(state, { kind: "council", council: play.councilResult });
   play.council = null;
   play.turn = council.activator;

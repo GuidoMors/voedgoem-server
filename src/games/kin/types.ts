@@ -261,6 +261,9 @@ export interface BattleReport {
   weakened: string[];
   destroyed: string | null;
   hostages: string[];
+  // For the animations: the army that attacked, and the players who used Smite.
+  army?: string;
+  smite?: string[];
 }
 
 // The round loop: which phase it is, whose turn, how many players passed in a row, and a Move in progress.
@@ -305,7 +308,9 @@ export type ResultContent =
   | { kind: "found"; found: Found }
   | { kind: "council"; council: CouncilResult }
   | { kind: "auction"; auction: AuctionResult }
-  | { kind: "notice"; text: string };
+  // `card`: the tactics or subterfuge card that was played, so that the page can show it.
+  | { kind: "notice"; text: string; card?: PlayedCard };
+export interface PlayedCard { id: string; by: string; against?: string }
 
 export interface ConsentState {
   player: string;
@@ -386,6 +391,8 @@ export interface CouncilResult {
   laws: string[];
   tally: Record<string, number>;
   enacted: string | null;
+  // Who voted for what, in the order of voting, with the number of votes.
+  votes?: { voter: string; law: string; count: number }[];
 }
 
 // A block lying on a tile: ruins that can be explored, and the treasure and relic blocks they turn into.

@@ -206,7 +206,7 @@ function emptyReport(state: KinState, attacker: string, defender: string, tile: 
     id: (state.play!.report?.id ?? 0) + 1,
     attacker: side(attacker, source.name, { general: source.power, army: army.strength, garrison: 0 }),
     defender: side(defender, null, { general: 0, army: 0, garrison: 0 }),
-    tile, immediate: true, disbanded: [], weakened: [], destroyed: building.def, hostages: []
+    tile, immediate: true, disbanded: [], weakened: [], destroyed: building.def, hostages: [], army: army.id
   };
 }
 
@@ -310,7 +310,7 @@ export function battleRespond(state: KinState, player: string, action: Record<st
       id: (play.report?.id ?? 0) + 1,
       attacker: side(pending.attacker, { general: pending.generalPower, army: 0, garrison: 0 }),
       defender: side(player, { general: 0, army: 0, garrison: 0 }),
-      tile: pending.tile, immediate: true, disbanded: [attackerArmy.id], weakened: [], destroyed: null, hostages: []
+      tile: pending.tile, immediate: true, disbanded: [attackerArmy.id], weakened: [], destroyed: null, hostages: [], army: attackerArmy.id
     };
     showResult(state, { kind: "report", report: play.report });
     play.battle = null;
@@ -350,7 +350,9 @@ export function battleRespond(state: KinState, player: string, action: Record<st
   const attackerName = attackerSource.kind === "character" ? characterById(state.cards[attackerSource.id].def)?.name ?? "General" : "Activation card";
   const attackerSide = roll(state, pending.attacker, attackerName, { general: attackerPower + (pending.smite ?? 0), army: attackerArmy.strength, garrison: 0 }, pending.dice);
   const defenderSide = roll(state, player, defenderGeneral?.name ?? null, { general: (defenderGeneral?.power ?? 0) + defenderSmite, army: base.army, garrison: base.garrison }, defenderChoice);
-  const report: BattleReport = { id: (play.report?.id ?? 0) + 1, attacker: attackerSide, defender: defenderSide, tile: pending.tile, immediate: false, disbanded: [], weakened: [], destroyed: null, hostages: [] };
+  const report: BattleReport = { id: (play.report?.id ?? 0) + 1, attacker: attackerSide, defender: defenderSide, tile: pending.tile, immediate: false, disbanded: [], weakened: [], destroyed: null, hostages: [], army: pending.army };
+  const smite = [...(pending.smite ? [pending.attacker] : []), ...(defenderSmite ? [player] : [])];
+  if (smite.length > 0) report.smite = smite;
 
   // Gorengar the Black, Grim Defender: as a general he adds 2 blocks to the result.
   if (attackerSource.kind === "character" && attackerSource.id === "gorengar-the-black" && hasChar(state, pending.attacker, "gorengar-the-black")) attackerSide.blocks += 2;

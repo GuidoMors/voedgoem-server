@@ -390,6 +390,9 @@ test("Counterattack removes 3 strength from the attacking army, and skips the ba
   assert.equal(state.armies.some(army => army.id === "a1"), false);
   assert.equal(state.armies.find(army => army.id === "a2")!.strength, 2);
   assert.equal(state.play!.report!.disbanded[0], "a1");
+  assert.equal(state.play!.report!.army, "a1");
+  // The page shows the card that was played.
+  assert.ok(state.resultMessages!.some(message => message.kind === "notice" && message.card?.id === "counterattack" && message.card.by === "p2" && message.card.against === "p1"));
   assert.deepEqual(state.subterfuge.discard, ["counterattack"]);
 });
 
