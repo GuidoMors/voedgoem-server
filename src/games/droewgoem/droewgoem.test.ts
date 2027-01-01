@@ -1212,3 +1212,24 @@ test("Telephone ignores text for an earlier step, and the reveal goes one step p
   assert.equal(step("reveal_back", 2, 0), "save");
   assert.deepEqual([state.revealChain, state.revealEntry], [1, 2]);
 });
+
+test("a player can ask for a new question any number of times until answering", () => {
+  const state = droewgoem.create();
+  const context = { connected: new Map([["p", "P"]]) };
+  const player = { userId: "p", username: "P", isHost: false, isAdmin: false };
+  assert.equal(droewgoem.handle(state, player, { type: "question_new" }, context), "ignore", "there is no question yet");
+  state.questions.p = { category: "animals", preSentence: "", question: "Name one" };
+  for (let press = 0; press < 20; press++) {
+    const before = state.questions.p.category;
+    assert.equal(droewgoem.handle(state, player, { type: "question_new" }, context), "save");
+    assert.notEqual(state.questions.p.category, before);
+  }
+  assert.equal(droewgoem.handle(state, player, { type: "question_answer", word: "word" }, context), "save");
+  const answered = state.questions.p;
+  assert.equal(droewgoem.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+  delete state.answers.p;
+  state.phase = "playing";
+  assert.equal(droewgoem.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+});

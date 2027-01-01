@@ -23,6 +23,20 @@ export function favoredQuestionAnswers(
   });
 }
 
+/** Gives a player another random question. Not once they have answered: the answer belongs to its question. */
+export function changeFavoredQuestion(
+  state: { questions: Record<string, FavoredQuestionCategory>; answers: Record<string, string | null> },
+  catalog: FavoredQuestionCategory[],
+  userId: string
+): boolean {
+  const current = state.questions[userId];
+  if (!current || typeof state.answers[userId] === "string") return false;
+  const others = (catalog.length ? catalog : FAVORED_QUESTION_CATEGORIES).filter(item => item.category !== current.category);
+  if (!others.length) return false;
+  state.questions[userId] = others[Math.floor(Math.random() * others.length)];
+  return true;
+}
+
 export function validateFavoredQuestionEdit(body: Record<string, unknown>):
   { value: FavoredQuestionEdit } | { error: string } {
   const category = typeof body.category === "string" ? body.category : "";

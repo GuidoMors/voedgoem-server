@@ -1,5 +1,5 @@
 import type { Actor, Context, GameModule } from "../types";
-import { favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
+import { changeFavoredQuestion, favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
 import {
   addFavoredWordVote, favoredWordKey, listManagedFavoredWords, loadFavoredWordVoteStatuses,
   normalizeFavoredWord, type FavoredWord, type FavoredWordVoteStatus
@@ -675,6 +675,9 @@ export const droewgoem: GameModule<DroewgoemState> = {
         if (state.phase !== "lobby" || !player) return "ignore";
         state.players = state.players.filter(item => item.id !== actor.userId);
         return "save";
+      case "question_new":
+        if (state.phase !== "lobby") return "ignore";
+        return changeFavoredQuestion(state, state.catalog, actor.userId) ? "save" : "ignore";
       case "question_answer": {
         if (state.phase !== "lobby" || !state.questions[actor.userId]) return "ignore";
         if (message.word === null) {

@@ -11,7 +11,8 @@ Droewgoem is a multiplayer drawing game with two modes:
   drawing and guessing as chains pass around the group. There are no points.
 
 In the lobby, each player and spectator is asked one optional Favored Question.
-Each account keeps its question for the lifetime of the lobby. Their
+Each account keeps its question for the lifetime of the lobby, but can ask for
+another random one (`question_new`) as long as it has not answered. Their
 answers are strongly favored as choices during that game. The existing
 shared Favored Words pool can also supply answers; at the end, players can
 vote on the answers to the questions.

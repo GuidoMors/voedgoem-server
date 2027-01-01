@@ -1,5 +1,5 @@
 import type { GameModule } from "../types";
-import { favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
+import { changeFavoredQuestion, favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
 import { addFavoredWordVote, favoredWordKey, listFavoredWords, loadFavoredWordVoteStatuses, normalizeFavoredWord, type FavoredWordVoteStatus } from "../../favored-word-votes";
 import { FAVORED_QUESTION_CATEGORIES, type FavoredQuestionCategory } from "../favored-questions.generated";
 import { EASY_WORDS, HARD_WORDS } from "./words.generated";
@@ -402,6 +402,9 @@ export const thirtyone: GameModule<ThirtyOneState> = {
         startGame(state);
         return "save";
       }
+      case "question_new":
+        if (state.phase !== "lobby" && state.phase !== "draft") return "ignore";
+        return changeFavoredQuestion(state, state.questionCatalog, actor.userId) ? "save" : "ignore";
       case "question_answer": {
         if ((state.phase !== "lobby" && state.phase !== "draft") || !state.questions[actor.userId]) return "ignore";
         if (message.word === null) {

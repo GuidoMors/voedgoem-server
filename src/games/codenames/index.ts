@@ -1,6 +1,6 @@
 import type { GameModule } from "../types";
 import type { Env } from "../../env";
-import { favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
+import { changeFavoredQuestion, favoredQuestionAnswers, listFavoredQuestionCategories } from "../../favored-questions";
 import {
   addFavoredWordVote,
   favoredWordKey,
@@ -509,6 +509,9 @@ export const codenames: GameModule<CodenamesState> = {
         state.phase = "draft";
         return "save";
       }
+      case "question_new":
+        if (state.phase !== "lobby" && state.phase !== "draft") return "ignore";
+        return changeFavoredQuestion(state, state.questionCatalog, actor.userId) ? "save" : "ignore";
       case "question_answer": {
         if ((state.phase !== "lobby" && state.phase !== "draft") || !state.questions[actor.userId]) return "ignore";
         if (message.word === null) {

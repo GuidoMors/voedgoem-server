@@ -20,7 +20,8 @@ Agreed:
 2. Select either Rounds or Telephone.
 3. Both modes support 2–20 players. In the lobby, each player and spectator is
    asked one optional Favored Question, as in Woerdgoem and 31 Seconds. Each
-   account keeps the same question throughout the lobby's lifetime. Answers
+   account keeps the same question throughout the lobby's lifetime, unless they
+   ask for a new random one before answering, as often as they like. Answers
    from spectators are included too; the prompt is hidden during play.
 4. A choice set contains three answers. For a multi-answer prompt, all sets
    appear together in sentence order, with the category connector between

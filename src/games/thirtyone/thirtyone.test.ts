@@ -281,3 +281,24 @@ test("a game is always played to 31 points", () => {
   assert.equal(thirtyone.handle(state, actor("a"), { type: "start", pointsToWin: 5 }, context), "save");
   assert.equal(state.pointsToWin, 31, "the host cannot choose the target");
 });
+
+test("a player can ask for a new question any number of times until answering", () => {
+  const state = thirtyone.create();
+  const context = { connected: new Map([["p", "P"]]) };
+  const player = { userId: "p", username: "P", isHost: false, isAdmin: false };
+  assert.equal(thirtyone.handle(state, player, { type: "question_new" }, context), "ignore", "there is no question yet");
+  state.questions.p = { category: "animals", preSentence: "", question: "Name one" };
+  for (let press = 0; press < 20; press++) {
+    const before = state.questions.p.category;
+    assert.equal(thirtyone.handle(state, player, { type: "question_new" }, context), "save");
+    assert.notEqual(state.questions.p.category, before);
+  }
+  assert.equal(thirtyone.handle(state, player, { type: "question_answer", word: "word" }, context), "save");
+  const answered = state.questions.p;
+  assert.equal(thirtyone.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+  delete state.answers.p;
+  state.phase = "playing";
+  assert.equal(thirtyone.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+});

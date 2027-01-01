@@ -719,3 +719,24 @@ test("Woerdgoem shows whether a recommended word is actually favored, including 
     assert.equal((codenames.snapshot(state, "a", new Set()).recommendations as { approved: boolean }[])[0].approved, approved);
   }
 });
+
+test("a player can ask for a new question any number of times until answering", () => {
+  const state = codenames.create();
+  const context = { connected: new Map([["p", "P"]]) };
+  const player = { userId: "p", username: "P", isHost: false, isAdmin: false };
+  assert.equal(codenames.handle(state, player, { type: "question_new" }, context), "ignore", "there is no question yet");
+  state.questions.p = { category: "animals", preSentence: "", question: "Name one" };
+  for (let press = 0; press < 20; press++) {
+    const before = state.questions.p.category;
+    assert.equal(codenames.handle(state, player, { type: "question_new" }, context), "save");
+    assert.notEqual(state.questions.p.category, before);
+  }
+  assert.equal(codenames.handle(state, player, { type: "question_answer", word: "word" }, context), "save");
+  const answered = state.questions.p;
+  assert.equal(codenames.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+  delete state.answers.p;
+  state.phase = "playing";
+  assert.equal(codenames.handle(state, player, { type: "question_new" }, context), "ignore");
+  assert.deepEqual(state.questions.p, answered);
+});
